@@ -1,0 +1,389 @@
+{
+  "local_codex": {
+    "state": "ready",
+    "base": "c15f82d6efb26d45acb1372f21ae13aead10941b",
+    "commander": "codex",
+    "epoch": 1,
+    "attempts": [
+      {
+        "task": "@plan",
+        "kind": "plan",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T13:55:52.124323Z",
+        "ended": "2026-12-17T13:56:11.492151Z",
+        "passed": true,
+        "routes": []
+      },
+      {
+        "task": "double",
+        "kind": "worker",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T13:56:11.506374Z",
+        "ended": "2026-12-17T13:56:14.419049Z",
+        "engine": "layerfs",
+        "files": [
+          "double.py"
+        ],
+        "sha256": "7704fd0bb5be35414f046ae64065b9face26573415bb60663306737019c82d3d",
+        "passed": true,
+        "checkpoint": "121a3094baea09ad7b38b90ef10f5bf28c1fa5def099dd1df4abc74023a0302a1b",
+        "routes": [
+          {
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "tokens": 1047,
+            "status": 200
+          },
+          {
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "tokens": 1195,
+            "status": 200
+          }
+        ]
+      },
+      {
+        "task": "square",
+        "kind": "worker",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T13:56:11.506618Z",
+        "ended": "2026-12-17T13:56:19.004402Z",
+        "engine": "layerfs",
+        "files": [
+          "square.py"
+        ],
+        "sha256": "ebcd6b30639928f8c704e21d00582fde5b4c635c721419a282e0625185a9a23b",
+        "passed": true,
+        "checkpoint": "129c36a920b6ec643edfed7cab9e871ad02f9e97edaf782c9e448c0ab76268b948",
+        "routes": [
+          {
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "tokens": 588,
+            "status": 200
+          },
+          {
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "tokens": 747,
+            "status": 200
+          }
+        ]
+      },
+      {
+        "task": "@integration",
+        "kind": "integration",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T13:56:19.008822Z",
+        "ended": "2026-12-17T13:56:19.181815Z",
+        "engine": "git",
+        "files": [
+          "double.py",
+          "square.py"
+        ],
+        "sha256": "2fdf23fb95097e3ea4bd7ebdbb92f601c15b32bf2a13a23bc06994ed5b399357",
+        "passed": true,
+        "routes": [],
+        "text": "check: 42 checks passed\n"
+      },
+      {
+        "task": "@review",
+        "kind": "review",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T13:56:19.185681Z",
+        "ended": "2026-12-17T13:56:30.926236Z",
+        "passed": true,
+        "routes": []
+      }
+    ]
+  },
+  "transfer": {
+    "state": "ready",
+    "base": "99726b6e4ffb03ffc7bc169512459877956ee1db",
+    "commander": "claude-code",
+    "epoch": 2,
+    "attempts": [
+      {
+        "task": "@plan",
+        "kind": "plan",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:26:36.932234Z",
+        "ended": "2026-12-17T14:27:00.562215Z",
+        "passed": true,
+        "routes": []
+      },
+      {
+        "task": "double",
+        "kind": "worker",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:27:00.58955Z",
+        "ended": "2026-12-17T14:27:07.772366Z",
+        "engine": "layerfs",
+        "files": [
+          "double.py"
+        ],
+        "sha256": "7704fd0bb5be35414f046ae64065b9face26573415bb60663306737019c82d3d",
+        "passed": true,
+        "checkpoint": "12ca52f9217caa7091f8c0248c968e8027406117f343a23b67df372a923fd0f750",
+        "routes": [
+          {
+            "estimated_usd": 0.000156,
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "low",
+            "served_model": "deepseek/deepseek-flash",
+            "tokens": 961,
+            "status": 200
+          },
+          {
+            "estimated_usd": 5.8e-05,
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "low",
+            "served_model": "deepseek/deepseek-flash",
+            "tokens": 1198,
+            "status": 200
+          }
+        ]
+      },
+      {
+        "task": "square",
+        "kind": "worker",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:27:00.649419Z",
+        "ended": "2026-12-17T14:27:08.733138Z",
+        "engine": "layerfs",
+        "files": [
+          "square.py"
+        ],
+        "sha256": "ebcd6b30639928f8c704e21d00582fde5b4c635c721419a282e0625185a9a23b",
+        "passed": true,
+        "checkpoint": "12625d2253b948504f65cae175a1fc7c9c29efc856bc96cc1202bf66133fc18930",
+        "routes": [
+          {
+            "estimated_usd": 0.000174,
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "low",
+            "served_model": "deepseek/deepseek-flash",
+            "tokens": 1021,
+            "status": 200
+          },
+          {
+            "estimated_usd": 6.4e-05,
+            "model": "group/swarm-auto",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "low",
+            "served_model": "deepseek/deepseek-flash",
+            "tokens": 1177,
+            "status": 200
+          }
+        ]
+      },
+      {
+        "task": "@handoff",
+        "kind": "handoff",
+        "node": "local",
+        "epoch": 2,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:27:08.753188Z",
+        "ended": "2026-12-17T14:27:27.326268Z",
+        "passed": true,
+        "routes": []
+      },
+      {
+        "task": "@integration",
+        "kind": "integration",
+        "node": "local",
+        "epoch": 2,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:27:27.338347Z",
+        "ended": "2026-12-17T14:27:30.097022Z",
+        "engine": "git",
+        "files": [
+          "double.py",
+          "square.py"
+        ],
+        "sha256": "2fdf23fb95097e3ea4bd7ebdbb92f601c15b32bf2a13a23bc06994ed5b399357",
+        "passed": true,
+        "routes": [],
+        "text": "check: 42 checks passed\n"
+      },
+      {
+        "task": "@review",
+        "kind": "review",
+        "node": "local",
+        "epoch": 2,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:27:30.114271Z",
+        "ended": "2026-12-17T14:27:52.278111Z",
+        "passed": true,
+        "routes": []
+      }
+    ]
+  },
+  "remote": {
+    "state": "awaiting_review",
+    "base": "a5bdcb87efbaf89bd3ae6372ad1552203f1933e9",
+    "commander": "manual",
+    "epoch": 1,
+    "attempts": [
+      {
+        "task": "rt_dev",
+        "kind": "worker",
+        "node": "rt_dev",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:03:35.359411Z",
+        "ended": "2026-12-17T14:03:35.516901Z",
+        "engine": "git",
+        "passed": true,
+        "routes": [],
+        "text": "a5bdcb87efbaf89bd3ae6372ad1552203f1933e9"
+      },
+      {
+        "task": "local",
+        "kind": "worker",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:03:35.359707Z",
+        "ended": "2026-12-17T14:03:35.527453Z",
+        "engine": "git",
+        "passed": true,
+        "routes": [],
+        "text": "a5bdcb87efbaf89bd3ae6372ad1552203f1933e9"
+      },
+      {
+        "task": "inference",
+        "kind": "worker",
+        "node": "rt_dev",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:03:35.359909Z",
+        "ended": "2026-12-17T14:03:37.375814Z",
+        "engine": "git",
+        "passed": true,
+        "routes": [
+          {
+            "model": "deepseek/deepseek-flash",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "status": 200
+          },
+          {
+            "model": "deepseek/deepseek-flash",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "status": 200
+          },
+          {
+            "model": "deepseek/deepseek-flash",
+            "requested_effort": "medium",
+            "target_effort": "unknown",
+            "sent_effort": "unknown",
+            "served_model": "unknown",
+            "status": 200
+          }
+        ],
+        "text": "CRANE-17"
+      },
+      {
+        "task": "@integration",
+        "kind": "integration",
+        "node": "local",
+        "epoch": 1,
+        "revision": 1,
+        "status": "done",
+        "started": "2026-12-17T14:03:37.382699Z",
+        "ended": "2026-12-17T14:03:37.526924Z",
+        "engine": "git",
+        "passed": true,
+        "routes": [],
+        "text": ""
+      }
+    ]
+  },
+  "load": [
+    {
+      "tasks": 2,
+      "peak_attempts": 2,
+      "wall_seconds": 2.305,
+      "all_outputs_verified": true
+    },
+    {
+      "tasks": 4,
+      "peak_attempts": 4,
+      "wall_seconds": 2.814,
+      "all_outputs_verified": true
+    },
+    {
+      "tasks": 8,
+      "peak_attempts": 8,
+      "wall_seconds": 2.766,
+      "all_outputs_verified": true
+    },
+    {
+      "tasks": 16,
+      "peak_attempts": 16,
+      "wall_seconds": 3.338,
+      "all_outputs_verified": true
+    },
+    {
+      "tasks": 32,
+      "peak_attempts": 32,
+      "wall_seconds": 4.602,
+      "all_outputs_verified": true
+    }
+  ]
+}

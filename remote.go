@@ -1,0 +1,233 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The coordinator sends only the approved step, never a checkout, credential or binary.
+type dispatch struct {
+	ID, Run, Project, Base, Origin string
+	Task                           Task
+	Timeout, Requests              int
+	Instructions                   []string
+	Previous                       []string
+}
+type receipt struct {
+	ID          string
+	Fingerprint string
+	Result      Result
+	Error       string
+}
+
+func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
+	n := c.Nodes[a.Node]
+	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
+		return Result{}, errors.New("missing project authorization, origin or read-only scope")
+	}
+	job := dispatch{ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
+	for _, d := range t.Depends {
+		prev := r.latest(d)
+		if prev == nil || prev.Result.Patch != "" {
+			return Result{}, errors.New("remote task requires published dependency baseline")
+		}
+		job.Previous = append(job.Previous, trim(prev.Result.Text, 2000))
+	}
+	if one(t.Action, "", "jcode") {
+		job.Requests = 4
+		for range job.Requests {
+			if e := reserve(ctx, r.ID, c.MaxRequests); e != nil {
+				return Result{}, e
+			}
+		}
+	}
+	raw := jsonBytes(job)
+	if e := atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw); e != nil {
+		return Result{}, e
+	}
+	result, e := sshCall(ctx, n, "node-exec", raw)
+	if e == nil {
+		e = receiveCandidate(ctx, n, r, a, &result)
+	}
+	return result, e
+}
+func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error) {
+	var job dispatch
+	_ = json.Unmarshal(raw, &job)
+	b, e := execute(ctx, "", baseEnv(), raw, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, op)
+	if e != nil {
+		return Result{}, fmt.Errorf("%w: %v", uncertain, e)
+	}
+	var out receipt
+	if e = json.Unmarshal(b, &out); e != nil || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
+		return Result{}, uncertain
+	}
+	if out.Error != "" {
+		if strings.Contains(out.Error, "publication unconfirmed") {
+			return Result{}, fmt.Errorf("%w: %s", uncertain, out.Error)
+		}
+		return out.Result, errors.New(out.Error)
+	}
+	return out.Result, nil
+}
+func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, error) {
+	var j dispatch
+	if e := decode(raw, &j); e != nil {
+		return receipt{}, e
+	}
+	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 || j.Requests < 1 {
+		return receipt{}, errors.New("invalid remote job")
+	}
+	dir := filepath.Join(home(), "node-jobs", j.ID)
+	file := filepath.Join(dir, "receipt.json")
+	out := receipt{ID: j.ID, Fingerprint: digest(raw)}
+	if b, e := os.ReadFile(file); e == nil {
+		var prev receipt
+		if json.Unmarshal(b, &prev) != nil || prev.Fingerprint != out.Fingerprint {
+			return out, errors.New("job id mismatch")
+		}
+		return prev, nil
+	}
+	if inspect {
+		return out, uncertain
+	}
+	if e := os.MkdirAll(filepath.Dir(dir), 0700); e != nil {
+		return out, e
+	}
+	if e := os.Mkdir(dir, 0700); e != nil {
+		return out, uncertain
+	}
+	runJob := func() (Result, error) {
+		path, e := resolve(ctx, c, j.Project)
+		if e != nil {
+			return Result{}, e
+		}
+		if origin(ctx, path) != j.Origin {
+			return Result{}, errors.New("origin mismatch")
+		}
+		if _, e = verifyBase(ctx, path, j.Base); e != nil {
+			return Result{}, e
+		}
+		t := j.Task
+		t.Node = "local"
+		t.Depends = nil
+		req := Request{Project: j.Project, Base: j.Base, Mode: "local"}
+		if one(t.Action, "", "jcode") {
+			cleanup, err := startPolicy(ctx, &c)
+			if err != nil {
+				return Result{}, err
+			}
+			defer cleanup()
+		}
+		if e = validatePlan(c, req, []Task{t}, false); e != nil {
+			return Result{}, e
+		}
+		a := &Attempt{ID: j.ID, Node: "local"}
+		r := &Run{ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: append(j.Instructions, j.Previous...)}
+		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
+			return Result{}, e
+		}
+		c.MaxRequests = min(c.MaxRequests, j.Requests)
+		jobCtx, cancel := context.WithTimeout(ctx, time.Duration(min(c.Timeout, j.Timeout))*time.Second)
+		defer cancel()
+		v, err := runWorker(jobCtx, c, r, t, a)
+		if err == nil && len(t.Write) > 0 {
+			err = publishCandidate(jobCtx, c, r, a, &v)
+		}
+		v.Patch = ""
+		return v, err
+	}
+	result, e := runJob()
+	out.Result = result
+	if e != nil {
+		out.Error = trim(e.Error(), 500)
+	}
+	return out, atomicFile(file, jsonBytes(out))
+}
+
+// Both peers must explicitly opt in to an approved Git transport. Never force
+// update an existing ref. The receiving side re-diffs against the pinned parent.
+func candidateRef(r *Run, a *Attempt) string { return "refs/swarm/candidates/" + a.ID }
+func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Result) (err error) {
+	remote := c.Publish[r.Request.Project]
+	if !safeID.MatchString(remote) {
+		return errors.New("publishing not enabled")
+	}
+	b, e := os.ReadFile(res.Patch)
+	if e != nil || digest(b) != res.Hash {
+		return errors.New("missing patch")
+	}
+	dir, e := worktree(ctx, c, r, a)
+	if e != nil {
+		return e
+	}
+	defer func() { err = errors.Join(err, removeWT(r, dir)) }()
+	if _, e = git(ctx, dir, b, "apply", "--index", "--binary", "-"); e != nil {
+		return e
+	}
+	tree, e := g(ctx, dir, "write-tree")
+	if e != nil {
+		return e
+	}
+	commit, e := g(ctx, dir, "-c", "user.name=Swarm Worker", "-c", "user.email=swarm@example.invalid", "commit-tree", tree, "-p", r.Request.Base, "-m", "Swarm candidate "+a.ID)
+	if e != nil {
+		return e
+	}
+	ref := candidateRef(r, a)
+	if _, e = g(ctx, dir, "push", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
+		return fmt.Errorf("publication unconfirmed; inspect %s before retry", ref)
+	}
+	res.GitRef = ref
+	res.Commit = commit
+	return nil
+}
+func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
+	t := r.task(a.Task)
+	if len(t.Write) == 0 {
+		if res.GitRef != "" || res.Hash != "" {
+			return errors.New("unexpected output for read task")
+		}
+		return nil
+	}
+	remote := n.Fetch[r.Request.Project]
+	if !safeID.MatchString(remote) || res.GitRef != candidateRef(r, a) || !hashRE.MatchString(res.Commit) {
+		return errors.New("invalid candidate reference")
+	}
+	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, res.GitRef+":"+res.GitRef); e != nil {
+		return fmt.Errorf("%w: failed to fetch candidate", uncertain)
+	}
+	head, e := g(ctx, r.Path, "rev-parse", res.GitRef)
+	if e != nil || head != res.Commit {
+		return errors.New("candidate SHA mismatch")
+	}
+	parents, e := g(ctx, r.Path, "show", "--no-patch", "--format=%P", head)
+	if e != nil || parents != r.Request.Base {
+		return errors.New("candidate not based on run SHA")
+	}
+	b, e := git(ctx, r.Path, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", r.Request.Base, head, "--")
+	if e != nil || len(b) == 0 || digest(b) != res.Hash {
+		return errors.New("candidate content mismatch")
+	}
+	names, e := git(ctx, r.Path, nil, "diff", "--name-only", "--no-renames", "-z", r.Request.Base, head, "--")
+	if e != nil {
+		return e
+	}
+	res.Files = nil
+	for _, f := range strings.Split(string(names), "\x00") {
+		if f == "" {
+			continue
+		}
+		if !pathOK(f) || !within(f, t.Write) {
+			return errors.New("remote candidate outside scope")
+		}
+		res.Files = append(res.Files, f)
+	}
+	res.Patch = filepath.Join(attemptDir(r, a), "candidate.patch")
+	return atomicFile(res.Patch, b)
+}

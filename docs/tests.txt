@@ -1,0 +1,22 @@
+=== RUN   TestDAGAndReplay
+--- PASS: TestDAGAndReplay (4.09s)
+=== RUN   TestScopesChecksAndCycles
+--- PASS: TestScopesChecksAndCycles (4.18s)
+=== RUN   TestCandidateAndBinary
+--- PASS: TestCandidateAndBinary (2.96s)
+=== RUN   TestPauseResumeCancel
+--- PASS: TestPauseResumeCancel (2.82s)
+=== RUN   TestCrashAndUnknown
+--- PASS: TestCrashAndUnknown (0.32s)
+=== RUN   TestAPIAuth
+--- PASS: TestAPIAuth (0.26s)
+=== RUN   TestGateHandoff
+--- PASS: TestGateHandoff (0.36s)
+=== RUN   TestSSHReceiptAndCandidate
+--- PASS: TestSSHReceiptAndCandidate (1.80s)
+=== RUN   TestLayerFSShared
+--- PASS: TestLayerFSShared (2.60s)
+=== RUN   TestApprovalRequiresSameBytes
+--- PASS: TestApprovalRequiresSameBytes (1.28s)
+PASS
+ok  	swarm	23.106s

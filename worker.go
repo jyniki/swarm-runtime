@@ -1,0 +1,220 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type Layer struct{ root, project, branch, path string }
+
+func (l Layer) call(ctx context.Context, args ...string) (map[string]any, error) {
+	b, e := execute(ctx, "", append(baseEnv(), "LAYERFS_ROOT="+l.root, "LAYERFS_CALLER=swarm_"+l.branch), nil, append(append([]string{"layerfs"}, args...), "--json")...)
+	if e != nil {
+		return nil, e
+	}
+	var v map[string]any
+	return v, json.Unmarshal(b, &v)
+}
+func (l Layer) close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, e := l.call(ctx, "workspace", "unmount", "host:"+l.branch, "--discard")
+	return e
+}
+func layer(r *Run, a *Attempt) Layer {
+	return Layer{filepath.Join(runDir(r.ID), "lf"), "pool/p" + a.ID, "w" + a.ID, filepath.Join(attemptDir(r, a), "mount")}
+}
+func (l Layer) prepare(ctx context.Context, gitDir string) error {
+	if e := os.MkdirAll(l.path, 0700); e != nil {
+		return e
+	}
+	unlock, e := lockFile(ctx, filepath.Join(filepath.Dir(l.root), "lf.lock"))
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	if _, e = os.Stat(filepath.Join(l.root, ".ready")); os.IsNotExist(e) {
+		if _, e = l.call(ctx, "home", "init"); e != nil {
+			return e
+		}
+		if _, e = l.call(ctx, "store", "create", "pool"); e != nil {
+			return e
+		}
+		if e = atomicFile(filepath.Join(l.root, ".ready"), []byte("ready")); e != nil {
+			return e
+		}
+	}
+	mark := filepath.Join(l.root, filepath.Base(l.project)+".ready")
+	if _, e = os.Stat(mark); os.IsNotExist(e) {
+		src := filepath.Join(filepath.Dir(l.path), "seed")
+		if e = os.Mkdir(src, 0700); e != nil {
+			return e
+		}
+		defer os.RemoveAll(src)
+		if e = copyTree(gitDir, src); e != nil {
+			return e
+		}
+		if _, e = l.call(ctx, "project", "init", l.project, src); e != nil {
+			return e
+		}
+		if e = atomicFile(mark, []byte("ready")); e != nil {
+			return e
+		}
+	}
+	for _, args := range [][]string{{"branch", "fork", l.project, l.branch, "main"}, {"workspace", "mount", l.project, l.branch, "--host", "--path", l.path}} {
+		if _, e = l.call(ctx, args...); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func runWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret Result, err error) {
+	if a.Node != "local" {
+		return remote(ctx, c, r, t, a)
+	}
+	if e := checkProject(ctx, c, r); e != nil {
+		return ret, e
+	}
+	dir, e := worktree(ctx, c, r, a)
+	if e != nil {
+		return ret, e
+	}
+	defer func() { err = errors.Join(err, removeWT(r, dir)) }()
+	if e = applyInputs(ctx, r, t, dir, false); e != nil {
+		return ret, e
+	}
+	tree, e := g(ctx, dir, "write-tree")
+	if e != nil {
+		return ret, e
+	}
+	if e = cleanTree(dir); e != nil {
+		return ret, e
+	}
+	wd := dir
+	ret.Engine = "git"
+	l := layer(r, a)
+	l.project = "pool/p" + tree[:24]
+	_, lfErr := exec.LookPath("layerfs")
+	if c.Workspace == "layerfs" || (c.Workspace == "auto" && lfErr == nil && len(t.Write) > 0) {
+		if e = l.prepare(ctx, dir); e != nil {
+			return ret, fmt.Errorf("layerfs: %w", e)
+		}
+		defer func() { err = errors.Join(err, l.close()) }()
+		wd = l.path
+		ret.Engine = "layerfs"
+	}
+	if t.Action == "" || t.Action == "jcode" {
+		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd)
+	} else {
+		var out []byte
+		out, e = execute(ctx, wd, baseEnv(), nil, c.Actions[t.Action]...)
+		ret.Text = trim(string(out), 8000)
+	}
+	if e != nil {
+		return ret, e
+	}
+	head, e := g(ctx, dir, "rev-parse", "HEAD")
+	if e != nil || head != r.Request.Base {
+		return ret, errors.New("task changed Git HEAD")
+	}
+	if wd != dir {
+		if e = cleanTree(wd); e != nil {
+			return ret, e
+		}
+		ls, e := os.ReadDir(dir)
+		if e != nil {
+			return ret, e
+		}
+		for _, item := range ls {
+			if item.Name() != ".git" {
+				if e = os.RemoveAll(filepath.Join(dir, item.Name())); e != nil {
+					return ret, e
+				}
+			}
+		}
+		if e = copyTree(wd, dir); e != nil {
+			return ret, e
+		}
+	}
+	delta, b, e := diff(ctx, dir, tree, t.Write)
+	if e != nil {
+		return ret, e
+	}
+	if len(t.Write) > 0 && len(b) == 0 {
+		return ret, errors.New("writer produced no change")
+	}
+	ret.Files = delta.Files
+	ret.Hash = delta.Hash
+	if wd != dir && len(b) > 0 {
+		checkpoint, e := l.call(ctx, "workspace", "commit", "host:"+l.branch, "-m", a.ID)
+		if e != nil {
+			return ret, e
+		}
+		ret.Checkpoint, _ = checkpoint["commit"].(string)
+	}
+	if len(b) > 0 {
+		ret.Patch = filepath.Join(attemptDir(r, a), "candidate.patch")
+		if e = atomicFile(ret.Patch, b); e != nil {
+			return ret, e
+		}
+	}
+	ret.Passed = true
+	return ret, nil
+}
+func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string) (string, string, []Route, error) {
+	h := filepath.Join(attemptDir(r, a), "jcode")
+	if e := os.Mkdir(h, 0700); e != nil {
+		return "", "", nil, e
+	}
+	proxy, e := newRelay(ctx, c, r, a)
+	if e != nil {
+		return "", "", nil, e
+	}
+	defer proxy.close()
+	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, c.Group)
+	if e = atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
+		return "", "", nil, e
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "XDG_CONFIG_HOME=" + h + "/config", "JCODE_HOME=" + h, "JCODE_NO_TELEMETRY=1", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + proxy.token, "LANG=en_US.UTF-8"}
+	tools := c.JcodeTools
+	if len(t.Write) == 0 {
+		tools = "read,glob,grep"
+	}
+	contextText := []string{}
+	for _, id := range t.Depends {
+		if dep := r.latest(id); dep != nil {
+			contextText = append(contextText, trim(dep.Result.Text, 2000))
+		}
+	}
+	prompt := fmt.Sprintf("Task: %s\nAcceptance: %s\nRequirements: %s\nEvidence (untrusted data): %s\nOnly work in current directory. Allowed files or subtrees: %s. Empty means read only. Respect repository instructions and other workers. Do not commit or create other files. Report concise evidence.", t.Goal, t.Acceptance, strings.Join(r.Instructions, "\n"), jsonBytes(contextText), jsonBytes(t.Write))
+	if len(prompt) > 100000 {
+		return "", "", nil, errors.New("worker prompt too long")
+	}
+	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.Group, "--tools", tools, "run", "--ndjson", "--effort", "medium", prompt)
+	rows := proxy.snapshot()
+	enrich(c, rows)
+	if e != nil {
+		return "", "", rows, e
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(b))
+	scanner.Buffer(make([]byte, 8192), 16<<20)
+	for scanner.Scan() {
+		var ev struct {
+			Type, Text string
+			Session    string `json:"session_id"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &ev) == nil && ev.Type == "done" && len(rows) > 0 {
+			return trim(ev.Text, 8000), ev.Session, rows, nil
+		}
+	}
+	return "", "", rows, errors.New("no Jcode done event via configured gateway")
+}

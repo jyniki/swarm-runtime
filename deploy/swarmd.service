@@ -1,0 +1,13 @@
+[Unit]
+Description=Swarm per-user runtime
+After=network-online.target
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/swarmctl serve
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=8
+UMask=0077
+TimeoutStopSec=75
+[Install]
+WantedBy=default.target

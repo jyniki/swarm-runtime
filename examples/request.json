@@ -1,0 +1,11 @@
+{
+ "project":"sample", "mode":"local", "commander":"codex",
+ "source":"cli", "reference":"demo-001",
+ "goal":"Implement double.py and square.py, each a single pure Python function with no imports.",
+ "acceptance":"Verify behavior on negative, zero and positive integers. Only the two listed files may change.",
+ "tasks":[
+  {"id":"double","goal":"Add double.py defining double(x) that returns x+x. No other files.","write":["double.py"]},
+  {"id":"square","goal":"Add square.py defining square(x) that returns x*x. No other files.","write":["square.py"]}
+ ],
+ "checks":["verify"]
+}

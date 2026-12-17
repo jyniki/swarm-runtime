@@ -1,0 +1,60 @@
+# 接入与运维
+
+## 运行接口
+
+`swarmd` 使用本机回环 HTTP，要求 `Authorization: Bearer <api.token 文件内容>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。所有 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
+
+|方法和路径|语义|
+|---|---|
+|GET /v1/health|版本、活动作业数|
+|POST /v1/runs|见 `examples/request.json`。不传 tasks 自动规划|
+|GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
+|GET /v1/runs/{id}|读取运行快照及 epoch、revision|
+|POST /v1/runs/{id}/commands|`{"op":"switch","value":"claude-code","epoch":1,"revision":1}`。过时代次或修订被拒绝。CLI 会先读取当前版本|
+|GET /v1/runs/{id}/events|`after` 或 `Last-Event-ID` 指定上次序号，默认每批 256；`Accept: text/event-stream` 实时续传|
+|GET /v1/runs/{id}/artifacts|结果摘要、工作目录、每次尝试、路由与补丁路径|
+
+MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 tools/list。客户端配置见 `examples/mcp.json`，GUI PATH 不完整时使用绝对路径。工具包含 run、list、inspect、events、artifacts、message、pause、resume、switch、cancel、select、retry、bind，均以 `swarm_` 开头。MCP 未开放任意 shell、任意路径加载、人工核销和批准。
+
+## 连接三个工作台
+
+`integrations/workbench.py` 是 CLI 桥接，使用工作台已有的授权，不修改工作台。只读解析默认只输出外部记录标识，不把工单内容直接当作提示。命令示例：
+
+```sh
+python3 integrations/workbench.py orca REPO_NAME --environment ENV_ID
+python3 integrations/workbench.py orca REPO_NAME --environment ENV_ID --bind RUN_ID
+python3 integrations/workbench.py t3 THREAD_ID --bind RUN_ID
+python3 integrations/workbench.py multica ISSUE_ID --environment WORKSPACE_ID --bind RUN_ID
+python3 integrations/workbench.py t3 THREAD_ID --list
+python3 integrations/workbench.py multica ISSUE_ID --environment WORKSPACE_ID --event EVENT_ID --project ALIAS --goal '明确的目标'
+```
+
+Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Multica 使用 Workspace ID。`--event` 需要稳定且在同一外部对象内唯一。`--bind` 只关联现有 Run，不派工。展示结果通过 `inspect`、`events`、`artifacts` 或 MCP。未实现产品内原生 UI 插件、自动写回 Issue、看板和 HiFox 流转。工作台与 Swarm 使用不同的状态语义，回写必须独立授权。
+
+## Mac / Linux 节点
+
+首选 Mac 本机服务配合 SSH 节点。SSH 使用已验证主机密钥和非交互登录，关闭端口转发。单机只读节点不要求安装 Go：可由管理员在远端部署 `deploy/swarm-node.py`，使用 Python 3.10+，确保脚本可执行，`~/.local/share/swarm/node.json` 示例：
+
+```json
+{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"allow_jcode":false,"timeout":300,"group":"group/swarm-auto"}
+```
+
+远端已有本机 Magpie 组且允许真实推理时才打开 `allow_jcode`。SSH 非交互 PATH 需包含 Jcode。Python 节点只允许只读任务；有写入需求时使用 Go 节点。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
+
+Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
+
+```json
+{"nodes":{"rt_dev":{"host":"rt_dev","binary":"/opt/swarm/swarm-node.py","projects":["sample"],"slots":2}}}
+```
+
+Go 节点 `binary` 填 `swarmctl` 的绝对路径，使用自身 `config.json`。远端各自直接检出同一 SHA，配置同名项目，Git origin 规范化指纹必须一致。节点回执在 `node-jobs/<attempt>/receipt.json`，作业编号与请求指纹同时匹配才可复用。
+
+- `local` 限协调器本机；`remote` 强制 Worker 走远端；`auto` 和 `hybrid` 优先使用空闲本机并根据在途负载选其他节点。显式 `task.node` 可指定节点，集成与验收固定在协调器。多个节点共用 Magpie 账户时需要另设账户总预算。
+- 写任务默认本机。**只有明确获准的 Git 通道**才在节点配置 `candidate_push_remote: {"sample":"approved"}`，同时在协调器 `nodes.rt_dev` 配置 `candidate_fetch_remote: {"sample":"approved"}`。`approved` 指两端 Git 已存在且获准使用的 remote 名称，不是 URL。Go 节点用独立 commit-tree 和只允许新建的 `refs/swarm/candidates/<attempt>` 传递成果。协调器独立 fetch，校验 SHA、父提交、内容摘要与路径。候选引用不自动删除。实际推送前需核对仓库规则和授权，不能以此绕过提交、评审与保护分支流程。
+- 有未发布前驱补丁的步骤必须回协调器继续，强制远端时明确阻塞。网络失败后先查原回执，不用新编号重放未知任务。SSH 进程断开不保证远端自动停止。常驻服务若迁至远端，先停旧派工并核对剩余任务，不能同时启动两套协调器处理同一批任务。
+
+## 运行边界
+
+每个 Run 当前一个 Git 仓库。协调器可并发管理多个项目；跨仓原子交付、共享 Jcode daemon 会话池、无人值守主控容灾、平台原生双向插件不包含在本版本内。当前 `project list` 只枚举显式注册，软链和 roots 按名解析。上下文来自 Git 树、根指令、任务和证据；未接入自动 TeamAI 分享或 HiFox 外发。总控依赖本机 CLI 的认证和运行策略。使用可信代码和配置；需要恶意代码级隔离时应另配受限账户或沙箱。
+
+服务停止前暂停并等待当前步骤交回结果。升级先保留旧二进制、私有配置和停服后的完整状态目录，回退时用同一版本与对应状态。不要用同一个 SQLite 文件做跨主机共享。不再使用时退出服务、撤销自行登记的自启和 MCP，先保存需保留的成果，再按 Run 处置工作区。

@@ -1,0 +1,22 @@
+# Local builds and test outputs
+/bin/
+/swarm
+*.test
+*.prof
+/coverage.out
+__pycache__/
+*.py[cod]
+.DS_Store
+.work/
+# Private instance configuration and runtime data
+/.swarm/
+/config.json
+/node.json
+/api.token
+/state.db*
+/runs/
+/node-jobs/
+/routing-*/
+.env
+.env.*
+!.env.example
