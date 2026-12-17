@@ -1,0 +1,55 @@
+# SW-019 · 多仓候选集联合放行
+
+`integrations/bundle.py` 是本地协调客户端。一个 `bundle` 对应多个独立 Git 基线与多个实际 Swarm Run，全部验收成功才原子写出一份交付清单。它不提交、合并、推送或发布分支，也不让一仓的脚本进入另一仓目录。每个 Run 的工作区和证据由原 Runtime 持有。
+
+## 离线实测
+
+在源码根目录执行 `make build` 后运行：
+
+```sh
+python3 -B integrations/test_bundle.py bin/swarmctl
+```
+
+测试自动构造 `contracts`、`api`、`client` 三个临时 Git 仓，独立本机服务和私有状态。调用的是注册的固定合成命令，不使用外部项目、远端 Git 或模型。已实测：契约仓待审时不创建下游、原提交交付后故意丢弃客户端回执再重启协调器仍复用同一 Run、两下游独立执行、三份检查与审批通过后生成清单、反复验证不重复派工。缺失 SHA、环依赖、同 ID 更换清单、候选漂移、篡改交付文件、契约内容不一致与上游失败都拒绝放行。
+
+## 清单约定
+
+以下仅示意自建 Demo。`base` 必须替换为各仓真实完整 SHA（40 或 64 位小写十六进制）；别名必须提前登记到本地 `config.json` 的 `projects`。`produce` 和 `verify` 是示例中配置的固定命令名。另见 `integrations/test_bundle.py` 的可运行示例。
+
+```json
+{
+  "bundle": "schema-demo-01",
+  "repositories": {
+    "contracts": {
+      "base": "<contract-sha>", "depends": [],
+      "request": {"goal":"更新契约", "commander":"manual", "checks":["verify"], "tasks":[{"id":"update", "action":"produce", "goal":"写入新版本", "write":["schema.txt"]}]}
+    },
+    "api": {
+      "base": "<api-sha>", "depends": ["contracts"],
+      "request": {"goal":"API 匹配契约", "commander":"manual", "checks":["verify"], "tasks":[{"id":"update", "action":"produce", "goal":"匹配协议", "write":["schema.txt"]}]}
+    },
+    "client": {
+      "base": "<client-sha>", "depends": ["contracts"],
+      "request": {"goal":"客户端匹配契约", "commander":"manual", "checks":["verify"], "tasks":[{"id":"update", "action":"produce", "goal":"匹配协议", "write":["schema.txt"]}]}
+    }
+  },
+  "contracts": [{"contracts":"schema.txt", "api":"schema.txt", "client":"schema.txt"}]
+}
+```
+
+`depends` 指仓库之间的前置条件，不传输源码；需要共同交付的跨仓文件放进同一 `contracts` 对象，工具读取各 Git 暂存区中的对应普通文件并按字节比较。可以声明多组契约。各仓的 `checks` 仍需独立测试业务行为。为避免绕过基线与授权，工具仅接收固定的请求字段，并强制 Worker 本地执行。仅使用已审查的 manifest 和命令；`jcode` 或非 manual 总控可能产生费用。
+
+## 执行、恢复与复核
+
+```sh
+SWARMCTL="$PWD/bin/swarmctl" python3 integrations/bundle.py demo.json --wait 30
+SWARMCTL="$PWD/bin/swarmctl" python3 integrations/bundle.py demo.json --verify
+```
+
+- `0 ready`：交付清单已生成；`0 verified`：使用 `--verify` 复核了已有记录和当前证据，无新建 Run。
+- `2 pending`：到达轮询上限或等待人工审阅。输出各 Run 编号和阻塞状态。按项目门禁完成各自的审阅、明确授权后再运行原命令。未通过的仓不解锁下游。
+- `1 blocked`：检查、权限、基线、来源、产物、网络或协议出现问题。本次不放行。已经启动的其他 Run 不会被擅自取消。先核对原 Run 和证据，再按原有恢复流程处理，不盲目创建重试。重做已批准的候选或更改清单应使用新 `bundle` 名称。
+
+日志目录 `SWARM_HOME/bundles/<bundle>/`。由跨进程文件锁保证单写入者，`journal.json` 存储规范化输入摘要、Git 身份、Run ID、已核验候选。每仓请求键由输入摘要和仓库别名构造，响应遗失后可以安全重投。`delivery.json` 仅在所有仓达到 `ready`、检查存在、工作树干净（允许已核验的暂存差异）、补丁 SHA 与磁盘证据一致、共同契约通过且再次核对所有候选之后才原子更名。集合摘要为去掉 `set_sha256` 字段后，对排序的紧凑 UTF-8 JSON 做 SHA-256。
+
+**放行要求**：执行实际交付前重新跑 `--verify`，匹配期望的集合摘要并得到 `verified` 才能使用。旧 `delivery.json` 是历史快照，单靠文件存在不构成有效放行。原子性仅针对一份清单，不包含跨仓 Git 事务、分布式写锁或外部仓库发布。恢复必须复用同一运行时实例与私有状态。

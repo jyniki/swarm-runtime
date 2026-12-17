@@ -20,6 +20,8 @@ import (
 )
 
 const usage = `Swarm Runtime
+  swarm acp --demo | swarm acp --project NAME --allow-runs
+  swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME] [--routing FILE]
   swarmctl project add NAME /absolute/path | project list | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
@@ -31,7 +33,7 @@ const usage = `Swarm Runtime
   swarmctl bind ID SOURCE REFERENCE | reconcile ID ATTEMPT confirmed-inactive
   swarmctl recover ID ATTEMPT | swarmctl mcp | swarmctl route-check
   swarmctl demo-mcp orca|multica ENVIRONMENT
-  swarmctl demo-session SOURCE ENVIRONMENT CONVERSATION start|status|attach|cancel [RUN_ID|CURSOR]
+  swarmctl demo-session SOURCE ENVIRONMENT CONVERSATION start|new|status|history|use|attach|cancel [RUN_ID|CURSOR|EVENT_ID] [EVENT_ID]
   SWARM_HOME controls configuration/state. SWARM_ADDR=127.0.0.1:8741`
 
 func initConfig(args []string) error {
@@ -244,6 +246,12 @@ func runCLI(ctx context.Context, args []string) error {
 	}
 	if one(op, "demo-session", "demo-mcp") {
 		return demoCLI(ctx, append([]string{op}, args...))
+	}
+	if op == "maintenance" {
+		return maintenance(ctx, args)
+	}
+	if op == "acp" {
+		return acp(ctx, args)
 	}
 	if op == "init" {
 		return initConfig(args)

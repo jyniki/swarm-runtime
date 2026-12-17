@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""Synthetic, loopback-only, ephemeral Multica + T3 acceptance. No external accounts."""
+
+import contextlib, os, tempfile, subprocess, shutil, sys, socket, time, json, secrets, uuid, urllib.request, urllib.error, signal, re
+from pathlib import Path
+
+B = Path(__file__).resolve().parent
+S = B.parents[1]
+if len(sys.argv) != 2:
+    raise SystemExit("Pass an isolated checkout of multica v0.16.1")
+mcroot = Path(sys.argv[1]).resolve()
+if (
+    subprocess.check_output(
+        ["git", "-C", mcroot, "rev-parse", "HEAD"], text=True
+    ).strip()
+    != "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b"
+):
+    raise SystemExit("Unexpected Multica source version")
+if subprocess.check_output(
+    ["git", "-C", mcroot, "status", "--porcelain"], text=True
+).strip():
+    raise SystemExit("Use a clean temporary clone")
+if not __debug__:
+    raise SystemExit("Do not disable assertions")
+
+G = Path(os.environ.get("PG_BIN", "/opt/homebrew/opt/postgresql@17/bin"))
+C = Path(os.environ.get("SWARM_TEST_BIN", S / "bin/swarmctl")).resolve()
+M = shutil.which("multica")
+os.umask(0o077)
+
+
+def port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return str(s.getsockname()[1])
+
+
+def say(*args):
+    print(*args, flush=True)
+
+
+with (
+    tempfile.TemporaryDirectory(prefix="mclab-", dir="/tmp") as tmp,
+    contextlib.ExitStack() as stack,
+):
+    d = Path(tmp)
+    pg = d / "db"
+    pgport = port()
+    apiport = port()
+    url = "http://127.0.0.1:" + apiport
+    bin = d / "bin"
+    bin.mkdir()
+    env = dict(
+        HOME=tmp,
+        PATH=str(bin) + ":/usr/bin:/bin:/usr/sbin:/sbin",
+        TMPDIR=tmp,
+        LANG="en_US.UTF-8",
+        NO_PROXY="localhost,127.0.0.1",
+        HTTP_PROXY="http://127.0.0.1:1",
+        HTTPS_PROXY="http://127.0.0.1:1",
+        DO_NOT_TRACK="1",
+        XDG_CONFIG_HOME=tmp + "/cfg",
+        APP_ENV="test",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_CONFIG_NOSYSTEM="1",
+    )
+    # Use a build overlay solely to keep the private HTTP server on loopback.
+    main = mcroot / "server/cmd/server/main.go"
+    body = main.read_text()
+    orig = 'newMainHTTPServer(":"+port, r)'
+    if body.count(orig) != 1:
+        raise RuntimeError("unexpected HTTP listener")
+    target = d / "main.go"
+    target.write_text(body.replace(orig, 'newMainHTTPServer("127.0.0.1:"+port, r)'))
+    overlay = d / "overlay.json"
+    overlay.write_text(json.dumps({"Replace": {str(main): str(target)}}))
+    for name, cmd in [("mc-local", "server"), ("mc-migrate", "migrate")]:
+        subprocess.run(
+            ["go", "build", "-overlay=" + str(overlay), "-o", d / name, "./cmd/" + cmd],
+            cwd=mcroot / "server",
+            check=True,
+            timeout=240,
+        )
+
+    def run(*cmd, ev=None, ok=True, cwd=d, stdin=None, timeout=25):
+        r = subprocess.run(
+            cmd,
+            env=ev or env,
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            input=stdin,
+            timeout=timeout,
+        )
+        if r.returncode and ok:
+            raise RuntimeError(
+                (
+                    Path(cmd[0]).name,
+                    cmd[1:3],
+                    r.returncode,
+                    re.sub("[a-zA-Z0-9_.-]{40,}", "<redacted>", r.stderr[-380:]),
+                )
+            )
+        return r.stdout
+
+    def stop(p):
+        if p.poll() == None:
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(timeout=7)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+
+    def start(name, *cmd, ev=None):
+        log = stack.enter_context((d / name).open("w"))
+        p = subprocess.Popen(
+            cmd,
+            env=ev or env,
+            stdout=log,
+            stderr=log,
+            stdin=subprocess.DEVNULL,
+            cwd=d,
+            start_new_session=True,
+        )
+        stack.callback(stop, p)
+        return p
+
+    def waitport(p, n):
+        for _ in range(100):
+            if p.poll() != None:
+                raise RuntimeError("startup failure")
+            try:
+                with socket.create_connection(("127.0.0.1", int(n)), 0.15):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("startup timeout")
+
+    def api(path, obj):
+        req = urllib.request.Request(
+            url + path,
+            data=json.dumps(obj).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=6))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError((e.code, e.read()[:130]))
+
+    def mc(*args):
+        return json.loads(run(M, *args, "--output", "json", ev=client))
+
+    run(
+        G / "initdb",
+        "-D",
+        pg,
+        "-U",
+        "demo",
+        "--locale=C",
+        "-E",
+        "UTF8",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "--no-sync",
+    )
+    run(
+        G / "pg_ctl",
+        "-D",
+        pg,
+        "-l",
+        d / "pg.log",
+        "-o",
+        f"-p {pgport} -h '' -k {d}",
+        "-w",
+        "start",
+    )
+    stack.callback(run, G / "pg_ctl", "-D", pg, "-m", "fast", "-w", "stop")
+
+    serverenv = dict(
+        env,
+        PORT=apiport,
+        JWT_SECRET=secrets.token_hex(32),
+        DATABASE_URL=f"postgres://demo@/postgres?host={d}&port={pgport}&sslmode=disable",
+        FRONTEND_ORIGIN=url,
+        ALLOW_SIGNUP="true",
+        LOCAL_UPLOAD_DIR=str(d / "uploads"),
+    )
+    os.symlink(mcroot / "server/migrations", d / "migrations")
+    run(d / "mc-migrate", "up", ev=serverenv, timeout=50)
+    say("database migrated")
+    server = start("api.log", d / "mc-local", ev=serverenv)
+    waitport(server, apiport)
+    user = "pilot@example.invalid"
+    api("/auth/send-code", {"email": user})
+    otp = re.search(
+        "Verification code for pilot@example.invalid: ([0-9]+)",
+        (d / "api.log").read_text(),
+    ).group(1)
+    tok = api("/auth/verify-code", {"email": user, "code": otp})["token"]
+    client = dict(env, MULTICA_SERVER_URL=url, MULTICA_TOKEN=tok)
+    w = mc(
+        "workspace",
+        "create",
+        "--name",
+        "Swarm Sandbox",
+        "--slug",
+        "swarm-sandbox",
+        "--issue-prefix",
+        "SWD",
+    )
+    say("isolated workspace created")
+    wid = w["id"]
+    client["MULTICA_WORKSPACE_ID"] = wid
+    (d / ".multica").mkdir(exist_ok=True)
+    (d / ".multica/config.json").write_text(
+        json.dumps(dict(server_url=url, workspace_id=wid, token=tok))
+    )
+    proj = mc("project", "create", "--title", "Demo")
+    pid = proj["id"]
+    say("synthetic project created")
+    ctl = C
+    swport = port()
+    senv = dict(env, SWARM_HOME=str(d / "s"), SWARM_ADDR="127.0.0.1:" + swport)
+    repo = d / "demo"
+    shutil.copytree(S / "examples/swarm-demo/app", repo)
+
+    def ctlrun(*args):
+        return run(ctl, *args, ev=senv, cwd=repo)
+
+    for args in [
+        ("init", "-q"),
+        ("add", "intervals.py", "verify.py"),
+        (
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qm",
+            "synthetic",
+        ),
+    ]:
+        run("git", *args, cwd=repo)
+    ctlrun("init", "--project", repo)
+    cf = d / "s/config.json"
+    cfg = json.loads(cf.read_text())
+    # An isolated sentinel makes the cancellation window deterministic.
+    gate=d/'slow'
+    action = [sys.executable,'-B','-c',"import time,sys,runpy,pathlib; time.sleep(12 if pathlib.Path(sys.argv[1]).is_file() else 0);runpy.run_path('verify.py')",str(gate)]
+    verify = {"verify": [sys.executable, "-B", "verify.py"]}
+    cfg.update(
+        roots=[],
+        demo_sessions=True,
+        actions={"verify":action},
+        checks=verify,
+        workspace="git",
+        worktrees=str(d / "trees"),
+        require_checks=True,
+    )
+    cf.write_text(json.dumps(cfg))
+    sp = start("swarm.log", ctl, "serve", ev=senv)
+    waitport(sp, swport)
+    (d / "adapter.json").write_text(
+        json.dumps(
+            dict(
+                ctl=str(ctl), workspace=wid, home=str(d / "s"), addr=senv["SWARM_ADDR"]
+            )
+        )
+    )
+    ad = bin / "swarm-multica-demo"
+    ad.write_text(
+        "#!"
+        + sys.executable
+        + "\n"
+        + (S / "integrations/multica/profile.py").read_text()
+    )
+    ad.chmod(0o700)
+    did = str(uuid.uuid4())
+    client["MULTICA_DAEMON_ID"] = did
+    agentd = start(
+        "daemon.log",
+        M,
+        "daemon",
+        "start",
+        "--foreground",
+        "--no-auto-update",
+        "--no-auto-reload",
+        "--daemon-id",
+        did,
+        "--workspaces-root",
+        str(d / "tasks"),
+        "--poll-interval",
+        "1s",
+        "--heartbeat-interval",
+        "2s",
+        ev=client,
+    )
+    time.sleep(2)
+    say("daemon", agentd.poll())
+    prof = mc(
+        "runtime",
+        "profile",
+        "create",
+        "--display-name",
+        "Swarm Demo",
+        "--command-name",
+        "swarm-multica-demo",
+        "--runtime-type",
+        "opencode",
+        "--daemon-id",
+        did,
+    )
+    say("custom profile created")
+    for i in range(12):
+        runtimes = mc("runtime", "list")
+        rt = next(
+            (
+                x
+                for x in runtimes
+                if x.get("runtime_profile_id") == prof["id"]
+                or x.get("profile_id") == prof["id"]
+            ),
+            None,
+        )
+        if rt:
+            break
+        time.sleep(0.5)
+    if rt is None:
+        raise RuntimeError(
+            ("runtime missing", len(runtimes), list(runtimes[0]) if runtimes else [])
+        )
+    say("runtime detected")
+    agent = mc("agent", "create", "--name", "Swarm Demo", "--runtime-id", rt["id"])
+    aid = agent["id"]
+    say("agent ready")
+    (d / "adapter.json").write_text(
+        json.dumps(
+            dict(
+                ctl=str(ctl),
+                workspace=wid,
+                home=str(d / "s"),
+                addr=senv["SWARM_ADDR"],
+                multica=M,
+                server=url,
+                agent=aid,
+                project=pid,
+            )
+        )
+    )
+    issue = mc(
+        "issue",
+        "create",
+        "--title",
+        "SWARM_DEMO_CHECK",
+        "--project",
+        pid,
+        "--assignee-id",
+        aid,
+        "--status",
+        "todo",
+    )
+    iid = issue["id"]
+    say("issue created")
+    for i in range(35):
+        runs = mc("issue", "runs", iid)
+        rs = json.loads(ctlrun("list"))
+        if runs and i % 5 == 0:
+            say("multica run", runs[0].get("status"), len(rs))
+        if runs and runs[0].get("status") in [
+            "completed",
+            "failed",
+            "cancelled",
+            "succeeded",
+        ]:
+            break
+        time.sleep(0.5)
+    say(
+        "results",
+        [(x.get("status"), str(x.get("error", ""))[:120]) for x in runs],
+        len(rs),
+    )
+
+    if not rs:
+        raise RuntimeError("Swarm not reached")
+    assert len(rs) == 1 and rs[0]["state"] == "awaiting_review"
+    assert runs[0]["status"] == "completed" and rs[0]["id"] in str(runs[0]["result"]), (
+        "Missing Swarm receipt in Multica result"
+    )
+    first = runs[0]["id"]
+    dup = mc("issue", "rerun-task", first, "--fresh")
+    say("rerun requested")
+    for _ in range(30):
+        rows = mc("issue", "runs", iid)
+        done = [u for u in rows if u["id"] != first and u["status"] == "completed"]
+        if done:
+            break
+        time.sleep(0.5)
+    assert done and rs[0]["id"] in str(done[0]["result"])
+    assert len(json.loads(ctlrun("list"))) == 1
+    say("PASS: real local Multica profile, assigned issue + fresh rerun; same Swarm ID")
+    rid = rs[0]["id"]
+    tenv = dict(senv, PATH=os.environ["PATH"], T3CODE_HOME=str(d / "t3"))
+    t3 = shutil.which("t3")
+    t3dir = d / "t3"
+    tc = t3dir / "userdata"
+    tc.mkdir(parents=True)
+    provider = dict(
+        driver="acpRegistry",
+        displayName="Swarm Demo",
+        enabled=True,
+        config=dict(
+            source="local",
+            enabled=True,
+            commandPath=str(ctl),
+            commandArgs=["acp", "--demo"],
+            customModels=["swarm"],
+        ),
+    )
+    (tc / "settings.json").write_text(
+        json.dumps(dict(providerInstances={"swarm-demo": provider}))
+    )
+
+    def t3cmd(*a, ok=True):
+        return run(
+            t3, *a, "--base-dir", str(t3dir), ev=tenv, cwd=repo, ok=ok, timeout=40
+        )
+
+    t3cmd("project", "add", str(repo), "--title", "Swarm Demo")
+    t3port = port()
+    tserver = start(
+        "t3.log",
+        t3,
+        "--base-dir",
+        str(t3dir),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        t3port,
+        "--no-browser",
+        ev=tenv,
+    )
+    waitport(tserver, t3port)
+    for _ in range(20):
+        if t3cmd("thread", "list", "--project", str(repo), "--json", ok=False):
+            break
+        time.sleep(0.25)
+    reply = json.loads(
+        t3cmd(
+            "thread",
+            "start",
+            str(repo),
+            "/attach " + rid,
+            "--title",
+            "Swarm Demo",
+            "--provider",
+            "swarm-demo",
+            "--model",
+            "swarm",
+            "--wait",
+            "--json",
+        )
+    )
+    assert rid in reply["reply"], reply["reply"][:90]
+    resume = json.loads(
+        t3cmd(
+            "thread", "send", reply["threadId"], "SWARM_DEMO_STATUS", "--wait", "--json"
+        )
+    )
+    assert rid in resume["reply"] and "SWARM_OK" in resume["reply"]
+    ctlrun("demo-session", "orca", "lab", "session-001", "attach", rid)
+    for name in ["demo_status", "demo_start"]:
+        q = dict(
+            jsonrpc="2.0",
+            id=1,
+            method="tools/call",
+            params=dict(name=name, arguments=dict(conversation="session-001")),
+        )
+        payload = json.loads(
+            run(ctl, "demo-mcp", "orca", "lab", stdin=json.dumps(q) + "\n", ev=senv)
+        )["result"]
+        view = json.loads(payload["content"][0]["text"])
+        assert view["verified"] and view["run_id"] == rid
+    assert (
+        len(json.loads(ctlrun("list"))) == 1
+        and len(json.loads(ctlrun("inspect", rid))["attempts"]) == 2
+    )
+    say(
+        "PASS: Multica custom runtime + T3 Go ACP /attach and follow-up + Orca scoped MCP, one Swarm run and two attempts"
+    )
+
+    # Rotate the origin, pre-bind both other clients via the local coordinator.
+    # Identical Issue titles are intentionally used to catch accidental title joins.
+    import hashlib
+    for turn in ('orca','t3'):
+        conversation = 'origin-' + turn
+        if turn == 'orca':
+            ask = dict(jsonrpc='2.0',id=2,method='tools/call',params=dict(name='demo_start',arguments=dict(conversation=conversation)))
+            initial = json.loads(run(ctl,'demo-mcp','orca','lab',stdin=json.dumps(ask)+'\n',ev=senv))['result']
+            rid = json.loads(initial['content'][0]['text'])['run_id']
+            assert json.loads(ctlrun('wait',rid,'20'))['state']=='awaiting_review'
+            message='/attach '+rid
+        else:
+            message='SWARM_DEMO_CHECK'
+        response=json.loads(t3cmd('thread','start',str(repo),message,'--title','Test '+turn,'--provider','swarm-demo','--model','swarm','--wait','--json'))
+        observed=re.search('run=([a-f0-9]{24})',response['reply']).group(1)
+        if turn=='t3':
+            rid=observed
+            ctlrun('demo-session','orca','lab',conversation,'attach',rid)
+        assert observed==rid
+        assert json.loads(ctlrun('demo-session','orca','lab',conversation,'status'))['verified']
+        ii=mc('issue','create','--allow-duplicate','--title','SWARM_DEMO_CHECK','--project',pid,'--status','todo')['id']
+        sid='ses_'+hashlib.sha256((wid+':'+aid+':'+ii).encode()).hexdigest()[:32]
+        ctlrun('demo-session','multica',wid,aid+':'+sid,'attach',rid)
+        mc('issue','assign',ii,'--to-id',aid)
+        for _ in range(50):
+            items=mc('issue','runs',ii)
+            if items and items[0]['status'] in ('failed','completed'):break
+            time.sleep(.25)
+        assert items[0]['status']=='completed' and rid in str(items[0]['result']),items[0]['status']
+        assert len(json.loads(ctlrun('inspect',rid))['attempts'])==2
+        say('PASS: origin',turn,'explicit attachment; one worker and one integration')
+    assert len(json.loads(ctlrun('list')))==3
+    say('PASS: 3 origins, 3 distinct runs, no duplicate execution')
+
+    gate.touch()
+    prior={r['id'] for r in json.loads(ctlrun('list'))}
+    ci=mc('issue','create','--allow-duplicate','--title','SWARM_DEMO_CHECK','--project',pid,'--assignee-id',aid,'--status','todo')['id']
+    for _ in range(50):
+        active=mc('issue','runs',ci)
+        extra=[x for x in json.loads(ctlrun('list')) if x['id'] not in prior]
+        if active and extra and extra[0]['state']=='running':break
+        time.sleep(.15)
+    assert active and len(extra)==1 and extra[0]['state']=='running'
+    mc('issue','cancel-task',active[0]['id'])
+    for _ in range(50):
+        interrupted=json.loads(ctlrun('inspect',extra[0]['id']))
+        if interrupted['state']=='cancelled':break
+        time.sleep(.15)
+    assert interrupted['state']=='cancelled',interrupted['state']
+    assert len(interrupted['attempts'])==1
+    say('PASS: Multica issue cancel stopped only the target Swarm run')

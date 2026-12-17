@@ -49,6 +49,10 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, e)
 			return
 		}
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") {
+			reject(w, errors.New("reserved key prefix"))
+			return
+		}
 		r, e := en.create(q.Context(), req, q.Header.Get("Idempotency-Key"))
 		if e != nil {
 			reject(w, e)
@@ -95,6 +99,10 @@ func (en *Engine) api(token string) http.Handler {
 		var cmd Command
 		if e := readBody(w, q, &cmd); e != nil {
 			reject(w, e)
+			return
+		}
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") {
+			reject(w, errors.New("reserved key prefix"))
 			return
 		}
 		r, e := en.command(q.PathValue("id"), cmd, q.Header.Get("Idempotency-Key"))

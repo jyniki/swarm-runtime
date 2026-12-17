@@ -1,0 +1,62 @@
+name: Swarm isolated verification
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: Offline checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify pinned dependencies
+        run: |
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+      - name: Format and static checks
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Race detection and synthetic repository tests
+        run: go test -count=1 -race -timeout=5m ./...
+      - name: Build native and cross-platform command
+        run: |
+          mkdir -p bin
+          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 .
+          bin/swarmctl version
+      - name: CLI, MCP, event stream and restart
+        run: python3 -B integrations/smoke.py bin/swarmctl
+      - name: Abrupt shutdown, deduplication and evidence protection
+        run: python3 -B integrations/fault_injection.py bin/swarmctl
+      - name: Offline commander handoff and failure recovery
+        run: python3 -B integrations/handoff_fault.py bin/swarmctl
+      - name: Isolated stdio bridge
+        run: python3 -B integrations/orca/test_bridge.py
+      - name: Synthetic three-repository delivery and cost accounting
+        run: |
+          python3 -B integrations/test_bundle.py bin/swarmctl
+          python3 -B integrations/benchmark_cost.py --check

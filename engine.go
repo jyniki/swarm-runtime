@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,13 +20,14 @@ type slot struct {
 	cancel          context.CancelFunc
 }
 type Engine struct {
-	mu    sync.Mutex
-	store *Store
-	c     Config
-	live  map[string]slot
-	wg    sync.WaitGroup
-	wake  chan struct{}
-	stop  bool
+	mu         sync.Mutex
+	store      *Store
+	c          Config
+	live       map[string]slot
+	unrecorded map[string]bool
+	wg         sync.WaitGroup
+	wake       chan struct{}
+	stop       bool
 }
 
 func engine(c Config) (*Engine, error) {
@@ -33,7 +35,7 @@ func engine(c Config) (*Engine, error) {
 	if e != nil {
 		return nil, e
 	}
-	en := &Engine{store: s, c: c, live: map[string]slot{}, wake: make(chan struct{}, 1)}
+	en := &Engine{store: s, c: c, live: map[string]slot{}, unrecorded: map[string]bool{}, wake: make(chan struct{}, 1)}
 	ids, e := s.ids(false)
 	if e != nil {
 		s.close()
@@ -48,23 +50,7 @@ func engine(c Config) (*Engine, error) {
 		if !r.working() {
 			continue
 		}
-		for _, a := range r.Attempts {
-			if a.Status != "running" {
-				continue
-			}
-			var saved Attempt
-			b, err := os.ReadFile(filepath.Join(attemptDir(r, a), "receipt.json"))
-			if err == nil && json.Unmarshal(b, &saved) == nil && saved.ID == a.ID && saved.Revision == a.Revision && saved.Task == a.Task && one(saved.Status, "done", "failed") {
-				*a = saved
-				applyReceipt(r, a)
-			} else {
-				a.Status = "unknown"
-				a.Error = "interrupted without durable receipt"
-				r.State = "blocked"
-				r.Reason = "outcome unknown: inspect before reconciling " + a.ID
-			}
-		}
-		if e = s.record(r, "recovered", r.State); e != nil {
+		if e = en.repair(r); e != nil {
 			s.close()
 			return nil, e
 		}
@@ -171,7 +157,14 @@ func (en *Engine) commandLocked(id string, cmd Command, key string) (*Run, error
 		}
 		r.State = "pausing"
 	case "resume":
-		if r.State != "paused" {
+		if r.State == "blocked" && strings.HasPrefix(r.Reason, admissionPrefix) {
+			if r.working() {
+				return nil, bad
+			}
+			if err := diskAdmission(en.c); err != nil {
+				return nil, err
+			}
+		} else if r.State != "paused" {
 			return nil, bad
 		}
 		r.State = "queued"
@@ -341,9 +334,13 @@ func (en *Engine) loop(ctx context.Context) {
 		case <-tick.C:
 		}
 		en.mu.Lock()
+		en.repairUnrecorded()
 		ids, e := en.store.ids(true)
 		if e == nil {
 			for _, id := range ids {
+				if en.unrecorded[id] {
+					continue
+				}
 				r, err := en.store.get(id)
 				if err == nil {
 					err = en.step(r)
@@ -438,6 +435,9 @@ func (en *Engine) step(r *Run) error {
 		}
 		for _, t := range r.Tasks {
 			if t.Candidate != "" && r.Selections[t.Candidate] == "" {
+				if r.working() {
+					return nil
+				}
 				if r.Request.Commander == "manual" {
 					return en.state(r, "choosing", "select candidate")
 				}
@@ -521,6 +521,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if len(r.Attempts) >= en.c.MaxAttempts {
 		return en.state(r, "blocked", "attempt budget exhausted")
 	}
+	if err := diskAdmission(en.c); err != nil {
+		return en.state(r, "blocked", admissionPrefix+err.Error())
+	}
 	a := &Attempt{ID: uid(), Task: t.ID, Kind: kind, Node: node, Epoch: r.Epoch, Revision: r.Revision, Status: "running", Started: now()}
 	if e := os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 		return e
@@ -542,18 +545,22 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	go func(x Attempt) {
 		defer en.wg.Done()
 		defer cancel()
-		var e error
-		switch kind {
-		case "worker":
-			x.Result, e = runWorker(ctx, en.c, &snap, t, &x)
-		case "integration":
-			x.Result, e = integrate(ctx, en.c, &snap, &x)
-		default:
-			x.Result, e = commander(ctx, en.c, &snap, &x)
-		}
-		if e == nil && x.Kind == "review" && x.Result.Passed {
-			e = verifyDelivery(ctx, &snap)
-		}
+		ctx := context.WithValue(ctx, managedJob{}, true)
+		e := supervise(ctx, cancel, &snap, &x, func() error {
+			var e error
+			switch kind {
+			case "worker":
+				x.Result, e = runWorker(ctx, en.c, &snap, t, &x)
+			case "integration":
+				x.Result, e = integrate(ctx, en.c, &snap, &x)
+			default:
+				x.Result, e = commander(ctx, en.c, &snap, &x)
+			}
+			if e == nil && x.Kind == "review" && x.Result.Passed {
+				e = verifyDelivery(ctx, &snap)
+			}
+			return e
+		})
 		x.Ended = now()
 		x.Status = "done"
 		if e != nil {
@@ -584,6 +591,7 @@ func (en *Engine) finish(id string, x *Attempt) {
 	delete(en.live, x.ID)
 	r, e := en.store.get(id)
 	if e != nil {
+		en.unrecorded[id] = true
 		log.Print(e)
 		return
 	}
@@ -593,6 +601,7 @@ func (en *Engine) finish(id string, x *Attempt) {
 			applyReceipt(r, x)
 			r.Requests = countRequests(id)
 			if e = en.store.record(r, "attempt."+x.Status, x); e != nil {
+				en.unrecorded[id] = true
 				log.Print(e)
 			}
 			return

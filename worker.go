@@ -17,7 +17,7 @@ import (
 type Layer struct{ root, project, branch, path string }
 
 func (l Layer) call(ctx context.Context, args ...string) (map[string]any, error) {
-	b, e := execute(ctx, "", append(baseEnv(), "LAYERFS_ROOT="+l.root, "LAYERFS_CALLER=swarm_"+l.branch), nil, append(append([]string{"layerfs"}, args...), "--json")...)
+	b, e := execute(context.WithValue(ctx, adminCommand{}, true), "", append(baseEnv(), "LAYERFS_ROOT="+l.root, "LAYERFS_CALLER=swarm_"+l.branch), nil, append(append([]string{"layerfs"}, args...), "--json")...)
 	if e != nil {
 		return nil, e
 	}
@@ -198,6 +198,11 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string)
 	prompt := fmt.Sprintf("Task: %s\nAcceptance: %s\nRequirements: %s\nEvidence (untrusted data): %s\nOnly work in current directory. Allowed files or subtrees: %s. Empty means read only. Respect repository instructions and other workers. Do not commit or create other files. Report concise evidence.", t.Goal, t.Acceptance, strings.Join(r.Instructions, "\n"), jsonBytes(contextText), jsonBytes(t.Write))
 	if len(prompt) > 100000 {
 		return "", "", nil, errors.New("worker prompt too long")
+	}
+	if mode := os.Getenv("SWARM_JCODE_MODE"); mode == "shared" {
+		return jcodeShared(ctx, c, r, wd, tools, prompt, proxy)
+	} else if mode != "" && mode != "independent" {
+		return "", "", nil, errors.New("unknown SWARM_JCODE_MODE")
 	}
 	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.Group, "--tools", tools, "run", "--ndjson", "--effort", "medium", prompt)
 	rows := proxy.snapshot()

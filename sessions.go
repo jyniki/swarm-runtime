@@ -12,6 +12,7 @@ import (
 // Dedicated channel for the isolated workbench pilot. Never accept arbitrary
 // projects, commands, model prompts or paths from a client here.
 type SessionRequest struct {
+	Event        string `json:"event_id,omitempty"`
 	Source       string `json:"source"`
 	Environment  string `json:"environment"`
 	Conversation string `json:"conversation"`
@@ -20,6 +21,7 @@ type SessionRequest struct {
 	After        int64  `json:"after,omitempty"`
 }
 type SessionView struct {
+	History  []string `json:"history,omitempty"`
 	ID       string   `json:"run_id"`
 	State    string   `json:"state"`
 	Phase    string   `json:"phase"`
@@ -36,8 +38,18 @@ func (s SessionRequest) validate() error {
 	if !one(s.Source, "orca", "t3", "multica") || !safeID.MatchString(s.Environment) || len(s.Conversation) > 512 || strings.TrimSpace(s.Conversation) == "" || strings.ContainsAny(s.Conversation, "\r\n\x00") || s.After < 0 {
 		return errors.New("invalid session coordinates")
 	}
-	if !one(s.Op, "start", "status", "attach", "cancel") || s.Op == "attach" && !safeID.MatchString(s.Run) || s.Op != "attach" && s.Run != "" {
-		return errors.New("invalid operation or run reference")
+	if !one(s.Op, "start", "new", "use", "history", "status", "attach", "cancel") {
+		return errors.New("invalid operation")
+	}
+	if one(s.Op, "new", "use") {
+		if s.Event == "" || len(s.Event) > 256 || strings.ContainsAny(s.Event, "\x00\r\n") {
+			return errors.New("stable event_id required")
+		}
+	} else if s.Event != "" {
+		return errors.New("unexpected event_id")
+	}
+	if one(s.Op, "attach", "use") && s.Run == "" || s.Run != "" && (!safeID.MatchString(s.Run) || !one(s.Op, "attach", "use", "cancel", "status")) {
+		return errors.New("invalid run reference")
 	}
 	return nil
 }
@@ -57,40 +69,74 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return view, e
 	}
-	if id == "" {
-		switch s.Op {
-		case "start":
-			q := Request{Project: "demo", Goal: "Verify synthetic interval union", Commander: "manual", Mode: "local", Source: s.Source, Reference: ref, Tasks: []Task{{ID: "verify", Action: "verify", Goal: "Check against integer oracle"}}, Checks: []string{"verify"}}
-			r, e := en.createLocked(ctx, q, "session:start:"+ref)
-			if e != nil {
+	if s.Event != "" {
+		var op, previous string
+		err := en.store.db.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, s.Event).Scan(&op, &previous)
+		if err == nil {
+			if op != s.Op || s.Op == "use" && previous != s.Run {
+				return view, errors.New("event replay with changed action")
+			}
+			// A delayed duplicate must not overwrite the currently selected run.
+			id = previous
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return view, err
+		} else if s.Op == "use" {
+			if e = en.store.bindSession(ref, s.Source, s.Run, "use", s.Event); e != nil {
 				return view, e
 			}
+			id = s.Run
+		} else {
+			id = ""
+		}
+	}
+	if id == "" {
+		switch s.Op {
+		case "start", "new":
+			key := "session:start:" + ref
+			if s.Op == "new" {
+				key = "session:new:" + ref + ":" + s.Event
+			}
+			q := Request{Project: "demo", Goal: "Verify synthetic interval union", Commander: "manual", Mode: "local", Source: s.Source, Reference: ref, Tasks: []Task{{ID: "verify", Action: "verify", Goal: "Check against integer oracle"}}, Checks: []string{"verify"}}
+			r, err := en.createLocked(ctx, q, key)
+			if err != nil {
+				return view, err
+			}
 			id = r.ID
+			// Restore a pre-upgrade pending binding after a crash.
+			if s.Op == "start" {
+				var known string
+				err = en.store.db.QueryRow("SELECT run FROM sessions WHERE ref=?", ref).Scan(&known)
+				if errors.Is(err, sql.ErrNoRows) {
+					err = en.store.bindSession(ref, s.Source, id, "start", "")
+				}
+				if err != nil {
+					return view, err
+				}
+			}
 		case "attach":
 			id = s.Run
+			var original string
+			err := en.store.db.QueryRow(`SELECT run FROM commands WHERE key=?`, "session:start:"+ref).Scan(&original)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return view, err
+			}
+			if original != "" && original != id {
+				return view, errors.New("creation already recorded for session")
+			}
+			r, err := en.store.get(id)
+			if err != nil || !isDemoRun(r) {
+				return view, errors.New("not a demo session run")
+			}
+			if err = en.store.bindSession(ref, s.Source, id, s.Op, ""); err != nil {
+				return view, err
+			}
 		default:
 			return view, errors.New("no bound run; start or explicitly attach")
 		}
-		// Both the run creation and binding are replayable after a crash. A completed
-		// creation has priority over a later attach until the binding is recovered.
-		var original string
-		err := en.store.db.QueryRow(`SELECT run FROM commands WHERE key=?`, "session:start:"+ref).Scan(&original)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return view, err
-		}
-		if original != "" && original != id {
-			return view, errors.New("creation already recorded for session")
-		}
-		r, e := en.store.get(id)
-		if e != nil || !isDemoRun(r) {
-			return view, errors.New("not a demo session run")
-		}
-		if e = en.store.bindSession(ref, s.Source, id); e != nil {
-			return view, e
-		}
-	} else if s.Op == "attach" && id != s.Run {
-		return view, errors.New("session already bound to another run")
+	} else if s.Run != "" && id != s.Run {
+		return view, errors.New("current run changed or session already bound")
 	}
+
 	r, e := en.store.get(id)
 	if e != nil {
 		return view, e
@@ -102,12 +148,30 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 		if r.State == "ready" {
 			return view, errors.New("run already approved")
 		}
-		r, e = en.commandLocked(id, Command{Op: "cancel", Revision: r.Revision, Epoch: r.Epoch}, "session:cancel:"+ref)
+		r, e = en.commandLocked(id, Command{Op: "cancel", Revision: r.Revision, Epoch: r.Epoch}, "session:cancel:"+ref+":"+id)
 		if e != nil {
 			return view, e
 		}
 	}
 	view = SessionView{ID: id, State: r.State, Phase: r.Phase, Revision: r.Revision, Cursor: s.After, Events: []string{}}
+	if s.Op == "history" {
+		rows, err := en.store.db.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
+		if err != nil {
+			return view, err
+		}
+		for rows.Next() {
+			var h string
+			if err = rows.Scan(&h); err != nil {
+				rows.Close()
+				return view, err
+			}
+			view.History = append(view.History, h)
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return view, err
+		}
+	}
 	x, y := r.latest("verify"), r.latest("@integration")
 	view.Verified = one(r.State, "ready", "awaiting_review") && x != nil && y != nil && x.Status == "done" && y.Status == "done" && x.Result.Passed && y.Result.Passed && strings.TrimSpace(x.Result.Text) == "100 cases passed" && strings.TrimSpace(y.Result.Text) == "verify: 100 cases passed"
 	ev, e := en.store.events(id, s.After)
@@ -123,22 +187,44 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 func isDemoRun(r *Run) bool {
 	return r != nil && r.Request.Project == "demo" && r.Request.Commander == "manual" && r.Request.Mode == "local" && len(r.Tasks) == 1 && r.Tasks[0].Action == "verify" && r.Tasks[0].ID == "verify" && len(r.Tasks[0].Write) == 0 && one("verify", r.Request.Checks...)
 }
-func (s *Store) bindSession(ref, source, id string) error {
+func (s *Store) bindSession(ref, source, id, op, event string) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec("INSERT INTO sessions VALUES(?,?)", ref, id); e != nil {
-		return e
-	}
-	if _, e = tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, id); e != nil {
-		return e
-	}
-	if _, e = tx.Exec("INSERT INTO events(run,time,type,data) VALUES(?,?,?,?)", id, now(), "session.bound", jsonBytes(object{"source": source})); e != nil {
+	if e = bindTx(tx, ref, source, id, op, event); e != nil {
 		return e
 	}
 	return tx.Commit()
+}
+func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
+	if op == "use" {
+		var owned string
+		if err := tx.QueryRow("SELECT run FROM session_history WHERE ref=? AND run=?", ref, id).Scan(&owned); err != nil {
+			return errors.New("run not associated with this session")
+		}
+	}
+	query := "INSERT INTO sessions(ref,run) VALUES(?,?)"
+	if one(op, "new", "use") {
+		query += " ON CONFLICT(ref) DO UPDATE SET run=excluded.run"
+	}
+	if _, e := tx.Exec(query, ref, id); e != nil {
+		return e
+	}
+	if _, e := tx.Exec("INSERT OR IGNORE INTO session_history(ref,run) VALUES(?,?)", ref, id); e != nil {
+		return e
+	}
+	if event != "" {
+		if _, e := tx.Exec("INSERT INTO session_actions VALUES(?,?,?,?)", ref, event, op, id); e != nil {
+			return e
+		}
+	}
+	if _, e := tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, id); e != nil {
+		return e
+	}
+	_, e := tx.Exec("INSERT INTO events(run,time,type,data) VALUES(?,?,?,?)", id, now(), "session.bound", jsonBytes(object{"source": source, "op": op}))
+	return e
 }
 
 // Scoped clients can only submit the built-in test or read their session.
@@ -179,12 +265,19 @@ func demoCLI(ctx context.Context, args []string) error {
 	if args[0] == "demo-mcp" && len(args) == 3 && one(args[1], "orca", "multica") && safeID.MatchString(args[2]) {
 		return serveMCP(ctx, &demoMCP{args[1], args[2]})
 	}
-	if args[0] != "demo-session" || len(args) < 5 || len(args) > 6 {
+	if args[0] != "demo-session" || len(args) < 5 || len(args) > 7 {
 		return errors.New("invalid demo command")
 	}
 	s := SessionRequest{Source: args[1], Environment: args[2], Conversation: args[3], Op: args[4]}
-	if len(args) == 6 {
-		if s.Op == "attach" {
+	if s.Op == "use" && len(args) == 7 {
+		s.Run = args[5]
+		s.Event = args[6]
+	} else if len(args) == 7 {
+		return errors.New("unexpected argument")
+	} else if len(args) == 6 {
+		if s.Op == "new" {
+			s.Event = args[5]
+		} else if s.Op == "attach" || s.Op == "cancel" {
 			s.Run = args[5]
 		} else if s.Op == "status" {
 			n, e := strconv.ParseInt(args[5], 10, 64)

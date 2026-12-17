@@ -102,3 +102,61 @@ func TestDemoSessionIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionHistoryAndFencing(t *testing.T) {
+	c, repo := fixture(t)
+	c.Roots = nil
+	c.Projects = map[string]string{"demo": repo}
+	c.DemoSessions = true
+	c.Actions["verify"] = []string{"echo", "100 cases passed"}
+	c.Checks["verify"] = c.Actions["verify"]
+	en, err := engine(c)
+	must(t, err)
+	defer func() { en.store.close() }()
+	invoke := func(op, rid, event string) (SessionView, error) {
+		return en.session(context.Background(), SessionRequest{Source: "t3", Environment: "demo", Conversation: "thread-77", Op: op, Run: rid, Event: event})
+	}
+	first, err := invoke("start", "", "")
+	must(t, err)
+	next, err := invoke("new", "", "evt-1")
+	must(t, err)
+	if next.ID == first.ID {
+		t.Fatal("fresh run was not created")
+	}
+	if _, err = invoke("cancel", first.ID, ""); err == nil {
+		t.Fatal("cancelled stale pointer")
+	}
+	if _, err = invoke("use", uid(), "evt-2"); err == nil {
+		t.Fatal("selected unrelated run")
+	}
+	_, err = invoke("use", first.ID, "evt-2")
+	must(t, err)
+	en.store.close()
+	en, err = engine(c)
+	must(t, err)
+	replay, err := invoke("new", "", "evt-1")
+	must(t, err)
+	if replay.ID != next.ID {
+		t.Fatal("replay did not return historical result")
+	}
+	h, err := invoke("history", "", "")
+	must(t, err)
+	if h.ID != first.ID || len(h.History) != 2 || h.History[0] != next.ID {
+		t.Fatal(h)
+	}
+	if _, err = invoke("new", "", "evt-2"); err == nil {
+		t.Fatal("event id reused for another operation")
+	}
+	if _, err = invoke("new", "", ""); err == nil {
+		t.Fatal("missing event id accepted")
+	}
+	for _, id := range []string{first.ID, next.ID} {
+		_, err = invoke("use", id, "select-"+id)
+		must(t, err)
+		v, e := invoke("cancel", id, "")
+		must(t, e)
+		if v.State != "cancelling" {
+			t.Fatal(v)
+		}
+	}
+}

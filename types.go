@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const Version = "1.0.0"
+const Version = "1.1.0-rc.1"
 const MaxPayload = 4 << 20
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)

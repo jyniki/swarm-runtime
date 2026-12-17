@@ -1,0 +1,308 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A pool is shared by overlapping local jobs in a single Run. No socket,
+// persisted account, default provider or on-disk session is reused across Runs.
+var sharedJcode = struct {
+	sync.Mutex
+	active map[string]*jPool
+}{active: make(map[string]*jPool)}
+
+type jPool struct {
+	dir, socket, key string
+	refs             int
+	slots            chan struct{}
+	routes           sync.Map // random, one-use session marker -> relay; never forwarded upstream
+	cancel           context.CancelFunc
+	processes        sync.WaitGroup
+	gateway          *http.Server
+}
+
+func acquireJcode(ctx context.Context, runID string, c Config) (*jPool, error) {
+	sharedJcode.Lock()
+	defer sharedJcode.Unlock()
+	if p := sharedJcode.active[runID]; p != nil {
+		p.refs++
+		return p, nil
+	}
+	p, err := startJcodePool(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	sharedJcode.active[runID] = p
+	p.refs = 1
+	return p, nil
+}
+func (p *jPool) release(runID string) {
+	sharedJcode.Lock()
+	p.refs--
+	last := p.refs == 0
+	if last {
+		delete(sharedJcode.active, runID)
+	}
+	sharedJcode.Unlock()
+	if last {
+		p.shutdown()
+	}
+}
+func (p *jPool) shutdown() {
+	p.cancel()
+	if p.gateway != nil {
+		_ = p.gateway.Close()
+	}
+	p.processes.Wait()
+	_ = os.RemoveAll(p.dir)
+}
+
+const routePrefix = "[swarm-local-route:"
+
+func (p *jPool) ServeHTTP(w http.ResponseWriter, q *http.Request) {
+	if q.Method != "POST" || q.URL.Path != "/v1/chat/completions" || subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+p.key)) != 1 {
+		http.Error(w, "invalid transport", 403)
+		return
+	}
+	body, e := io.ReadAll(http.MaxBytesReader(w, q.Body, 16<<20))
+	if e != nil {
+		http.Error(w, "invalid body", 400)
+		return
+	}
+	var request struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+	}
+	if json.Unmarshal(body, &request) != nil || len(request.Messages) == 0 || request.Messages[0].Role != "system" {
+		http.Error(w, "no route", 403)
+		return
+	}
+	var system string
+	if json.Unmarshal(request.Messages[0].Content, &system) != nil || !strings.HasPrefix(system, routePrefix) {
+		http.Error(w, "unattributed request denied", 403)
+		return
+	}
+	marker, _, ok := strings.Cut(system, "]")
+	if !ok {
+		http.Error(w, "no route", 403)
+		return
+	}
+	marker += "]"
+	v, ok := p.routes.Load(marker)
+	if !ok || bytes.Count(body, []byte(marker)) != 1 {
+		http.Error(w, "invalid session", 403)
+		return
+	}
+	relay := v.(*Relay)
+	clean := bytes.Replace(body, []byte(marker), nil, 1)
+	q.Body = io.NopCloser(bytes.NewReader(clean))
+	q.ContentLength = int64(len(clean))
+	q.Header.Set("Authorization", "Bearer "+relay.token)
+	relay.srv.Handler.ServeHTTP(w, q)
+}
+
+func startJcodePool(ctx context.Context, c Config) (*jPool, error) {
+	// Keep macOS socket paths short even if the workstation has a long TMPDIR.
+	dir, e := os.MkdirTemp("/tmp", "swarm-jc-")
+	if e != nil {
+		return nil, e
+	}
+	background, cancel := context.WithCancel(context.WithValue(context.Background(), managedJob{}, true))
+	p := &jPool{dir: dir, socket: filepath.Join(dir, "api.sock"), key: uid() + uid(), cancel: cancel, slots: make(chan struct{}, 4)}
+	ok := false
+	defer func() {
+		if !ok {
+			p.shutdown()
+		}
+	}()
+	l, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		return nil, e
+	}
+	p.gateway = &http.Server{Handler: p, ReadHeaderTimeout: 4 * time.Second}
+	go p.gateway.Serve(l)
+	text := fmt.Sprintf("[providers.magpie]\ntype=\"openai-compatible\"\nbase_url=\"http://%s/v1\"\napi_key_env=\"SWARM_PROXY\"\ndefault_model=%q\nsupports_reasoning_effort=true\n", l.Addr(), c.Group)
+	if e = atomicFile(filepath.Join(dir, "config.toml"), []byte(text)); e != nil {
+		return nil, e
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "JCODE_HOME=" + dir, "JCODE_NO_TELEMETRY=1", "XDG_CONFIG_HOME=" + dir + "/config", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + p.key, "LANG=en_US.UTF-8"}
+	daemon := filepath.Join(dir, "jcode.sock")
+	for _, cmd := range []struct {
+		args   []string
+		socket string
+	}{{[]string{"serve"}, daemon}, {[]string{"api-bridge", "--api-socket", p.socket}, p.socket}} {
+		args := append([]string{"jcode", "--no-update", "--no-serverless", "--socket", daemon, "--provider-profile", "magpie", "--model", c.Group, "--tools", c.JcodeTools}, cmd.args...)
+		p.processes.Add(1)
+		exit := make(chan error, 1)
+		go func() { defer p.processes.Done(); _, err := execute(background, dir, env, nil, args...); exit <- err }()
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			info, err := os.Stat(cmd.socket)
+			if err == nil && info.Mode()&os.ModeSocket != 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				return nil, errors.New("private Jcode socket timed out")
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case err = <-exit:
+				return nil, fmt.Errorf("Jcode exited before initialization: %v", err)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	ok = true
+	return p, nil
+}
+
+type jFrame struct {
+	Ev      string `json:"ev"`
+	SID     string `json:"session_id"`
+	Session struct {
+		SID string `json:"session_id"`
+		Dir string `json:"working_dir"`
+	} `json:"session"`
+	Text    string `json:"text"`
+	Code    string `json:"code"`
+	Reply   int    `json:"reply_to"`
+	Success bool   `json:"success"`
+}
+
+func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string, relay *Relay) (string, string, []Route, error) {
+	if _, err := exec.LookPath("jcode"); err != nil {
+		return "", "", nil, err
+	}
+	pool, err := acquireJcode(ctx, r.ID, c)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer pool.release(r.ID)
+	select {
+	case pool.slots <- struct{}{}:
+		defer func() { <-pool.slots }()
+	case <-ctx.Done():
+		return "", "", nil, ctx.Err()
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", pool.socket)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+	defer stop()
+	marker := routePrefix + uid() + "]"
+	pool.routes.Store(marker, relay)
+	defer pool.routes.Delete(marker)
+	s := bufio.NewScanner(conn)
+	s.Buffer(make([]byte, 16384), 16<<20)
+	enc := json.NewEncoder(conn)
+	sid := ""
+	id := 0
+	var reply strings.Builder
+	send := func(kind string, params map[string]any) error {
+		id++
+		params["v"] = 1
+		params["id"] = id
+		params["req"] = kind
+		if sid != "" {
+			params["session_id"] = sid
+		}
+		return enc.Encode(params)
+	}
+	expect := func(event string) (jFrame, error) {
+		for s.Scan() {
+			var f jFrame
+			if e := json.Unmarshal(s.Bytes(), &f); e != nil {
+				return f, e
+			}
+			if f.SID != "" && sid != "" && f.SID != sid {
+				return f, errors.New("Jcode cross-session event")
+			}
+			if f.Ev == "error" || f.Ev == "turn_stopped" {
+				return f, fmt.Errorf("Jcode %s %s during %s", f.Ev, trim(f.Code, 120), event)
+			}
+			if f.Ev == event && (f.Reply == id || event == "turn_done" && f.SID == sid) {
+				return f, nil
+			}
+			if event == "turn_done" && f.SID == sid && one(f.Ev, "text_delta", "text_replace") {
+				if f.Ev == "text_replace" {
+					reply.Reset()
+				}
+				if reply.Len() < 8192 {
+					reply.WriteString(trimRaw(f.Text, 8192-reply.Len()))
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return jFrame{}, ctx.Err()
+		}
+		if e := s.Err(); e != nil {
+			return jFrame{}, e
+		}
+		return jFrame{}, io.ErrUnexpectedEOF
+	}
+	exchange := func(req, ev string, args map[string]any) (jFrame, error) {
+		if e := send(req, args); e != nil {
+			return jFrame{}, e
+		}
+		return expect(ev)
+	}
+	if _, err = exchange("hello", "hello_ok", map[string]any{"min_version": 1, "max_version": 1, "client": "swarm-runtime"}); err != nil {
+		return "", "", nil, err
+	}
+	f, err := exchange("create_session", "attached", map[string]any{"working_dir": wd, "tool_allowlist": strings.Split(tools, ","), "system_prompt": marker + "You are an isolated Swarm coding worker. Follow the current task and repository instructions. Only access the assigned working directory. Never delegate or contact other agents."})
+	if err != nil {
+		return "", "", nil, err
+	}
+	sid = f.Session.SID
+	actual, e1 := filepath.EvalSymlinks(f.Session.Dir)
+	expected, e2 := filepath.EvalSymlinks(wd)
+	if sid == "" || e1 != nil || e2 != nil || actual != expected {
+		return "", "", nil, errors.New("Jcode attached to unexpected directory")
+	}
+	defer func() {
+		_ = conn.SetWriteDeadline(time.Now().Add(400 * time.Millisecond))
+		if ctx.Err() != nil {
+			_ = send("cancel", map[string]any{})
+		}
+		_ = send("archive_session", map[string]any{})
+	}()
+	if _, err = exchange("set_reasoning_effort", "ok", map[string]any{"effort": "medium"}); err != nil {
+		return "", sid, nil, err
+	}
+	f, err = exchange("send_message", "turn_done", map[string]any{"content": prompt})
+	rows := relay.snapshot()
+	enrich(c, rows)
+	if err == nil && (!f.Success || len(rows) == 0) {
+		err = errors.New("Jcode shared session lacks verified successful turn")
+	}
+	return trim(reply.String(), 8000), sid, rows, err
+}
+func trimRaw(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}

@@ -1,0 +1,45 @@
+# Go ACP Provider · SW-005 / SW-006
+
+`swarm acp` 和 `swarmctl acp` 使用同一 stdio 入口。`swarmd` 负责实际任务、权限边界和执行记录；每个 ACP 进程只管理会话、提交、进度和取消。不会自动创建或修改 T3 全局设置。
+
+## 直接复验
+
+在工程根目录执行：
+
+```sh
+make build
+go test -race -run '^TestACP' -v .
+python3 -B examples/swarm-demo/test_t3.py
+```
+
+最后一条命令启动隔离的 T3 和 Swarm，独立 HOME、Git 根、数据库、临时端口，模型请求为零。需系统 PATH 中有 T3、Git 和 Python 3.10+。可设置 `SWARM_TEST_BIN=/absolute/path/to/swarmctl` 指定待测构建。脚本验证一次真实 ACP 首轮、同线程续聊、关闭并重开 T3 后同线程查询、两个独立 MCP 来源显式绑定、只有一个 Run、一次 Worker + 一次集成复验、100 个合成测试及原工作树干净。Orca 和 Multica 是协议级模拟来源，未接触真实账号。
+
+## 启动与边界
+
+- `swarm acp --demo` 仅适用于隔离的 `demo_sessions=true` 实例，须只登记 `demo`，不配置扫描根和远端。只允许预定义的合成任务。测试服务会自动提供此环境。
+- `swarm acp --project NAME --allow-runs` 是显式授权模式。仅用于受信任的本地 `swarmd`，项目必须已在同一配置显式注册，`demo_sessions` 关闭，cwd 与注册 Git 根匹配。裸 `acp` 启动失败。此模式创建 local Run，可能将上下文发送给已配置的模型，执行已配置的本地 Worker 与项目检查。新建、追加、恢复执行需要宿主回应 `session/request_permission` 中的一次性允许；缺失、拒绝、取消、超时或错误均不派工。这个授权不代替仓库审批、团队权限和系统隔离。此次只用模拟回执验证通用模式，没有连接真实业务项目。
+- 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，`commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。部署参考 `examples/swarm-demo/test_t3.py`。旧版临时 Python ACP 脚本仅作历史参考。
+- T3 可能在启动探测时以外部目录执行 `session/new`。这仅返回探测用模型目录，无法发起任务或读取历史。仅支持文本输入，拒绝图片、附件等未声明输入。T3 的首轮宿主包装和工具提示独立剥离；不从工具上下文扫描 Demo 命令。
+
+## 操作语义
+
+|动作|Demo|授权运行模式|
+|---|---|---|
+|首轮|`SWARM_DEMO_CHECK` 或 `/check`|普通文本建立本机 Run|
+|后续|重复 `/check` 复用已有 Run|普通文本向同一 Run 追加约束，Runtime 增加计划修订|
+|独立任务|`/new`|`/new GOAL`|
+|查看|`SWARM_DEMO_STATUS` 或 `/status`|`/status`|
+|切换|`/history`、`/attach RUN_ID`（仅空线程显式接续）、`/use RUN_ID`，只限本会话|当前只支持最近一次 Run；旧 Run 可通过授权 CLI 核对|
+|暂停 / 恢复|无|`/pause`、`/resume`|
+|取消|`/cancel` 或 ACP `session/cancel`|同左|
+|回执丢失|`/recover`|`/recover`，复用原幂等键、修订与代次|
+
+`session/cancel` 仅作用于当前运行中的 `session/prompt`。停止对 `/status` 等查询的等待不会误取消后台任务。取消请求返回时可能仍为 `cancelling`，需用 `/status` 核对真正终态。关闭线程客户端或等待超时仅停止本地等待，不发送取消。不同线程并发，单线程内的重复在途请求被拒绝。已执行完成的请求若由用户再次主动提交会形成新操作；`/recover` 只用于回执未知的变更。
+
+会话文件保存在 `SWARM_HOME/acp/` 下，按环境、项目名、真实目录和运行模式分开，单个会话用跨进程锁防止双写。文件包含消息、Run ID、事件游标和待核对请求；不得公开或提交。`session/load` 在回应前重播已有用户和助手消息、计划与工具进度；外部离线期间新增的状态待下一次 `/status` 拉取。ACP 客户端以 300ms 间隔查询游标，按实际事件生成 `session/update`，不透传原始补丁和命令日志。通用模式以 `sessionUpdate=plan`、`tool_call` 和 `tool_call_update` 表示任务计划和尝试进度，Demo 只报告固定验证计划与验收结果。
+
+## 已验证与尚未验证
+
+已在真实隔离 T3 服务中完成上述首轮、续聊和重启验证。`TestACPCancelAndReplay` 用真实协调器和长任务验证 `session/cancel` 可以在运行中抵达，Run 进入 cancelled，重启协议会话后恢复消息，并拒绝跨环境恢复。`TestACPDisconnectOnlyDetaches` 验证断线后后台仍可交付。`TestACPDemoMultipleRuns` 验证多 Run、历史与切换。`TestACPTrustedRecoveryContract` 用模拟 HTTP 验证拒绝权限后零请求、回执丢失后拒绝新操作、恢复时复用原键。
+
+未验证真实 T3 权限弹窗、付费模型请求、含多模态附件的会话、跨主机共享 ACP 历史或任意生产工作区。ACP 的本地目录和关联 ID 校验不提供操作系统级租户隔离。

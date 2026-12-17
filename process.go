@@ -52,7 +52,7 @@ func execute(ctx context.Context, dir string, env []string, input []byte, cmd ..
 	er := &capped{limit: 8192}
 	c.Stdout = out
 	c.Stderr = er
-	if e := c.Run(); e != nil {
+	if e := guardedRun(ctx, c); e != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -75,7 +75,7 @@ func trim(s string, n int) string {
 	return s
 }
 func git(ctx context.Context, dir string, input []byte, args ...string) ([]byte, error) {
-	return execute(ctx, dir, baseEnv(), input, append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"}, args...)...)
+	return execute(context.WithValue(ctx, adminCommand{}, true), dir, baseEnv(), input, append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"}, args...)...)
 }
 func g(ctx context.Context, dir string, args ...string) (string, error) {
 	b, e := git(ctx, dir, nil, args...)

@@ -8,6 +8,7 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -45,6 +46,9 @@ func openStore() (*Store, error) {
  CREATE INDEX IF NOT EXISTS events_run ON events(run,seq);
  CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, run TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(ref TEXT PRIMARY KEY,run TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS session_history(seq INTEGER PRIMARY KEY AUTOINCREMENT,ref TEXT NOT NULL,run TEXT NOT NULL,UNIQUE(ref,run));
+ INSERT OR IGNORE INTO session_history(ref,run) SELECT ref,run FROM sessions;
+ CREATE TABLE IF NOT EXISTS session_actions(ref TEXT NOT NULL,event TEXT NOT NULL,op TEXT NOT NULL,run TEXT NOT NULL,PRIMARY KEY(ref,event));
  CREATE TABLE IF NOT EXISTS links(source TEXT, ref TEXT,run TEXT NOT NULL,PRIMARY KEY(source,ref,run));`)
 	if e != nil {
 		s.close()
@@ -113,6 +117,16 @@ func (s *Store) save(r *Run, kind string, data any, key, fp, source, ref string)
 	}
 	if source != "" && ref != "" {
 		if _, e = tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, r.ID); e != nil {
+			return e
+		}
+	}
+	if strings.HasPrefix(key, "session:start:") || strings.HasPrefix(key, "session:new:") {
+		op, event := "start", ""
+		if strings.HasPrefix(key, "session:new:") {
+			op = "new"
+			event = strings.TrimPrefix(key, "session:new:"+ref+":")
+		}
+		if e = bindTx(tx, ref, source, r.ID, op, event); e != nil {
 			return e
 		}
 	}

@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestSharedGate(t *testing.T) {
+	p := &jPool{key: "local"}
+	var calls int
+	marker := routePrefix + "abc]"
+	p.routes.Store(marker, &Relay{token: "test", srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("route authentication")
+		}
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil || strings.Contains(string(jsonBytes(body)), marker) {
+			t.Error("route marker leak")
+		}
+	})}})
+	for _, prompt := range []string{"unknown", marker + marker, routePrefix + "wrong]", marker + "test"} {
+		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"messages":[{"role":"system","content":%q}]}`, prompt)))
+		req.Header.Set("Authorization", "Bearer local")
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		if prompt != marker+"test" && rec.Code != 403 {
+			t.Fatal("wrong route accepted")
+		}
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+}
+func TestSharedCancellation(t *testing.T) {
+	if os.Getenv("SWARM_TEST_JCODE") != "1" {
+		t.Skip("set SWARM_TEST_JCODE=1 for isolated daemon test")
+	}
+	c, _ := fixture(t)
+	c.JcodeTools = "write"
+	r := &Run{ID: uid()}
+	must(t, os.MkdirAll(runDir(r.ID), 0700))
+	entered := make(chan string, 2)
+	release := make(chan struct{})
+	var once sync.Once
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		var raw map[string]any
+		_ = json.NewDecoder(q.Body).Decode(&raw)
+		text := string(jsonBytes(raw["messages"]))
+		if strings.Contains(text, "case-A") == strings.Contains(text, "case-B") {
+			t.Error("foreign marker")
+			w.WriteHeader(400)
+			return
+		}
+		name := "B"
+		if strings.Contains(text, "case-A") {
+			name = "A"
+		}
+		entered <- name
+		select {
+		case <-release:
+		case <-q.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"reply-"+name+"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer stub.Close()
+	defer once.Do(func() { close(release) })
+	c.Magpie = stub.URL + "/v1"
+	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
+	defer done()
+	ctxA, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type outcome struct {
+		name, text string
+		err        error
+	}
+	results := make(chan outcome, 2)
+	for _, name := range []string{"A", "B"} {
+		wd := filepath.Join(runDir(r.ID), name)
+		must(t, os.Mkdir(wd, 0700))
+		sub := ctx
+		if name == "A" {
+			sub = ctxA
+		}
+		relay, e := newRelay(sub, c, r, &Attempt{ID: name})
+		must(t, e)
+		defer relay.close()
+		go func() {
+			text, _, _, e := jcodeShared(sub, c, r, wd, c.JcodeTools, "case-"+name, relay)
+			results <- outcome{name, text, e}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case result := <-results:
+			t.Fatalf("worker finished early: %+v", result)
+		case <-ctx.Done():
+			t.Fatal("workers never overlapped")
+		}
+	}
+	cancel()
+	first := <-results
+	if first.name != "A" || !errors.Is(first.err, context.Canceled) {
+		t.Fatalf("unexpected cancellation %+v", first)
+	}
+	once.Do(func() { close(release) })
+	second := <-results
+	if second.err != nil || second.text != "reply-B" {
+		t.Fatalf("sibling interrupted %+v", second)
+	}
+	sharedJcode.Lock()
+	defer sharedJcode.Unlock()
+	if sharedJcode.active[r.ID] != nil {
+		t.Fatal("pool retained")
+	}
+}
