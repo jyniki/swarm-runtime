@@ -3,11 +3,15 @@
 ## 已完成 / 2026-12-17
 
 - **运行时会话**：`POST /v1/demo/session` 仅在 `demo_sessions=true` 且隔离配置满足条件时可用。限定唯一 `demo` 项目、无扫描根目录、无远端节点，执行本地固定动作 `verify` 和同名集成检查。用来源、环境、聊天或线程代号的哈希定位 Run。每个代号只绑定一次；多端附加要显式给出已有 `run_id`，不可覆盖冲突。`status` 不创建任务。相同来源并发重投 12 次仅创建一条记录；验证了数据库重开、不同环境和同名跨来源隔离、游标、绑定冲突与取消指令。
-- **Orca / Multica**：专属 stdio MCP 只列出并接受 `demo_start` 和 `demo_status`。拒绝广域 `swarm_run` 及额外项目参数。已实测两个独立 MCP 进程与运行时的绑定、续读、去重。未创建真实 Bot 或外部 Issue。专属工具是能力收敛，不是宿主沙箱：Bot 仍可能继承别的工具；会话代号不是认证凭据，不应用于多租户。
+- **Orca / Multica**：专属 stdio MCP 只列出并接受 `demo_start` 和 `demo_status`。拒绝广域 `swarm_run` 及额外项目参数。已实测两个独立 MCP 进程与运行时的绑定、续读、去重。本机 Orca 的 `swarm bot` 已由所有者创建并完成专属工具绑定，真实聊天调用待验收。未创建外部 Issue。专属工具是能力收敛，不是宿主沙箱：Bot 仍可能继承别的工具；会话代号不是认证凭据，不应用于多租户。
 - **T3**：隔离的 T3 进程通过 `acpRegistry` 本地命令发起 `session/new`、连续两次 `session/prompt`；同一 Run 通过 100 个区间样例及集成复验。在已有绑定上支持 `session/load` 查询快照，尚未验证真实客户端重连后的完整历史回放。试点只识别 `SWARM_DEMO_CHECK` 和 `SWARM_DEMO_STATUS`，不支持任意模型提示或实时 ACP 取消。
 - 状态 `awaiting_review` 与 `verified=true` 同时出现是预期结果。已通过测试，不代表人工批准。试点脚本不上传项目，不启用真实推理，不修改全局工作台设置。正式商业项目不在试点范围内。
 
-## 从 Orca 现场验收
+## 本机已绑定的稳定入口（2026-12-18）
+
+`swarm bot` 的专属 `swarm-demo` 使用 `~/.local/share/swarm-demo/swarm-demo-mcp`。无需运行临时启动器或重复添加。按 `ROADMAP.md` 第 5 节在独立聊天完成现场验收。此入口按需调用独立服务，默认不连接日常实例，不需要守护进程常驻。`python3 -B integrations/orca/test_bridge.py` 在临时安装中验证工具清单、跨进程去重、异会话拒绝及每条请求只产生一条响应。新机器先 `make build`，再用 `python3 integrations/orca/install_demo.py` 创建私有目录。安装器拒绝覆盖已有安装，不操作 Orca。只在用户明确选定的测试 Bot 中配置工具。
+
+## 临时对照试验（可选，与已绑定实例分开）
 
 从源码根目录用本分支的二进制启动：
 

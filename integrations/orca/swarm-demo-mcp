@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Orca stdio bridge for an isolated Swarm pilot. No user checkout or shared daemon."""
+import fcntl
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+os.umask(0o077)
+root = Path(__file__).resolve().parent
+ctl = str(root/'swarmctl')
+state = root/'state'
+repo = root/'demo'
+env = dict(HOME=str(root), SWARM_HOME=str(state), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
+           GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', NO_PROXY='127.0.0.1')
+
+def cli(*args, data=None):
+    return subprocess.run([ctl,*args], env=env, cwd=repo, input=data, capture_output=True,
+                          text=True, timeout=35, check=True).stdout
+
+def forward(text):
+    return cli('demo-mcp','orca','local-swarm-bot',data=text.rstrip('\r\n')+'\n')
+
+def handle(text):
+    req = json.loads(text)
+    if req.get('method')!='tools/call':
+        return forward(text)
+    with (root/'call.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0));env['SWARM_ADDR']='127.0.0.1:'+str(sock.getsockname()[1])
+        daemon = subprocess.Popen([ctl,'serve'],env=env,cwd=repo,stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(60):
+                if daemon.poll() is not None:raise RuntimeError('demo startup')
+                try:
+                    if json.loads(cli('health'))['running']:break
+                except subprocess.CalledProcessError:pass
+                time.sleep(.08)
+            else:raise RuntimeError('demo health')
+            reply=forward(text)
+            if not reply:return ''
+            payload=json.loads(reply).get('result',{})
+            if payload.get('isError') is False and req.get('params',{}).get('name')=='demo_start':
+                initial=json.loads(payload['content'][0]['text'])
+                if initial['state'] in ('queued','running'):
+                    cli('wait',initial['run_id'],'20')
+                    req['params']['name']='demo_status'
+                    reply=forward(json.dumps(req))
+            return reply
+        finally:
+            if daemon.poll() is None:
+                daemon.terminate();daemon.wait(timeout=20)
+
+for line in sys.stdin:
+    try:
+        result=handle(line)
+    except Exception as exc:
+        try:ident=json.loads(line).get('id')
+        except Exception:ident=None
+        result=json.dumps({'jsonrpc':'2.0','id':ident,'error':{'code':-32603,'message':'Demo bridge error: '+type(exc).__name__}})+'\n'
+    if result:sys.stdout.write(result);sys.stdout.flush()
