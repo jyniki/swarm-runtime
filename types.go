@@ -87,6 +87,7 @@ type Policy struct {
 	} `json:"rules"`
 }
 type Config struct {
+	DemoSessions  bool                `json:"demo_sessions,omitempty"`
 	DefaultChecks map[string][]string `json:"project_checks,omitempty"`
 	RequireChecks bool                `json:"require_checks"`
 

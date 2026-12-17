@@ -30,6 +30,8 @@ const usage = `Swarm Runtime
   swarmctl message|approve|retry|select|switch ID VALUE [--key KEY]
   swarmctl bind ID SOURCE REFERENCE | reconcile ID ATTEMPT confirmed-inactive
   swarmctl recover ID ATTEMPT | swarmctl mcp | swarmctl route-check
+  swarmctl demo-mcp orca|multica ENVIRONMENT
+  swarmctl demo-session SOURCE ENVIRONMENT CONVERSATION start|status|attach|cancel [RUN_ID|CURSOR]
   SWARM_HOME controls configuration/state. SWARM_ADDR=127.0.0.1:8741`
 
 func initConfig(args []string) error {
@@ -239,6 +241,9 @@ func runCLI(ctx context.Context, args []string) error {
 	if one(op, "version", "--version") {
 		fmt.Println(Version)
 		return nil
+	}
+	if one(op, "demo-session", "demo-mcp") {
+		return demoCLI(ctx, append([]string{op}, args...))
 	}
 	if op == "init" {
 		return initConfig(args)

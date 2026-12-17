@@ -1,0 +1,26 @@
+# 原生工作台试点 · 执行记录与操作说明
+
+## 已完成 / 2026-12-17
+
+- **运行时会话**：`POST /v1/demo/session` 仅在 `demo_sessions=true` 且隔离配置满足条件时可用。限定唯一 `demo` 项目、无扫描根目录、无远端节点，执行本地固定动作 `verify` 和同名集成检查。用来源、环境、聊天或线程代号的哈希定位 Run。每个代号只绑定一次；多端附加要显式给出已有 `run_id`，不可覆盖冲突。`status` 不创建任务。相同来源并发重投 12 次仅创建一条记录；验证了数据库重开、不同环境和同名跨来源隔离、游标、绑定冲突与取消指令。
+- **Orca / Multica**：专属 stdio MCP 只列出并接受 `demo_start` 和 `demo_status`。拒绝广域 `swarm_run` 及额外项目参数。已实测两个独立 MCP 进程与运行时的绑定、续读、去重。未创建真实 Bot 或外部 Issue。专属工具是能力收敛，不是宿主沙箱：Bot 仍可能继承别的工具；会话代号不是认证凭据，不应用于多租户。
+- **T3**：隔离的 T3 进程通过 `acpRegistry` 本地命令发起 `session/new`、连续两次 `session/prompt`；同一 Run 通过 100 个区间样例及集成复验。在已有绑定上支持 `session/load` 查询快照，尚未验证真实客户端重连后的完整历史回放。试点只识别 `SWARM_DEMO_CHECK` 和 `SWARM_DEMO_STATUS`，不支持任意模型提示或实时 ACP 取消。
+- 状态 `awaiting_review` 与 `verified=true` 同时出现是预期结果。已通过测试，不代表人工批准。试点脚本不上传项目，不启用真实推理，不修改全局工作台设置。正式商业项目不在试点范围内。
+
+## 从 Orca 现场验收
+
+从源码根目录用本分支的二进制启动：
+
+```sh
+make build
+python3 -B examples/swarm-demo/pilot.py
+```
+
+1. 终端打印两个独立路径，保留当前进程。Orca 只用 `orca` 行后面的绝对路径作为专属 stdio MCP 的启动命令。不能填日常通用的 `swarm-mcp`。每次启动会生成新的隔离实例和路径。
+2. 在 Orca 的 Bots 面板创建 `Swarm Demo`，不选业务项目；按 `examples/swarm-demo/ORCA-BOT.md` 明确行为。Orca 的 `bot create --offer` 也只能从已有 Bot 聊天发起提议，必须由所有者点击创建。
+3. 在新 Bot 的 Tools 中添加上述专属命令，名称 `swarm-demo`，只授予该 Bot。核对新增工具仅有两个。用试验卡的三条话术核对 ID 和结果；记录真实 Bot 是否成功读取结果。外层 Bot 可能消耗模型额度，固定 Demo 动作本身不调用模型。
+4. 结束时先移除本次新增的工具，再在启动终端按 Ctrl+C。临时状态和路径随实例清理；已有正式配置不变。
+
+## 复验与下一批工作
+
+`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟，不调用正式工作台。下一批先验收真实 Orca Bot，再实现绑定到宿主可信身份、明确新建下一条 Run、异步 ACP 取消、状态订阅、可恢复的部署配置和独立 Multica 测试区限权。完整里程碑见 `ROADMAP.md`。

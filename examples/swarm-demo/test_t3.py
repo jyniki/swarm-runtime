@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json, os, pathlib, signal, socket, subprocess, sys, tempfile, time, shutil, contextlib
 from pathlib import Path
+from test_gateway import verify_mcp
 BASE=Path(__file__).resolve().parent
 
 def port():
@@ -9,8 +10,8 @@ def port():
 
 with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, contextlib.ExitStack() as stack:
     root=Path(tmp).resolve();repo=root/'demo';shutil.copytree(BASE/'app',repo)
-    state=root/'swarm';t3dir=root/'t3';swarmport=port();t3port=port();ctl=shutil.which('swarmctl');t3=shutil.which('t3')
-    assert ctl and t3, 'Install t3 and swarmctl first'
+    state=root/'swarm';t3dir=root/'t3';swarmport=port();t3port=port();ctl=str(BASE.parents[1]/'bin/swarmctl');t3=shutil.which('t3')
+    assert Path(ctl).is_file() and t3, 'Install t3 and swarmctl first'
     env=dict(HOME=str(root),PATH=os.environ['PATH'],XDG_CONFIG_HOME=str(root/'cfg'),SWARM_HOME=str(state),SWARM_ADDR=f'127.0.0.1:{swarmport}',T3CODE_HOME=str(t3dir),NO_PROXY='127.0.0.1,localhost',HTTPS_PROXY='http://127.0.0.1:1',HTTP_PROXY='http://127.0.0.1:1')
     def cmd(*args,ok=True):
         r=subprocess.run(args,cwd=repo,env=env,text=True,capture_output=True,timeout=35)
@@ -30,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, contextlib.ExitSt
             except OSError:time.sleep(.1)
         raise RuntimeError('startup failed')
     cmd('git','init','-q');cmd('git','add','--','intervals.py','verify.py');cmd('git','-c','user.name=Demo','-c','user.email=demo@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null','commit','-qm','demo')
-    cmd(ctl,'init','--project',repo);cf=state/'config.json';c=json.loads(cf.read_text());verify=[sys.executable,'-B','verify.py'];c.update(actions={'verify':verify},checks={'verify':verify},workspace='git',worktrees=str(root/'trees'),require_checks=True);cf.write_text(json.dumps(c));start(swarmport,ctl,'serve')
+    cmd(ctl,'init','--project',repo);cf=state/'config.json';c=json.loads(cf.read_text());verify=[sys.executable,'-B','verify.py'];c.update(roots=[],demo_sessions=True,actions={'verify':verify},checks={'verify':verify},workspace='git',worktrees=str(root/'trees'),require_checks=True);cf.write_text(json.dumps(c));start(swarmport,ctl,'serve')
     d=t3dir/'userdata';d.mkdir(parents=True,exist_ok=True);meta=root/'settings.json';meta.write_text(json.dumps(dict(repo=str(repo),state=str(state),addr=env['SWARM_ADDR'],ctl=ctl)))
     provider=dict(driver='acpRegistry',displayName='Swarm Demo',enabled=True,config=dict(source='local',enabled=True,commandPath=sys.executable,commandArgs=[str(BASE/'adapters/swarm_acp.py'),str(meta)],customModels=['swarm']))
     (d/'settings.json').write_text(json.dumps(dict(providerInstances={'swarm-demo':provider})))
@@ -43,6 +44,12 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, contextlib.ExitSt
         r=cmd(t3,'thread','start',repo,'SWARM_DEMO_CHECK','--title','Swarm demo','--provider','swarm-demo','--model','swarm','--wait','--json','--base-dir',t3dir)
         runs=json.loads(cmd(ctl,'list').stdout);assert len(runs)==1 and runs[0]['state']=='awaiting_review',r.stdout[-300:]
         assert 'SWARM_OK' in r.stdout and runs[0]['id'] in r.stdout,r.stdout[-400:]
+        verify_mcp(ctl,env,runs[0]['id'])
+        tid=json.loads(r.stdout)['threadId']
+        again=cmd(t3,'thread','send',tid,'SWARM_DEMO_STATUS','--wait','--json','--base-dir',t3dir)
+        assert runs[0]['id'] in again.stdout,again.stdout[-300:]
+        assert len(json.loads(cmd(ctl,'list').stdout))==1
+        assert len(json.loads(cmd(ctl,'inspect',runs[0]['id']).stdout)['attempts'])==2
         assert not cmd('git','status','--porcelain').stdout.strip()
         print('PASS: T3 local ACP -> Swarm Runtime -> 100 cases -> T3 reply. One run, clean checkout.')
     finally:

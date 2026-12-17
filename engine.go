@@ -80,6 +80,9 @@ func (en *Engine) notify() {
 func (en *Engine) create(ctx context.Context, q Request, key string) (*Run, error) {
 	en.mu.Lock()
 	defer en.mu.Unlock()
+	return en.createLocked(ctx, q, key)
+}
+func (en *Engine) createLocked(ctx context.Context, q Request, key string) (*Run, error) {
 	fp := digest(jsonBytes(q))
 	if prior, e := en.store.replay(key, fp); prior != nil || e != nil {
 		return prior, e
@@ -136,6 +139,9 @@ func (en *Engine) create(ctx context.Context, q Request, key string) (*Run, erro
 func (en *Engine) command(id string, cmd Command, key string) (*Run, error) {
 	en.mu.Lock()
 	defer en.mu.Unlock()
+	return en.commandLocked(id, cmd, key)
+}
+func (en *Engine) commandLocked(id string, cmd Command, key string) (*Run, error) {
 	identity := cmd
 	identity.Epoch = 0
 	identity.Revision = 0

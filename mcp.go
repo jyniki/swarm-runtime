@@ -61,7 +61,12 @@ func tool(ctx context.Context, name string, a map[string]string) ([]byte, error)
 	}
 	return sendCommand(ctx, id, cmd, a["key"])
 }
-func mcp(ctx context.Context) error {
+func mcp(ctx context.Context) error { return serveMCP(ctx, nil) }
+func serveMCP(ctx context.Context, scope *demoMCP) error {
+	tools, invoke := toolList, tool
+	if scope != nil {
+		tools, invoke = scope.tools, scope.tool
+	}
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 4096), MaxPayload)
 	enc := json.NewEncoder(os.Stdout)
@@ -93,9 +98,9 @@ func mcp(ctx context.Context) error {
 		case "ping":
 			res["result"] = object{}
 		case "tools/list":
-			res["result"] = object{"tools": toolList()}
+			res["result"] = object{"tools": tools()}
 		case "tools/call":
-			b, e := tool(ctx, rpc.Params.Name, rpc.Params.Arguments)
+			b, e := invoke(ctx, rpc.Params.Name, rpc.Params.Arguments)
 			if e != nil {
 				b = []byte(e.Error())
 			}

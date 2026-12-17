@@ -44,6 +44,7 @@ func openStore() (*Store, error) {
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS events_run ON events(run,seq);
  CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, run TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(ref TEXT PRIMARY KEY,run TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS links(source TEXT, ref TEXT,run TEXT NOT NULL,PRIMARY KEY(source,ref,run));`)
 	if e != nil {
 		s.close()

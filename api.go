@@ -23,6 +23,21 @@ func reply(w http.ResponseWriter, status int, v any) {
 func reject(w http.ResponseWriter, err error) { reply(w, 409, map[string]string{"error": err.Error()}) }
 func (en *Engine) api(token string) http.Handler {
 	m := http.NewServeMux()
+	if en.c.DemoSessions {
+		m.HandleFunc("POST /v1/demo/session", func(w http.ResponseWriter, q *http.Request) {
+			var s SessionRequest
+			if e := readBody(w, q, &s); e != nil {
+				reject(w, e)
+				return
+			}
+			v, e := en.session(q.Context(), s)
+			if e != nil {
+				reject(w, e)
+				return
+			}
+			reply(w, 200, v)
+		})
+	}
 	m.HandleFunc("GET /v1/health", func(w http.ResponseWriter, q *http.Request) {
 		en.mu.Lock()
 		defer en.mu.Unlock()
