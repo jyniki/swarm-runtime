@@ -157,7 +157,16 @@ func inspectAttempt(ctx context.Context, c Config, r *Run, a *Attempt, preview b
 }
 func inspectMaintenance(ctx context.Context, c Config, mode, filter string) (maintenanceReport, error) {
 	report := maintenanceReport{Mode: mode, ReadOnly: true, Attempts: []inspection{}}
+	var e error
 	sqlite := url.URL{Scheme: "file", Path: filepath.Join(home(), "state.db"), RawQuery: "mode=ro&_pragma=busy_timeout%285000%29"}
+	statePath := filepath.Join(home(), "state.db")
+	if _, statErr := os.Stat(statePath); os.IsNotExist(statErr) {
+		report.Integrity = "not_initialized"
+		report.Available, e = freeBytes(home())
+		return report, e
+	} else if statErr != nil {
+		return report, statErr
+	}
 	db, e := sql.Open("sqlite", sqlite.String())
 	if e != nil {
 		return report, e
