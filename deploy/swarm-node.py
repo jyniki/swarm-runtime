@@ -17,6 +17,9 @@ raw = sys.stdin.buffer.read(4194305)
 if len(raw)>4194304 or len(sys.argv)!=2 or sys.argv[1] not in ('node-exec','node-receipt'):
     raise SystemExit('invalid command')
 job = json.loads(raw)
+if job.get('protocol')!='swarm/2': raise SystemExit('node protocol mismatch')
+cfg=json.loads((base/'node.json').read_text())
+if cfg.get('format')!='swarm/2': raise SystemExit('node configuration mismatch')
 job_id = job['ID']
 if not re.fullmatch('[a-f0-9]{24}', job_id) or job['Task'].get('write') or not job['Origin']:
     raise SystemExit('read-only jobs with known origin required')
@@ -25,11 +28,11 @@ output = record/'receipt.json'
 fp = hashlib.sha256(raw).hexdigest()
 if output.is_file():
     prior=json.loads(output.read_bytes())
-    if prior['Fingerprint'] != fp: raise SystemExit('attempt id reused')
+    if prior.get('protocol')!='swarm/2' or prior['ID']!=job_id or prior['Fingerprint'] != fp: raise SystemExit('attempt id reused')
     print(json.dumps(prior));sys.exit(0)
 if sys.argv[1]=='node-receipt':raise SystemExit('no receipt')
 record.mkdir(parents=True,exist_ok=False)
-resp={'ID':job_id, 'Fingerprint':fp, 'Result':{}, 'Error':''}
+resp={'protocol':'swarm/2','ID':job_id, 'Fingerprint':fp, 'Result':{}, 'Error':''}
 path=str(Path.home()/'.local/bin')+':'+os.environ['PATH']
 env=dict(HOME=str(Path.home()),PATH=path,GIT_TERMINAL_PROMPT='0',GIT_NO_LAZY_FETCH='1',GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1')
 def run(args,cwd,timeout=20,environment=env):
@@ -46,7 +49,6 @@ def run(args,cwd,timeout=20,environment=env):
 def git(root,*args):
     return run(['git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',*args],root)
 def execute():
-    cfg=json.loads((base/'node.json').read_text())
     repo=Path(cfg['projects'][job['Project']]).expanduser().resolve(strict=True)
     if Path(git(repo,'rev-parse','--show-toplevel'))!=repo:raise ValueError('invalid Git root')
     remote=git(repo,'remote','get-url','origin')

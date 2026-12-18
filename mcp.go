@@ -11,7 +11,7 @@ import (
 
 type object = map[string]any
 
-var methods = map[string][]string{"run": {"project", "goal", "key"}, "list": {}, "inspect": {"id"}, "events": {"id"}, "artifacts": {"id"}, "message": {"id", "value", "key"}, "pause": {"id", "key"}, "resume": {"id", "key"}, "switch": {"id", "value", "key"}, "cancel": {"id", "key"}, "select": {"id", "value", "key"}, "retry": {"id", "value", "key"}, "bind": {"id", "source", "ref", "key"}}
+var methods = map[string][]string{"run": {"project", "goal", "key"}, "list": {}, "inspect": {"id"}, "events": {"id"}, "artifacts": {"id"}, "message": {"id", "value", "key"}, "pause": {"id", "key"}, "resume": {"id", "key"}, "cancel": {"id", "key"}, "select": {"id", "value", "key"}, "retry": {"id", "value", "key"}, "bind": {"id", "source", "ref", "key"}}
 
 func toolList() []object {
 	var list []object

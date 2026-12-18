@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +14,7 @@ import (
 
 // The coordinator sends only the approved step, never a checkout, credential or binary.
 type dispatch struct {
+	Protocol                       string `json:"protocol"`
 	ID, Run, Project, Base, Origin string
 	ModelPolicy                    string `json:"model_policy,omitempty"`
 	Task                           Task
@@ -23,6 +23,7 @@ type dispatch struct {
 	Previous                       []string
 }
 type receipt struct {
+	Protocol    string `json:"protocol"`
 	ID          string
 	Fingerprint string
 	Result      Result
@@ -34,7 +35,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
 		return Result{}, errors.New("missing project authorization, origin or read-only scope")
 	}
-	job := dispatch{ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
 	for _, d := range t.Depends {
 		prev := r.latest(d)
 		if prev == nil || prev.Result.Patch != "" {
@@ -61,13 +62,15 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 }
 func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error) {
 	var job dispatch
-	_ = json.Unmarshal(raw, &job)
+	if decode(raw, &job) != nil || job.Protocol != Protocol {
+		return Result{}, errors.New("incompatible node dispatch")
+	}
 	b, e := execute(ctx, "", baseEnv(), raw, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, op)
 	if e != nil {
 		return Result{}, fmt.Errorf("%w: %v", uncertain, e)
 	}
 	var out receipt
-	if e = json.Unmarshal(b, &out); e != nil || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
+	if e = decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
 		return Result{}, uncertain
 	}
 	if out.Error != "" {
@@ -86,15 +89,18 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 	if e := decode(raw, &j); e != nil {
 		return receipt{}, e
 	}
+	if j.Protocol != Protocol {
+		return receipt{}, errors.New("incompatible node protocol")
+	}
 	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 || j.Requests < 1 {
 		return receipt{}, errors.New("invalid remote job")
 	}
 	dir := filepath.Join(home(), "node-jobs", j.ID)
 	file := filepath.Join(dir, "receipt.json")
-	out := receipt{ID: j.ID, Fingerprint: digest(raw)}
+	out := receipt{Protocol: Protocol, ID: j.ID, Fingerprint: digest(raw)}
 	if b, e := os.ReadFile(file); e == nil {
 		var prev receipt
-		if json.Unmarshal(b, &prev) != nil || prev.Fingerprint != out.Fingerprint {
+		if decode(b, &prev) != nil || prev.Protocol != Protocol || prev.ID != j.ID || prev.Fingerprint != out.Fingerprint {
 			return out, errors.New("job id mismatch")
 		}
 		return prev, nil

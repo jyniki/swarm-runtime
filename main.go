@@ -27,7 +27,7 @@ const usage = `Swarm Runtime
   swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project current | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
-  swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--commander codex] [--checks name,...] [--key KEY] GOAL
+  swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--autonomy L0..L4] [--scope paths] [--protected paths] [--goal-id ID] [--max-repairs N] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
   swarmctl pause|resume|cancel ID [--key KEY]

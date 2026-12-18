@@ -54,9 +54,9 @@ func TestRemoteReservationIsAtomic(t *testing.T) {
 func TestRemoteMissingPass(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	job := dispatch{ID: uid(), Task: Task{ID: "read"}}
+	job := dispatch{Protocol: Protocol, ID: uid(), Task: Task{ID: "read"}}
 	raw := jsonBytes(job)
-	out := receipt{ID: job.ID, Fingerprint: digest(raw)}
+	out := receipt{Protocol: Protocol, ID: job.ID, Fingerprint: digest(raw)}
 	must(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s' '"+string(jsonBytes(out))+"'\n"), 0700))
 	for _, op := range []string{"node-exec", "node-receipt"} {
 		if _, err := sshCall(t.Context(), Node{}, op, raw); !errors.Is(err, uncertain) {
@@ -80,7 +80,7 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	c.Magpie = simulatedGateway(t, probe)
 	routes, err := checkRoutes(ctx, c)
 	must(t, err)
-	job := dispatch{ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	job := dispatch{Protocol: Protocol, ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))

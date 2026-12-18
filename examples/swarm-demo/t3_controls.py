@@ -4,6 +4,7 @@ import json
 import os
 import select
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -38,9 +39,10 @@ def denial_provider(root, ctl, config, stack):
     trap.listen()
     trap.setblocking(False)
     state = root / 'deny'
-    state.mkdir(mode=0o700)
-    (state / 'config.json').write_text(json.dumps(dict(config, demo_sessions=False)))
-    (state / 'api.token').write_text('synthetic-local-only')
+    env = dict(HOME=str(root), PATH=os.environ['PATH'], SWARM_HOME=str(state),
+               GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    subprocess.run([ctl, 'init', '--project', str(root/'demo')], env=env,
+                   check=True, stdout=subprocess.DEVNULL, timeout=8)
     args = [f'SWARM_HOME={state}', f'SWARM_ADDR=127.0.0.1:{trap.getsockname()[1]}',
             ctl, 'acp', '--project', 'demo', '--allow-runs', '--wait', '20s']
     return {'driver': 'acpRegistry', 'displayName': 'Swarm denial test', 'enabled': True,

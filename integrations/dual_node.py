@@ -113,7 +113,7 @@ import hashlib,json,sys
 (root/'worker.py').write_text(WORKER)
 (root/'node').write_text(WRAPPER);(root/'node').chmod(0o700)
 (root/'identify.py').write_text(ACTION)
-(root/'node.json').write_text(json.dumps(dict(projects={'demo':str(repo)},allow_jcode=False,
+(root/'node.json').write_text(json.dumps(dict(format='swarm/2',projects={'demo':str(repo)},
     actions={'identify':[sys.executable,'-I','-B',str(root/'identify.py')]})))
 print(json.dumps(dict(sha=sha,worker=hashlib.sha256((root/'worker.py').read_bytes()).hexdigest())))
 '''))

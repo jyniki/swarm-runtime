@@ -306,7 +306,7 @@ func TestSSHReceiptAndCandidate(t *testing.T) {
 	must(t, e)
 	originHash := origin(ctx, repo)
 	a := &Attempt{ID: uid(), Task: "work", Node: "x"}
-	job := dispatch{ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15, Requests: 1}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15, Requests: 1}
 	raw := jsonBytes(job)
 	if _, e = node(ctx, c, raw, false); e == nil {
 		t.Fatal("write not opted in")
