@@ -7,5 +7,6 @@
   {"id":"double","goal":"Add double.py defining double(x) that returns x+x. No other files.","write":["double.py"]},
   {"id":"square","goal":"Add square.py defining square(x) that returns x*x. No other files.","write":["square.py"]}
  ],
+ "policy":{"autonomy":"L3","quality":"strict","scope":["double.py","square.py"],"protected":["verify.py"]},
  "checks":["verify"]
 }

@@ -222,7 +222,8 @@ func (en *Engine) finishReport(r *Run) error {
 		return en.state(r, "blocked", "empty report")
 	}
 	r.Summary = report.String()
-	r.recordGoalEvidence(witness, digest([]byte(r.Summary)), nil)
+	r.Goal.DeliveryHash = digest([]byte(r.Summary))
+	r.recordGoalEvidence(witness, r.Goal.DeliveryHash, nil)
 	return en.store.record(r, "goal.report", r.Goal.Evidence)
 }
 

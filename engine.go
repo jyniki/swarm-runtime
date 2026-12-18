@@ -31,6 +31,7 @@ type Engine struct {
 	wg         sync.WaitGroup
 	wake       chan struct{}
 	stop       bool
+	shareSlots bool // under mu, give competing goals one admission per sweep
 }
 
 func engine(c Config) (*Engine, error) {
@@ -87,6 +88,7 @@ func (en *Engine) loop(ctx context.Context) {
 		en.repairUnrecorded()
 		ids, e := en.store.ids(true)
 		if e == nil {
+			en.shareSlots = len(ids) > 1
 			for _, id := range ids {
 				if en.unrecorded[id] {
 					continue
@@ -191,8 +193,13 @@ func (en *Engine) step(r *Run) error {
 				if e != nil {
 					return en.state(r, "blocked", e.Error())
 				}
+				before := len(en.live)
 				if e = en.launch(r, "worker", t, node); e != nil || r.State == "blocked" {
 					return e
+				}
+				if en.shareSlots && len(en.live) > before {
+					en.notify()
+					return nil
 				}
 			}
 		}

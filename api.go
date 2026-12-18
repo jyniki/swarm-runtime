@@ -209,6 +209,9 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped bool
 			return
 		}
 		if scoped {
+			if len(ev) > 0 && !en.c.Studio.valid(q.Context(), en.c) {
+				return
+			}
 			for i := range ev {
 				ev[i].Data = nil
 			}

@@ -92,6 +92,9 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 			return nil, bad
 		}
 		if r.Goal != nil {
+			if r.Goal.Accepted {
+				return nil, errors.New("accepted goal is closed")
+			}
 			r.Goal.Revision++
 			r.resetGoal()
 		}

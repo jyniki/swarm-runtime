@@ -119,7 +119,7 @@ func (s *Grant) actions(r *Run) []string {
 				break
 			}
 		}
-		if r.State == "ready" && r.Goal.Verified && !r.Goal.Accepted && r.Goal.DeliveryHash != "" {
+		if r.State == "ready" && r.Goal.Endpoint == "worktree" && r.Goal.Verified && !r.Goal.Accepted && r.Goal.DeliveryHash != "" {
 			out = append(out, "accept")
 		}
 	}
@@ -131,7 +131,7 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 	for _, a := range r.Attempts {
 		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}})
 	}
-	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": r.Requests, "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
 }
 func (en *Engine) studioAPI() http.Handler {
 	s := en.c.Studio
@@ -174,6 +174,10 @@ func (en *Engine) studioAPI() http.Handler {
 			return
 		}
 		if q.URL.Query().Get("revision") != strconv.Itoa(r.Revision) {
+			conflict(w)
+			return
+		}
+		if r.Goal == nil || !r.Goal.Verified || r.Goal.Endpoint != "worktree" || !r.checksMatch(en.c) || r.validateAcceptance() != nil {
 			conflict(w)
 			return
 		}

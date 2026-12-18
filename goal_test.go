@@ -178,7 +178,7 @@ func TestGoalReadOnlyAndScope(t *testing.T) {
 	r, err := en.create(context.Background(), q, uid())
 	must(t, err)
 	r = waitFor(t, en, r.ID, "ready")
-	if r.Delivery != "" || len(r.Attempts) != 1 || !r.Goal.Verified || r.Goal.Endpoint != "report" || !strings.Contains(r.Summary, "base") {
+	if r.Delivery != "" || len(r.Attempts) != 1 || !r.Goal.Verified || r.Goal.DeliveryHash != digest([]byte(r.Summary)) || r.Goal.Endpoint != "report" || !strings.Contains(r.Summary, "base") {
 		t.Fatal("incorrect read-only endpoint")
 	}
 }
@@ -298,5 +298,41 @@ func TestGoalWorkerRetryPreservesSiblingAndRejectsStaleEvidence(t *testing.T) {
 	r.Goal.Evidence[0].Hash = digest([]byte("stale"))
 	if err = r.validateAcceptance(); err == nil {
 		t.Fatal("accepted stale evidence")
+	}
+}
+
+func TestConcurrentGoalsShareSlotsAndCancelIndependently(t *testing.T) {
+	c, first := goalDemo(t)
+	c.Parallel = 2
+	c.WriteSlots = 2
+	c.Actions["hold"] = []string{"sh", "-c", `sleep 12; printf first > a`}
+	first.Tasks[0].Action = "hold"
+	c.Actions["hold2"] = []string{"sh", "-c", `sleep 12; printf second > b`}
+	first.Tasks[1].Action = "hold2"
+	en, err := engine(c)
+	must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	a, err := en.create(ctx, first, "long")
+	must(t, err)
+	short := makeRun(task("report", "noop"))
+	short.Policy = &GoalPolicy{Autonomy: "L0"}
+	b, err := en.create(ctx, short, "quick")
+	must(t, err)
+	go func() { en.loop(ctx); close(done) }()
+	defer func() { cancel(); <-done; en.store.close() }()
+	finished := waitFor(t, en, b.ID, "ready")
+	other, e := en.store.get(a.ID)
+	must(t, e)
+	if !other.working() || !finished.Goal.Verified || finished.Goal.AttemptsUsed != 1 {
+		t.Fatal("one goal monopolized the worker pool")
+	}
+	_, err = en.command(a.ID, Command{Op: "cancel", Epoch: other.Epoch, Revision: other.Revision}, "cancel-long")
+	must(t, err)
+	waitFor(t, en, a.ID, "cancelled")
+	again, err := en.store.get(b.ID)
+	must(t, err)
+	if again.State != "ready" || again.Goal.DeliveryHash != finished.Goal.DeliveryHash {
+		t.Fatal("cross-goal cancellation")
 	}
 }
