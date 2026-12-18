@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Launch the Go ACP provider inside an actual isolated T3 Code instance."""
 import json
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 from test_gateway import verify_mcp
 
 BASE = Path(__file__).resolve().parent
+CONTROLS = os.getenv('SWARM_TEST_T3_CONTROLS') == '1'
 
 
 def port():
@@ -35,14 +35,16 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, ExitStack() as st
     t3 = shutil.which('t3')
     if not t3:
         raise RuntimeError('Install T3 before running this test')
-    env = dict(HOME=str(root), PATH=os.environ['PATH'], XDG_CONFIG_HOME=str(root / 'cfg'),
-               SWARM_HOME=str(state), SWARM_ADDR=f'127.0.0.1:{swarmport}', T3CODE_HOME=str(t3dir),
-               NO_PROXY='127.0.0.1,localhost', HTTPS_PROXY='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1',
-               GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    env = {'HOME': str(root), 'PATH': os.environ['PATH'], 'XDG_CONFIG_HOME': str(root / 'cfg'),
+               'SWARM_HOME': str(state), 'SWARM_ADDR': f'127.0.0.1:{swarmport}', 'T3CODE_HOME': str(t3dir),
+               'NO_PROXY': '127.0.0.1,localhost', 'HTTPS_PROXY': 'http://127.0.0.1:1', 'HTTP_PROXY': 'http://127.0.0.1:1',
+               'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
 
     def cmd(*args, ok=True):
-        r = subprocess.run(args, cwd=repo, env=env, text=True, capture_output=True, timeout=35)
+        r = subprocess.run(args, cwd=repo, env=env, text=True, capture_output=True, timeout=35, check=False)
         if ok and r.returncode:
+            if args[1:3] == ('auth', 'pairing'):
+                raise RuntimeError('Temporary T3 pairing failed')
             raise RuntimeError((args[1:3], r.stderr[-450:], r.stdout[-250:]))
         return r
 
@@ -74,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, ExitStack() as st
         proc = start(tcp, t3, '--base-dir', t3dir, '--host', '127.0.0.1', '--port', str(tcp), '--no-browser')
         for _ in range(16):
             if cmd(t3, 'thread', 'list', '--base-dir', t3dir, '--project', repo, '--json', ok=False).returncode == 0:
-                return proc
+                return proc, tcp
             time.sleep(.25)
         raise RuntimeError('T3 CLI did not become ready')
 
@@ -88,16 +90,22 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, ExitStack() as st
     verify = [sys.executable, '-B', 'verify.py']
     c.update(roots=[], demo_sessions=True, actions={'verify':verify}, checks={'verify':verify},
              workspace='git', worktrees=str(root/'trees'), require_checks=True)
+    if CONTROLS:
+        import t3_controls
+        c['actions']['verify'] = t3_controls.gated_worker(root)
     cf.write_text(json.dumps(c))
     start(swarmport, ctl, 'serve')
     d = t3dir / 'userdata'
     d.mkdir(parents=True, exist_ok=True)
-    provider = dict(driver='acpRegistry', displayName='Swarm Demo', enabled=True,
-                    config=dict(source='local', enabled=True, commandPath=ctl,
-                                commandArgs=['acp', '--demo'], customModels=['swarm']))
-    (d / 'settings.json').write_text(json.dumps(dict(providerInstances={'swarm-demo':provider})))
+    provider = {'driver': 'acpRegistry', 'displayName': 'Swarm Demo', 'enabled': True,
+                    'config': {'source': 'local', 'enabled': True, 'commandPath': ctl,
+                                'commandArgs': ['acp', '--demo'], 'customModels': ['swarm']}}
+    providers = {'swarm-demo': provider}
+    if CONTROLS:
+        providers['swarm-deny'], trap = t3_controls.denial_provider(root, ctl, c, stack)
+    (d / 'settings.json').write_text(json.dumps({'providerInstances': providers}))
     cmd(t3, 'project', 'add', str(repo), '--title', 'Swarm Demo', '--base-dir', t3dir)
-    server = launch_t3()
+    server, tcp = launch_t3()
     first = json.loads(cmd(t3, 'thread', 'start', repo, 'SWARM_DEMO_CHECK', '--title', 'Swarm demo',
                            '--provider', 'swarm-demo', '--model', 'swarm', '--wait', '--json', '--base-dir', t3dir).stdout)
     runs = json.loads(cmd(ctl, 'list').stdout)
@@ -109,10 +117,13 @@ with tempfile.TemporaryDirectory(prefix='swarm-demo-') as tmp, ExitStack() as st
     for restart in (False, True):
         if restart:
             stop(server)
-            server = launch_t3()
+            server, tcp = launch_t3()
         again = json.loads(cmd(t3, 'thread', 'send', tid, 'SWARM_DEMO_STATUS', '--wait', '--json', '--base-dir', t3dir).stdout)
         assert rid in again['reply'] and 'SWARM_OK' in again['reply'], again
     assert len(json.loads(cmd(ctl, 'list').stdout)) == 1
     assert len(json.loads(cmd(ctl, 'inspect', rid).stdout)['attempts']) == 2
     assert not cmd('git', 'status', '--porcelain').stdout.strip()
     print('PASS: T3 → Go ACP, 100 cases + integration, follow-up, host restart, same thread & Run, clean checkout')
+    if CONTROLS:
+        t3_controls.verify(root, repo, t3, t3dir, tcp, ctl, cmd, server, stop, launch_t3, trap, tid, rid)
+        assert not cmd('git', 'status', '--porcelain').stdout.strip()
