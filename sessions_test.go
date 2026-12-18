@@ -2,11 +2,84 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 )
+
+func TestProgressReconnectAcrossRuns(t *testing.T) {
+	c, repo := fixture(t)
+	c.Roots = nil
+	c.Projects = map[string]string{"demo": repo}
+	c.DemoSessions = true
+	c.Actions["verify"] = []string{"echo", "100 cases passed"}
+	en, err := engine(c)
+	must(t, err)
+	defer en.store.close()
+	ctx := context.Background()
+	s := SessionRequest{Source: "orca", Environment: "demo", Conversation: "chat-a", Op: "start"}
+	a, err := en.session(ctx, s)
+	must(t, err)
+	s.Conversation = "chat-b"
+	b, err := en.session(ctx, s)
+	must(t, err)
+	s.Conversation, s.Op, s.After = "chat-a", "cancel", b.Cursor
+	if _, err := en.session(ctx, s); err == nil {
+		t.Fatal("foreign cursor allowed cancellation")
+	}
+	s.Op = "status"
+	if _, err := en.session(ctx, s); err == nil {
+		t.Fatal("foreign cursor accepted")
+	}
+	s.After = a.Cursor
+	v, err := en.session(ctx, s)
+	must(t, err)
+	if v.State != a.State || len(v.Events) != 0 {
+		t.Fatal(v)
+	}
+	s.Op = "cancel"
+	end, err := en.session(ctx, s)
+	must(t, err)
+	handler := en.api("test")
+	get := func(query string, code int, headers ...string) []Event {
+		t.Helper()
+		q := httptest.NewRequest("GET", "/v1/runs/"+a.ID+"/events"+query, nil)
+		q.Header.Set("Authorization", "Bearer test")
+		for _, h := range headers {
+			q.Header.Add("Last-Event-ID", h)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, q)
+		if w.Code != code {
+			t.Fatalf("expected %d, got %d: %s", code, w.Code, w.Body.String())
+		}
+		var events []Event
+		if code == 200 {
+			must(t, json.Unmarshal(w.Body.Bytes(), &events))
+		}
+		return events
+	}
+	for _, q := range []string{"?after=", "?after=no", "?after=-1", "?after=%2B1", "?after=0&after=2", "?after=9223372036854775808"} {
+		get(q, 400)
+	}
+	get("?after=0", 400, "bogus")
+	get("", 400, "1", "2")
+	get(fmt.Sprintf("?after=%d", b.Cursor), 409)
+	get("", 409, "9223372036854775807")
+	last := strconv.FormatInt(a.Cursor, 10)
+	events := get("?after=0", 200, last)
+	if len(events) != len(end.Events) || len(events) == 0 || events[0].Seq <= b.Cursor || events[len(events)-1].Seq != end.Cursor {
+		t.Fatal(events)
+	}
+	if len(get("?after="+last, 200, strconv.FormatInt(end.Cursor, 10))) != 0 {
+		t.Fatal("duplicate events after reconnect")
+	}
+}
 
 func TestDemoSessionIsolation(t *testing.T) {
 	c, repo := fixture(t)

@@ -139,6 +139,23 @@ func (s *Store) save(r *Run, kind string, data any, key, fp, source, ref string)
 	return tx.Commit()
 }
 func (s *Store) record(r *Run, k string, d any) error { return s.save(r, k, d, "", "", "", "") }
+
+// Sequence numbers are global. A different run's cursor can silently hide
+// events, even if it is below this run's current high-water mark.
+func (s *Store) checkCursor(id string, seq int64) error {
+	if seq == 0 {
+		return nil
+	}
+	var ok bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM events WHERE run=? AND seq=?)", id, seq).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("cursor does not belong to this run; refresh from 0")
+	}
+	return nil
+}
+
 func (s *Store) events(id string, after int64) ([]Event, error) {
 	rows, e := s.db.Query("SELECT seq,run,time,type,data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 256", id, after)
 	if e != nil {

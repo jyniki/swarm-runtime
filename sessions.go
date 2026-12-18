@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -41,6 +40,9 @@ func (s SessionRequest) validate() error {
 	}
 	if !one(s.Op, "start", "new", "use", "history", "status", "attach", "cancel") {
 		return errors.New("invalid operation")
+	}
+	if s.After != 0 && !one(s.Op, "status", "cancel") {
+		return errors.New("unexpected cursor")
 	}
 	if one(s.Op, "new", "use") {
 		if s.Event == "" || len(s.Event) > 256 || strings.ContainsAny(s.Event, "\x00\r\n") {
@@ -144,6 +146,9 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	}
 	if !isDemoRun(r) {
 		return view, errors.New("invalid demo run")
+	}
+	if err := en.store.checkCursor(id, s.After); err != nil {
+		return view, err
 	}
 	if s.Op == "cancel" && !one(r.State, "cancelled", "cancelling") {
 		if r.State == "ready" {
@@ -274,7 +279,7 @@ func (d demoMCP) tool(ctx context.Context, name string, a map[string]string) ([]
 	}
 	for k, v := range a {
 		if k == "after" && name == "demo_status" {
-			n, e := strconv.ParseInt(v, 10, 64)
+			n, e := parseCursor(v)
 			if e != nil {
 				return nil, errors.New("invalid cursor")
 			}
@@ -313,7 +318,7 @@ func demoCLI(ctx context.Context, args []string) error {
 		} else if s.Op == "attach" || s.Op == "cancel" {
 			s.Run = args[5]
 		} else if s.Op == "status" {
-			n, e := strconv.ParseInt(args[5], 10, 64)
+			n, e := parseCursor(args[5])
 			if e != nil {
 				return e
 			}

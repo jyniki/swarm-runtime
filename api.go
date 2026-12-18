@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -129,15 +130,47 @@ func readBody(w http.ResponseWriter, q *http.Request, x any) error {
 	}
 	return decode(b, x)
 }
+func parseCursor(raw string) (int64, error) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || raw[0] == '+' || raw[0] == '-' {
+		return 0, errors.New("invalid event cursor")
+	}
+	return n, nil
+}
+
+func eventCursor(q *http.Request) (int64, error) {
+	// EventSource reconnects with Last-Event-ID and the original query URL.
+	values := q.Header.Values("Last-Event-ID")
+	if len(values) == 0 {
+		query, err := url.ParseQuery(q.URL.RawQuery)
+		if err != nil {
+			return 0, errors.New("invalid event query")
+		}
+		values = query["after"]
+	}
+	switch len(values) {
+	case 0:
+		return 0, nil
+	case 1:
+		return parseCursor(values[0])
+	default:
+		return 0, errors.New("ambiguous event cursor")
+	}
+}
+
 func (en *Engine) stream(w http.ResponseWriter, q *http.Request) {
 	id := q.PathValue("id")
-	s := q.Header.Get("Last-Event-ID")
-	if s == "" {
-		s = q.URL.Query().Get("after")
+	seq, err := eventCursor(q)
+	if err != nil {
+		reply(w, http.StatusBadRequest, object{"error": err.Error()})
+		return
 	}
-	seq, _ := strconv.ParseInt(s, 10, 64)
 	if _, e := en.store.get(id); e != nil {
 		reject(w, e)
+		return
+	}
+	if err := en.store.checkCursor(id, seq); err != nil {
+		reject(w, err)
 		return
 	}
 	live := strings.Contains(q.Header.Get("Accept"), "text/event-stream")

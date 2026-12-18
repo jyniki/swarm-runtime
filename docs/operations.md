@@ -14,6 +14,8 @@
 |GET /v1/runs/{id}/events|`after` 或 `Last-Event-ID` 指定上次序号，默认每批 256；`Accept: text/event-stream` 实时续传|
 |GET /v1/runs/{id}/artifacts|结果摘要、工作目录、每次尝试、路由与补丁路径|
 
+每个 Run 独立保存最后处理成功的 `seq`，重连时 `Last-Event-ID` 优先于 URL 中的 `after`。省略游标或给 `0` 从头读取。格式错误、重复传参返回 400；不存在或属于其他 Run 的序号返回 409。此时先重新核实 Run，再从 0 读取并按 `(run_id, seq)` 去重。序号在数据库中全局分配，同一 Run 内不一定连续。
+
 MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 tools/list。客户端配置见 `examples/mcp.json`，GUI PATH 不完整时使用绝对路径。工具包含 run、list、inspect、events、artifacts、message、pause、resume、switch、cancel、select、retry、bind，均以 `swarm_` 开头。MCP 未开放任意 shell、任意路径加载、人工核销和批准。
 
 ## 连接三个工作台
