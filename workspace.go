@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,66 +14,6 @@ import (
 	"swarm/internal/plan"
 )
 
-func origin(ctx context.Context, repo string) string {
-	raw, e := g(ctx, repo, "remote", "get-url", "origin")
-	if e != nil {
-		return ""
-	}
-	if !strings.Contains(raw, "://") && regexp.MustCompile(`^(?:[^/@]+@)?[^/:]+:`).MatchString(raw) {
-		raw = "ssh://" + strings.Replace(raw, ":", "/", 1)
-	}
-	u, e := url.Parse(raw)
-	if e != nil || u.Hostname() == "" {
-		return ""
-	}
-	return digest([]byte(strings.ToLower(u.Host) + "/" + strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")))
-}
-func resolve(ctx context.Context, c Config, name string) (string, error) {
-	if !safeID.MatchString(name) {
-		return "", errors.New("invalid project name")
-	}
-	list := []string{}
-	if p, ok := c.Projects[name]; ok {
-		list = append(list, expand(p))
-	} else {
-		for _, root := range c.Roots {
-			list = append(list, filepath.Join(expand(root), name))
-		}
-	}
-	var repo string
-	for _, p := range list {
-		if !filepath.IsAbs(p) {
-			return "", errors.New("expected absolute project path")
-		}
-		real, e := filepath.EvalSymlinks(p)
-		if os.IsNotExist(e) {
-			continue
-		}
-		if e != nil {
-			return "", e
-		}
-		top, e := g(ctx, real, "rev-parse", "--show-toplevel")
-		if e != nil || top != real {
-			return "", fmt.Errorf("%s is not a Git root", p)
-		}
-		if repo != "" && repo != real {
-			return "", errors.New("ambiguous local checkout")
-		}
-		repo = real
-	}
-	if repo == "" {
-		return "", errors.New("no matching checkout in configured projects/roots")
-	}
-	return repo, nil
-}
-func verifyBase(ctx context.Context, path, base string) (string, error) {
-	if base == "" {
-		base = "HEAD"
-	} else if !hashRE.MatchString(base) {
-		return "", errors.New("full SHA required")
-	}
-	return g(ctx, path, "rev-parse", "--verify", base+"^{commit}")
-}
 func runDir(id string) string              { return filepath.Join(home(), "runs", id) }
 func attemptDir(r *Run, a *Attempt) string { return filepath.Join(runDir(r.ID), a.ID) }
 func artifacts(r *Run) []*Attempt {
@@ -272,12 +210,26 @@ func copyTree(src, dst string) error {
 		return errors.Join(e, ce)
 	})
 }
-func diff(ctx context.Context, path, tree string, allowed []string) (Result, []byte, error) {
+
+// Stage the entire output, not only the declared write set. For LayerFS,
+// use the disposable checkout's index but read files from the mount directly.
+func diff(ctx context.Context, path, output, tree string, allowed []string) (Result, []byte, error) {
 	var res Result
-	if e := cleanTree(path); e != nil {
+	if e := cleanTree(output); e != nil {
 		return res, nil, e
 	}
-	if _, e := g(ctx, path, "add", "-A", "--", "."); e != nil {
+	var opts []string
+	if output != path {
+		info, err := os.Lstat(output)
+		if err != nil || !info.IsDir() || !filepath.IsAbs(output) {
+			return res, nil, errors.New("invalid LayerFS output directory")
+		}
+		if _, err := os.Lstat(filepath.Join(output, ".git")); !os.IsNotExist(err) {
+			return res, nil, errors.New("unexpected git metadata in LayerFS output")
+		}
+		opts = []string{"--git-dir=" + filepath.Join(path, ".git"), "--work-tree=" + output}
+	}
+	if _, e := g(ctx, output, append(opts, "add", "-A", "--", ".")...); e != nil {
 		return res, nil, e
 	}
 	names, e := git(ctx, path, nil, "diff", "--cached", "--no-renames", "--name-only", "-z", tree, "--")
@@ -302,17 +254,6 @@ func diff(ctx context.Context, path, tree string, allowed []string) (Result, []b
 	}
 	return res, patch, nil
 }
-func checkProject(ctx context.Context, c Config, r *Run) error {
-	root, e := resolve(ctx, c, r.Request.Project)
-	if e != nil {
-		return e
-	}
-	if root != r.Path || origin(ctx, root) != r.Origin {
-		return errors.New("project identity changed")
-	}
-	_, e = verifyBase(ctx, root, r.Request.Base)
-	return e
-}
 func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, err error) {
 	if err = checkProject(ctx, c, r); err != nil {
 		return
@@ -330,7 +271,7 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 	for _, x := range artifacts(r) {
 		allow = append(allow, x.Result.Files...)
 	}
-	summary, b, e := diff(ctx, dir, r.Request.Base, allow)
+	summary, b, e := diff(ctx, dir, dir, r.Request.Base, allow)
 	if e != nil {
 		return ret, e
 	}
@@ -357,7 +298,7 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 	if e != nil || changed != r.Request.Base {
 		return ret, errors.New("HEAD changed during verification")
 	}
-	after, final, e := diff(ctx, dir, r.Request.Base, allow)
+	after, final, e := diff(ctx, dir, dir, r.Request.Base, allow)
 	if e != nil || !slices.Equal(summary.Files, after.Files) || digest(b) != digest(final) {
 		return ret, errors.New("checks mutated tracked output or produced unapproved files")
 	}

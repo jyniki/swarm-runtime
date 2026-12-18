@@ -24,7 +24,7 @@ const usage = `Swarm Runtime
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME] [--routing FILE]
-  swarmctl project add NAME /absolute/path | project list | project resolve NAME
+  swarmctl project add NAME /absolute/path | project list | project current | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
   swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--commander codex|claude-code] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
@@ -188,52 +188,6 @@ func sendCommand(ctx context.Context, id string, cmd Command, key string) ([]byt
 	}
 	return call(ctx, "runs/"+id+"/commands", cmd, key)
 }
-func project(ctx context.Context, c Config, args []string) error {
-	if len(args) == 0 {
-		return errors.New(usage)
-	}
-	if args[0] == "list" {
-		printJSON(c.Projects)
-		return nil
-	}
-	if len(args) < 2 {
-		return errors.New(usage)
-	}
-	name := args[1]
-	if args[0] == "add" && len(args) == 3 {
-		p, e := filepath.Abs(expand(args[2]))
-		if e != nil {
-			return e
-		}
-		if c.Projects == nil {
-			c.Projects = map[string]string{}
-		}
-		if old := c.Projects[name]; old != "" && old != p {
-			return errors.New("refusing to replace registered checkout")
-		}
-		c.Projects[name] = p
-		if _, e = resolve(ctx, c, name); e != nil {
-			return e
-		}
-		b, _ := json.MarshalIndent(c, "", "  ")
-		if e = atomicFile(filepath.Join(home(), "config.json"), b); e != nil {
-			return e
-		}
-		fmt.Fprintln(os.Stderr, "restart swarmd to reload config")
-	} else if args[0] != "resolve" {
-		return errors.New(usage)
-	}
-	path, e := resolve(ctx, c, name)
-	if e != nil {
-		return e
-	}
-	sha, e := verifyBase(ctx, path, "")
-	if e != nil {
-		return e
-	}
-	printJSON(map[string]string{"project": name, "root": path, "origin": origin(ctx, path), "head": sha})
-	return nil
-}
 func runCLI(ctx context.Context, args []string) error {
 	if len(args) == 0 || one(args[0], "help", "--help", "-h") {
 		fmt.Println(usage)
@@ -352,23 +306,15 @@ func runCLI(ctx context.Context, args []string) error {
 				q.Checks = strings.Split(*checks, ",")
 			}
 			if q.Project == "" {
-				root, err := g(ctx, ".", "rev-parse", "--show-toplevel")
+				c, err := config()
 				if err != nil {
 					return err
 				}
-				q.Project = filepath.Base(root)
-				if c, err := config(); err == nil {
-					for name, p := range c.Projects {
-						real, _ := filepath.EvalSymlinks(expand(p))
-						if real == root {
-							q.Project = name
-						}
-					}
-					real, err := resolve(ctx, c, q.Project)
-					if err != nil || real != root {
-						return errors.New("current checkout does not match registered project")
-					}
+				alias, root, err := currentProject(ctx, c, ".")
+				if err != nil {
+					return err
 				}
+				q.Project = alias
 				q.Base, e = verifyBase(ctx, root, q.Base)
 				if e != nil {
 					return e

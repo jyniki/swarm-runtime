@@ -138,26 +138,7 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	if e != nil || head != r.Request.Base {
 		return ret, errors.New("task changed Git HEAD")
 	}
-	if wd != dir {
-		if e = cleanTree(wd); e != nil {
-			return ret, e
-		}
-		ls, e := os.ReadDir(dir)
-		if e != nil {
-			return ret, e
-		}
-		for _, item := range ls {
-			if item.Name() != ".git" {
-				if e = os.RemoveAll(filepath.Join(dir, item.Name())); e != nil {
-					return ret, e
-				}
-			}
-		}
-		if e = copyTree(wd, dir); e != nil {
-			return ret, e
-		}
-	}
-	delta, b, e := diff(ctx, dir, tree, t.Write)
+	delta, b, e := diff(ctx, dir, wd, tree, t.Write)
 	if e != nil {
 		return ret, e
 	}
