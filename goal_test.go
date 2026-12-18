@@ -38,6 +38,14 @@ func TestGoalDeliveryAndSeparateAcceptance(t *testing.T) {
 		t.Fatal("accepted changed worktree")
 	}
 	must(t, os.WriteFile(path, []byte("first"), 0600))
+	patch := r.latest("@integration").Result.Patch
+	b, err := os.ReadFile(patch)
+	must(t, err)
+	must(t, os.WriteFile(patch, []byte("tampered"), 0600))
+	if _, err = en.command(r.ID, cmd, "approval"); err == nil {
+		t.Fatal("accepted a changed review patch")
+	}
+	must(t, os.WriteFile(patch, b, 0600))
 	approved, err := en.command(r.ID, cmd, "approval")
 	must(t, err)
 	if !approved.Goal.Accepted || len(approved.Attempts) != 3 {
@@ -334,5 +342,126 @@ func TestConcurrentGoalsShareSlotsAndCancelIndependently(t *testing.T) {
 	must(t, err)
 	if again.State != "ready" || again.Goal.DeliveryHash != finished.Goal.DeliveryHash {
 		t.Fatal("cross-goal cancellation")
+	}
+}
+
+func TestGoalMilestoneBindsInputs(t *testing.T) {
+	c, q := goalDemo(t)
+	q.Policy.Autonomy = "L2"
+	q.Policy.Milestones = []string{"@plan", "a", "@integration"}
+	q.Tasks[0].Depends = []string{"b"}
+	en := start(t, c)
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	for i, want := range q.Policy.Milestones {
+		r = waitFor(t, en, r.ID, "waiting")
+		if len(r.Goal.Decisions) != i+1 || r.Goal.Decisions[i].Task != want || len(r.Attempts) != i {
+			t.Fatal("decision exposed before its inputs", want)
+		}
+		cmd := Command{Op: "decide", Task: r.Goal.Decisions[i].ID, Value: "approve", Epoch: r.Epoch, Revision: r.Revision}
+		if want == "a" {
+			clone, err := en.store.get(r.ID)
+			must(t, err)
+			clone.latest("b").Result.Hash = digest([]byte("changed"))
+			if clone.decide(cmd) == nil {
+				t.Fatal("approved stale milestone inputs")
+			}
+		}
+		_, err = en.command(r.ID, cmd, uid())
+		must(t, err)
+	}
+	r = waitFor(t, en, r.ID, "ready")
+	if len(r.Attempts) != 3 || !r.Goal.Verified {
+		t.Fatal("did not integrate after final gate")
+	}
+}
+
+func TestGoalCancellationKeepsUnknownBlocked(t *testing.T) {
+	c, q := goalDemo(t)
+	en, err := engine(c)
+	must(t, err)
+	defer en.store.close()
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	a := &Attempt{ID: uid(), Task: "a", Kind: "worker", Node: "local", Epoch: r.Epoch, Revision: r.Revision, Status: "unknown", Started: now()}
+	r.Attempts = []*Attempt{a}
+	r.State = "running"
+	must(t, en.store.record(r, "test.unknown", a))
+	r, err = en.command(r.ID, Command{Op: "cancel", Epoch: r.Epoch, Revision: r.Revision}, uid())
+	must(t, err)
+	must(t, en.step(r))
+	got, err := en.store.get(r.ID)
+	must(t, err)
+	if got.State != "blocked" || !got.hasUnknown() || !got.CancelRequested {
+		t.Fatalf("unknown cancellation was finalized: %s %s", got.State, got.Reason)
+	}
+	if _, err = en.command(r.ID, Command{Op: "retry", Task: "a", Epoch: got.Epoch, Revision: got.Revision}, uid()); err == nil {
+		t.Fatal("retried cancelled work")
+	}
+	got, err = en.command(r.ID, Command{Op: "reconcile", Task: a.ID, Value: "confirmed-inactive", Epoch: got.Epoch, Revision: got.Revision}, uid())
+	must(t, err)
+	must(t, en.step(got))
+	if got.State != "cancelled" || len(got.Attempts) != 1 {
+		t.Fatal("cancel did not settle after reconciliation")
+	}
+}
+
+func TestGoalRejectionCycleAndRevisedHistory(t *testing.T) {
+	c, q := goalDemo(t)
+	r := &Run{ID: uid(), Request: q, State: "running", Epoch: 1, Revision: 1, Tasks: q.Tasks}
+	must(t, initGoal(r, c))
+	r.Request.Commander = "codex"
+	r.Goal.Budget.MaxRepairs = 4
+	for i, content := range []string{"first", "second", "first"} {
+		r.State = "running"
+		r.Tasks = q.Tasks
+		integration := &Attempt{ID: uid(), Task: "@integration", Kind: "integration", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Hash: digest([]byte(content)), Passed: true}}
+		review := &Attempt{ID: uid(), Task: "@review", Kind: "review", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Text: "new wording " + uid()}}
+		r.Attempts = append(r.Attempts, integration, review)
+		applyReceipt(r, review)
+		if i < 2 && r.State != "queued" {
+			t.Fatal("premature stop")
+		}
+	}
+	if r.State != "blocked" || r.Goal.Repairs != 2 || len(r.Goal.History) != 2 || r.Goal.RepairLog[2].Action != "stop_no_progress" {
+		t.Fatal("rephrasing a repeated failure caused another repair")
+	}
+}
+
+func TestGoalSingleSlotRoundRobin(t *testing.T) {
+	c, q := goalDemo(t)
+	c.Parallel = 1
+	c.WriteSlots = 1
+	en, err := engine(c)
+	must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var ids []string
+	for range 3 {
+		r, e := en.create(ctx, q, uid())
+		must(t, e)
+		ids = append(ids, r.ID)
+	}
+	go func() { en.loop(ctx); close(done) }()
+	defer func() { cancel(); <-done; en.store.close() }()
+	var firstEnd, secondStart time.Time
+	for _, id := range ids {
+		r := waitFor(t, en, id, "ready")
+		if len(r.Attempts) != 3 {
+			t.Fatal("wrong invocation count")
+		}
+		end, e := time.Parse(time.RFC3339Nano, r.Attempts[0].Ended)
+		must(t, e)
+		start, e := time.Parse(time.RFC3339Nano, r.Attempts[1].Started)
+		must(t, e)
+		if end.After(firstEnd) {
+			firstEnd = end
+		}
+		if secondStart.IsZero() || start.Before(secondStart) {
+			secondStart = start
+		}
+	}
+	if firstEnd.After(secondStart) {
+		t.Fatal("a goal reacquired the only slot before its peers started")
 	}
 }

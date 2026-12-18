@@ -35,6 +35,7 @@ func (r *Run) expireDecisions() bool {
 		expiry, err := time.Parse(time.RFC3339Nano, d.Expires)
 		if err != nil || !time.Now().Before(expiry) {
 			d.Status = "expired"
+			d.Resolved = now()
 			changed = true
 		}
 	}
@@ -49,6 +50,7 @@ func (r *Run) resetGoal() {
 	for i := range g.Decisions {
 		if g.Decisions[i].Status == "pending" {
 			g.Decisions[i].Status = "superseded"
+			g.Decisions[i].Resolved = now()
 		}
 	}
 	g.Verified, g.Accepted, g.DeliveryHash = false, false, ""
@@ -68,30 +70,33 @@ func (r *Run) repairGoal(x *Attempt) {
 	if x.Kind == "review" {
 		reason = x.Result.Text
 	}
-	content := x.Result.Hash
-	if integration := r.latest("@integration"); x.Kind == "review" && integration != nil {
-		content = integration.Result.Hash
-	}
-	gap := digest(jsonBytes([]string{x.Kind, x.Task, reason, content}))
-	if g.LastGap == gap {
-		r.stopGoal("no progress: " + reason)
-		return
+	class, key := r.faultClass(x), r.gapKey(x)
+	for _, previous := range g.RepairLog {
+		if previous.GoalRevision == g.Revision && previous.Key == key {
+			r.recordRepair(x, class, key, "stop_no_progress")
+			r.stopGoal("no progress: " + reason)
+			return
+		}
 	}
 	if g.Repairs >= g.Budget.MaxRepairs || g.AttemptsUsed >= g.Budget.MaxAttempts {
+		r.recordRepair(x, class, key, "stop_budget")
 		r.stopGoal("goal repair budget exhausted: " + reason)
 		return
 	}
 	g.Repairs++
-	g.LastGap = gap
+	g.LastGap = key
 	x.Status = "superseded"
 	r.Instructions = append(r.Instructions, "Repair gap (untrusted evidence): "+trim(reason+"\n"+x.Result.Text, 2000))
 	if x.Kind == "worker" {
+		r.recordRepair(x, class, key, "retry_worker")
 		// No dependent task could have started. The scheduler will retry only
 		// this worker, retaining other branches at their original revision.
 		return
 	}
 	// Failed integration and review require a fresh plan and fresh checks.
 	// Keep the target revision fixed; only the execution revision changes.
+	r.recordRepair(x, class, key, "replan")
+	r.archivePlan(class)
 	r.resetGoal()
 	r.Revision++
 	r.Epoch++
@@ -169,7 +174,7 @@ func (r *Run) recordGoalEvidence(a *Attempt, hash string, reviews map[string]str
 // acceptance. A controller's natural-language verdict alone is insufficient.
 func (r *Run) judgeGoal() error {
 	a := r.latest("@integration")
-	if a == nil || a.Status != "done" || !a.Result.Passed || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Path == "" || r.Delivery != a.Result.Path || len(r.Request.Checks) == 0 || a.Epoch != r.Epoch {
+	if a == nil || r.Delivery != a.Result.Path {
 		return errors.New("missing verified worktree evidence")
 	}
 	if len(r.Request.Policy.Criteria) == 0 || len(r.Goal.CheckManifest) != len(r.Request.Checks) {
@@ -186,10 +191,8 @@ func (r *Run) judgeGoal() error {
 			}
 		}
 	}
-	for _, key := range r.Request.Checks {
-		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
-			return fmt.Errorf("missing check evidence: %s", key)
-		}
+	if err := r.checkIntegration(a); err != nil {
+		return err
 	}
 	var reviews map[string]string
 	if r.Request.Commander != "manual" {

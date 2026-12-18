@@ -33,6 +33,8 @@ type GoalBudget struct {
 }
 
 type GoalState struct {
+	History       []GoalRevision    `json:"revisions,omitempty"`
+	RepairLog     []GoalRepair      `json:"repairs_log,omitempty"`
 	ID            string            `json:"id"`
 	Revision      int               `json:"revision"`
 	Autonomy      string            `json:"autonomy"`
@@ -52,6 +54,8 @@ type GoalState struct {
 }
 
 type GoalDecision struct {
+	Binding  string `json:"binding"`
+	Resolved string `json:"resolved,omitempty"`
 	ID       string `json:"id"`
 	Task     string `json:"task"`
 	Reason   string `json:"reason"`
@@ -105,7 +109,7 @@ func initGoal(r *Run, c Config) error {
 		return errors.New("milestones require L2")
 	}
 	for _, task := range p.Milestones {
-		if !safeID.MatchString(task) {
+		if !safeID.MatchString(task) && !one(task, "@plan", "@integration") {
 			return errors.New("invalid milestone task")
 		}
 	}
@@ -179,14 +183,13 @@ func installGates(r *Run) error {
 	case "L1":
 		r.gate("@plan", "Confirm this execution plan")
 	case "L2":
-		if len(p.Milestones) == 0 {
-			r.gate("@integration", "Confirm integration milestone")
-		}
 		for i, task := range p.Milestones {
-			if r.task(task).ID == "" || slices.Contains(p.Milestones[:i], task) {
+			if (!one(task, "@plan", "@integration") && r.task(task).ID == "") || slices.Contains(p.Milestones[:i], task) {
 				return errors.New("missing or duplicate milestone task")
 			}
-			r.gate(task, "Confirm task milestone: "+task)
+			if task == "@plan" {
+				r.gate(task, "Confirm this execution plan")
+			}
 		}
 	}
 	return nil
@@ -202,7 +205,7 @@ func lowerPaths(paths []string) []string {
 
 func (r *Run) gate(task, reason string) {
 	expires := minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour))
-	r.Goal.Decisions = append(r.Goal.Decisions, GoalDecision{ID: uid(), Task: task, Reason: reason, Status: "pending", Revision: r.Revision, Expires: expires.UTC().Format(time.RFC3339Nano)})
+	r.Goal.Decisions = append(r.Goal.Decisions, GoalDecision{ID: uid(), Task: task, Binding: r.decisionBinding(task), Reason: reason, Status: "pending", Revision: r.Revision, Expires: expires.UTC().Format(time.RFC3339Nano)})
 }
 
 func (r *Run) gated(task string) bool {
@@ -210,8 +213,8 @@ func (r *Run) gated(task string) bool {
 		return false
 	}
 	for _, d := range r.Goal.Decisions {
-		if d.Revision == r.Revision && d.Status != "approved" && d.Task == task {
-			return true
+		if d.Revision == r.Revision && d.Task == task {
+			return d.Status != "approved" || d.Binding != r.decisionBinding(task)
 		}
 	}
 	return false
@@ -230,6 +233,10 @@ func (r *Run) decide(cmd Command) error {
 		if err != nil || !time.Now().Before(expiry) {
 			return errors.New("expired decision")
 		}
+		if d.Binding != r.decisionBinding(d.Task) {
+			return errors.New("decision inputs changed")
+		}
+		d.Resolved = now()
 		d.Status = "approved"
 		if cmd.Value == "reject" {
 			d.Status = "rejected"
@@ -241,4 +248,41 @@ func (r *Run) decide(cmd Command) error {
 		return nil
 	}
 	return errors.New("unknown or closed decision")
+}
+
+// A milestone is only actionable once its inputs exist. The approval binds
+// the exact dependency receipts (or all selected outputs for integration).
+func (r *Run) decisionBinding(task string) string {
+	var inputs []string
+	for _, a := range artifacts(r) {
+		if task == "@integration" || slices.Contains(r.task(task).Depends, a.Task) {
+			inputs = append(inputs, a.ID, a.Result.Hash, digest([]byte(a.Result.Text)))
+		}
+	}
+	return digest(jsonBytes([]any{r.ID, r.Goal.Revision, r.Epoch, r.Revision, r.Request.Base, r.Goal.CheckManifest, r.Tasks, task, inputs}))
+}
+
+func (en *Engine) milestone(r *Run, task string) (bool, error) {
+	if r.Goal == nil || r.Goal.Autonomy != "L2" {
+		return false, nil
+	}
+	keys := r.Request.Policy.Milestones
+	if !slices.Contains(keys, task) && !(task == "@integration" && len(keys) == 0) {
+		return false, nil
+	}
+	for _, d := range r.Goal.Decisions {
+		if d.Revision != r.Revision || d.Task != task {
+			continue
+		}
+		if d.Status == "approved" && d.Binding != r.decisionBinding(task) {
+			return true, errors.New("approved milestone inputs changed")
+		}
+		return d.Status != "approved", nil
+	}
+	reason := "Confirm task milestone: " + task
+	if task == "@integration" {
+		reason = "Confirm integration milestone"
+	}
+	r.gate(task, reason)
+	return true, en.store.record(r, "decision.required", r.Goal.Decisions[len(r.Goal.Decisions)-1])
 }

@@ -42,11 +42,14 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		if r.State == "ready" && !one(cmd.Op, "accept", "bind", "message") {
 			return nil, errors.New("goal already delivered")
 		}
+		if r.CancelRequested && !one(cmd.Op, "reconcile", "recover", "bind") {
+			return nil, errors.New("goal cancellation in progress")
+		}
 		if cmd.Op == "switch" || cmd.Op == "approve" {
 			return nil, errors.New("unsupported goal command")
 		}
 	}
-	if !one(cmd.Op, "reconcile", "recover", "bind") && !(r.Goal != nil && cmd.Op == "decide") {
+	if !one(cmd.Op, "reconcile", "recover", "bind") && !(r.Goal != nil && one(cmd.Op, "decide", "cancel")) {
 		for _, a := range r.Attempts {
 			if a.Status == "unknown" {
 				return nil, errors.New("resolve unknown outcome first")
@@ -91,10 +94,16 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		if cmd.Value == "" || len(cmd.Value) > 16000 || r.Request.Commander == "manual" || one(r.State, "switching", "revising") {
 			return nil, bad
 		}
+		if r.Goal != nil && cmd.Task != "" {
+			if prior, err := en.checkLocked(ctx, snap, cmd, key, fp); prior != nil || err != nil {
+				return prior, err
+			}
+		}
 		if r.Goal != nil {
 			if r.Goal.Accepted {
 				return nil, errors.New("accepted goal is closed")
 			}
+			r.archivePlan("user_revision")
 			r.Goal.Revision++
 			r.resetGoal()
 		}
@@ -119,10 +128,11 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 			return nil, bad
 		}
 		if r.Goal != nil {
-			if r.Goal.Repairs >= r.Goal.Budget.MaxRepairs || a.Error != "confirmed inactive" {
+			if r.Goal.Repairs >= r.Goal.Budget.MaxRepairs || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
 				return nil, bad
 			}
 			r.Goal.Repairs++
+			r.recordRepair(a, "reconciled_inactive", r.gapKey(a), "explicit_retry")
 		}
 		a.Status = "superseded"
 		r.State = "queued"
@@ -137,6 +147,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 				a.Status = "failed"
 				if r.Goal != nil {
 					a.Error = "confirmed inactive"
+					a.FailureClass = "reconciled_inactive"
 				}
 				found = true
 			}
@@ -199,6 +210,16 @@ func (en *Engine) checkLocked(ctx context.Context, snap runSnapshot, cmd Command
 // No engine state is modified here. The store and live slots are off limits.
 func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error {
 	switch cmd.Op {
+	case "message":
+		if r.Goal == nil || !r.Goal.Verified || r.Goal.Accepted || cmd.Task != r.Goal.DeliveryHash || !r.checksMatch(en.c) {
+			return errors.New("feedback bound to outdated delivery")
+		}
+		if err := r.validateAcceptance(); err != nil {
+			return err
+		}
+		if err := verifyDelivery(ctx, r); err != nil {
+			return err
+		}
 	case "accept":
 		if !r.checksMatch(en.c) || r.Goal == nil || r.State != "ready" || !r.Goal.Verified || r.Goal.Accepted || cmd.Value == "" || cmd.Value != r.Goal.DeliveryHash {
 			return errors.New("unverified or outdated delivery")

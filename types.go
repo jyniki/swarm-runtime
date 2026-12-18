@@ -271,19 +271,21 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
-	Outputs  map[string]string `json:"check_outputs,omitempty"`
-	Checks   map[string]string `json:"check_receipts,omitempty"`
-	ID       string            `json:"id"`
-	Task     string            `json:"task"`
-	Kind     string            `json:"kind"`
-	Node     string            `json:"node"`
-	Epoch    int               `json:"epoch"`
-	Revision int               `json:"revision"`
-	Status   string            `json:"status"`
-	Started  string            `json:"started"`
-	Ended    string            `json:"ended,omitempty"`
-	Error    string            `json:"error,omitempty"`
-	Result   Result            `json:"result"`
+	ReusedFrom   string            `json:"reused_from,omitempty"`
+	FailureClass string            `json:"failure_class,omitempty"`
+	Outputs      map[string]string `json:"check_outputs,omitempty"`
+	Checks       map[string]string `json:"check_receipts,omitempty"`
+	ID           string            `json:"id"`
+	Task         string            `json:"task"`
+	Kind         string            `json:"kind"`
+	Node         string            `json:"node"`
+	Epoch        int               `json:"epoch"`
+	Revision     int               `json:"revision"`
+	Status       string            `json:"status"`
+	Started      string            `json:"started"`
+	Ended        string            `json:"ended,omitempty"`
+	Error        string            `json:"error,omitempty"`
+	Result       Result            `json:"result"`
 }
 type Run struct {
 	Goal            *GoalState        `json:"goal,omitempty"`

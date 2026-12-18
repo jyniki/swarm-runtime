@@ -58,7 +58,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         rid = "demo-" + uuid.uuid4().hex
         if model == "jev-latest":
             # Deterministic classifier: each independent task uses a different difficulty.
-            content = "4" if "intervals-task" in text else "1"
+            content = "4" if ("intervals-task" in text or "Review the actual integrated patch" in text) else "1"
             call["classification"] = content
         elif model == "gpt-6.3-astra":
             review = "Review the actual integrated patch" in text
@@ -78,10 +78,18 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                     for name in WORK
                 ]
             )
+            reject = self.server.repair and review and not self.server.rejected
+            if reject:
+                self.server.rejected = True
+            elif self.server.rejected and not review:
+                # Only the serialization task changed. Re-running the previous
+                # pair would incorrectly dispatch the already verified writer.
+                tasks[1]["goal"] += " add the requested output format docstring"
             content = json.dumps(
                 dict(
-                    accepted=True,
-                    reason="checks passed" if review else "independent tasks",
+                    accepted=not reject,
+                    reason=("document the serialization output format" if reject
+                            else "checks passed" if review else "independent tasks"),
                     tasks=tasks,
                     selections={},
                 )
@@ -91,7 +99,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             name = next(n for n in WORK if n + "-task" in text)
             done = any(m["role"] == "tool" for m in req["messages"])
             call.update(task=name, done=done)
-            if not done:
+            if not done and not self.server.rejected:
                 self.server.barrier.wait(timeout=15)
             content = "done"
         else:
@@ -144,7 +152,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                 return
             delta = {"role": "assistant", "content": content}
             if model == "deepseek-flash" and not done:
-                args = json.dumps(dict(file_path=name + ".py", content=WORK[name], intent="implement task"))
+                source = WORK[name]
+                if self.server.rejected and name == "serialize":
+                    source = source.replace("    return", '    """Encode pairs as comma-separated start:end intervals."""\n    return')
+                args = json.dumps(dict(file_path=name + ".py", content=source, intent="implement task"))
                 delta = {
                     "role": "assistant",
                     "tool_calls": [
@@ -272,8 +283,36 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     )
 
 
-def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
-    if sum(map(bool, (studio_dir, t3, multica, orca))) > 1:
+def verify_repair(ctl, cmd, root, rid, calls):
+    run = ctl("wait", rid, "120")
+    goal = run["goal"]
+    assert len(ctl("list")) == 1 and run["state"] == "ready" and goal["verified"]
+    assert run["revision"] == 2 and goal["revision"] == 1 and goal["repairs"] == 1
+    assert goal["repairs_log"][0]["kind"] == "review_rejected"
+    assert goal["revisions"][0]["delivery_hash"] != goal["delivery_hash"]
+    assert not cmd("git", "status", "--porcelain")
+    work = Path(run["delivery"])
+    assert work.is_relative_to(root / "trees")
+    patch = cmd("git", "-C", work, "diff", "--cached", "--no-renames", "--binary", "--full-index", "HEAD", "--")
+    assert hashlib.sha256(patch.encode()).hexdigest() == goal["delivery_hash"]
+    assert "comma-separated" in patch and cmd(sys.executable, "-B", work / "verify.py").strip() == "verified"
+    workers = [a for a in run["attempts"] if a["kind"] == "worker"]
+    reused = [a for a in run["attempts"] if a["kind"] == "reuse"]
+    integrations = [a for a in run["attempts"] if a["kind"] == "integration"]
+    assert len(reused) == 1 and reused[0]["task"] == "intervals"
+    assert reused[0]["reused_from"] == next(a["id"] for a in workers if a["task"] == "intervals")
+    assert [a["task"] for a in workers] == ["intervals", "serialize", "serialize"]
+    assert len(integrations) == 2 and all(a["status"] == "done" for a in integrations)
+    assert integrations[0]["check_receipts"] != integrations[1]["check_receipts"]
+    assert goal["evidence"][0]["attempt"] == integrations[-1]["id"]
+    assert [x["phase"] for x in calls if "phase" in x] == ["plan", "review", "plan", "review"]
+    assert len(ctl("evidence", rid)["calls"]) == 10
+    print(json.dumps(dict(status="PASS", models="synthetic", entry="CLI review repair", runs=1,
+                          workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
+
+
+def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False):
+    if sum(map(bool, (studio_dir, t3, multica, orca, repair))) > 1:
         raise ValueError("Each test must use exactly one entry point")
     with (
         tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
@@ -284,6 +323,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
         repo = root / "demo"
         repo.mkdir()
         server.records = []
+        server.repair, server.rejected = repair, False
         server.barrier = threading.Barrier(2)
 
         def cmd(*args):
@@ -333,7 +373,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
             checks={"verify": [sys.executable, "-B", "verify.py"]},
             project_checks={"demo": ["verify"]},
             require_checks=True,
-            max_inference_requests=16,
+            max_inference_requests=24 if repair else 16,
             timeout_seconds=50,
         )
         cf.write_text(json.dumps(cfg))
@@ -360,7 +400,10 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
                     else:
                         entry = "Studio bridge" if studio_dir else "CLI"
                         rid = submit(ctl, env, root, studio_dir)
-                    verify(ctl, cmd, root, rid, check, entry, server.records)
+                    if repair:
+                        verify_repair(ctl, cmd, root, rid, server.records)
+                    else:
+                        verify(ctl, cmd, root, rid, check, entry, server.records)
         finally:
             server.shutdown()
 
@@ -369,6 +412,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
     entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
     entry.add_argument(
@@ -382,4 +426,5 @@ if __name__ == "__main__":
         args.studio_dir.resolve(strict=True) if args.studio_dir else None,
         args.t3,
         orca=args.orca,
+        repair=args.repair,
     )

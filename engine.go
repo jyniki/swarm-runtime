@@ -31,7 +31,8 @@ type Engine struct {
 	wg         sync.WaitGroup
 	wake       chan struct{}
 	stop       bool
-	shareSlots bool // under mu, give competing goals one admission per sweep
+	shareSlots bool   // under mu, give competing goals one admission per sweep
+	lastServed string // resume the next sweep after the last successful admission
 }
 
 func engine(c Config) (*Engine, error) {
@@ -89,6 +90,9 @@ func (en *Engine) loop(ctx context.Context) {
 		ids, e := en.store.ids(true)
 		if e == nil {
 			en.shareSlots = len(ids) > 1
+			if en.shareSlots {
+				ids = en.fairOrder(ids)
+			}
 			for _, id := range ids {
 				if en.unrecorded[id] {
 					continue
@@ -115,6 +119,9 @@ func (en *Engine) state(r *Run, state, reason string) error {
 func (en *Engine) step(r *Run) error {
 	if r.State == "cancelling" {
 		if !r.working() {
+			if r.hasUnknown() {
+				return en.state(r, "blocked", "cancellation pending receipt reconciliation")
+			}
 			return en.state(r, "cancelled", "")
 		}
 		return nil
@@ -154,11 +161,11 @@ func (en *Engine) step(r *Run) error {
 	}
 	unknown := false
 	for _, a := range r.Attempts {
-		if r.Goal != nil && a.Status == "unknown" && a.Kind == "worker" && a.Revision == r.Revision && r.Phase == "execute" {
+		if a.Status == "unknown" && r.canIsolateUnknown(a) {
 			unknown = true
 			continue
 		}
-		if a.Revision == r.Revision && one(a.Status, "failed", "unknown") {
+		if a.Status == "unknown" || a.Revision == r.Revision && a.Status == "failed" {
 			return en.state(r, "blocked", a.Task+": "+a.Error)
 		}
 	}
@@ -176,7 +183,7 @@ func (en *Engine) step(r *Run) error {
 				continue
 			}
 			complete = false
-			ready := !r.gated(t.ID)
+			ready := true
 			for _, k := range t.Depends {
 				if a := r.latest(k); a == nil || a.Status != "done" {
 					ready = false
@@ -188,6 +195,13 @@ func (en *Engine) step(r *Run) error {
 				}
 			}
 			if ready {
+				hold, err := en.milestone(r, t.ID)
+				if err != nil {
+					return en.state(r, "blocked", err.Error())
+				}
+				if hold {
+					continue
+				}
 				eligible = true
 				node, e := en.node(r, t)
 				if e != nil {
@@ -226,7 +240,11 @@ func (en *Engine) step(r *Run) error {
 		if r.Goal != nil && r.Goal.Endpoint == "report" {
 			return en.finishReport(r)
 		}
-		if r.gated("@integration") {
+		hold, err := en.milestone(r, "@integration")
+		if err != nil {
+			return en.state(r, "blocked", err.Error())
+		}
+		if hold {
 			return en.waitForDecision(r)
 		}
 		r.Phase = "integration"
@@ -324,7 +342,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 			}
 		}
 	}
-	if len(r.Attempts) >= en.c.MaxAttempts {
+	if r.Goal == nil && len(r.Attempts) >= en.c.MaxAttempts {
 		return en.state(r, "blocked", "attempt budget exhausted")
 	}
 	if err := diskAdmission(en.c); err != nil {
@@ -355,6 +373,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		snap.Instructions = append(snap.Instructions, `If accepting, the reason string MUST encode a JSON array [{"check":"check-key","finding":"specific evidence"}, ...] in policy.criteria order, one row per criterion. Use keys from its criterion_checks. Keep reason within 3900 UTF-8 bytes.`)
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), minTime(time.Now().Add(time.Duration(en.c.Timeout)*time.Second), time.Unix(r.Deadline, 0)))
+	en.lastServed = r.ID
 	en.live[a.ID] = slot{r.ID, node, kind, len(t.Write) > 0, cancel}
 	en.wg.Add(1)
 	go func(x Attempt) {
@@ -424,6 +443,9 @@ func (en *Engine) finish(id string, x *Attempt) {
 	}
 }
 func applyReceipt(r *Run, x *Attempt) {
+	if r.Goal != nil && x.Status != "done" {
+		x.FailureClass = r.faultClass(x)
+	}
 	if x.Status == "unknown" {
 		if r.canIsolateUnknown(x) {
 			return
@@ -436,7 +458,7 @@ func applyReceipt(r *Run, x *Attempt) {
 		x.Status = "cancelled"
 		return
 	}
-	if x.Revision != r.Revision || x.Kind != "worker" && x.Epoch != r.Epoch {
+	if x.Revision != r.Revision || (r.Goal != nil || x.Kind != "worker") && x.Epoch != r.Epoch {
 		x.Status = "superseded"
 		return
 	}
@@ -464,6 +486,7 @@ func applyReceipt(r *Run, x *Attempt) {
 				r.stopGoal(err.Error())
 				return
 			}
+			r.reuseIndependent()
 		}
 		r.Phase = "execute"
 	case "selection":
@@ -492,6 +515,7 @@ func applyReceipt(r *Run, x *Attempt) {
 		} else {
 			if r.Goal != nil {
 				x.Error = "review rejected"
+				x.FailureClass = "review_rejected"
 				x.Status = "failed"
 				r.repairGoal(x)
 				return
@@ -515,3 +539,28 @@ func applyReceipt(r *Run, x *Attempt) {
 }
 
 var uncertain = fmt.Errorf("remote outcome unknown")
+
+// SQLite orders by last update, so receipt traffic alone could otherwise
+// postpone the same ready run forever. Favor idle runs and rotate ties on a
+// stable ring; preserve submission order on the initial sweep.
+func (en *Engine) fairOrder(ids []string) []string {
+	if en.lastServed == "" {
+		return ids
+	}
+	slices.Sort(ids)
+	pos, _ := slices.BinarySearch(ids, en.lastServed)
+	if pos < len(ids) && ids[pos] == en.lastServed {
+		pos++
+	}
+	ids = append(slices.Clone(ids[pos:]), ids[:pos]...)
+	load := map[string]int{}
+	for _, s := range en.live {
+		load[s.run]++
+	}
+	slices.SortStableFunc(ids, func(a, b string) int { return load[a] - load[b] })
+	return ids
+}
+
+func (r *Run) hasUnknown() bool {
+	return slices.ContainsFunc(r.Attempts, func(a *Attempt) bool { return a.Status == "unknown" })
+}
