@@ -17,7 +17,7 @@ from fixture import binary, fixture_env
 GOAL = (
     "In exactly two parallel, independent Python tasks, one file per task, "
     "implement intervals.py: normalize(pairs) sorts half-open signed integer intervals, rejects start>=end "
-    "with ValueError and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. "
+    "with ValueError (both (1,1) and (3,2) are invalid; require strictly positive length) and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. "
     'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
     "Each task must include its complete function spec, write only its own file once using write. "
     "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
@@ -35,8 +35,16 @@ print('verified')
 """
 
 
+REPAIR_CHECK = """try:
+    assert serialize([(1,2),(3,4)], separator='|')=='1:2|3:4'
+except (TypeError, AssertionError):
+    print("Correction required by verify.py: serialize(pairs, separator=',') must accept the optional keyword separator, used instead of comma between pairs. Preserve all other behavior.")
+    raise
+"""
+
+
 @contextmanager
-def service(exe, root, client):
+def service(exe, root, client, *, repair=False):
     repo = root / "demo"
     repo.mkdir()
     with socket.socket() as s:
@@ -54,7 +62,11 @@ def service(exe, root, client):
         return json.loads(run(exe, *args, data=data))
 
     run("git", "init", "-q")
-    (repo / "verify.py").write_text(VERIFY)
+    (repo / "verify.py").write_text(
+        VERIFY.replace("print('verified')", REPAIR_CHECK + "print('verified')")
+        if repair
+        else VERIFY
+    )
     run("git", "add", "verify.py")
     run(
         "git",
@@ -87,9 +99,9 @@ def service(exe, root, client):
         project_checks={"demo": ["verify"]},
         require_checks=True,
         jcode_tools="write",
-        max_inference_requests=16,
+        max_inference_requests=28 if repair else 16,
         max_tasks=2,
-        max_attempts=5,
+        max_attempts=9 if repair else 5,
         parallel=2,
         write_slots=2,
         max_run_seconds=210,
@@ -122,11 +134,15 @@ def service(exe, root, client):
 
 
 def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
+    repair = entry == "repair"
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="swarm-studio-live-") as tmp:
         root = Path(tmp).resolve()
         with service(
-            exe, root, entry if entry in ("studio", "multica", "orca") else None
+            exe,
+            root,
+            entry if entry in ("studio", "multica", "orca") else None,
+            repair=repair,
         ) as (ctl, run, env, policy):
             client_ok = True
 
@@ -210,7 +226,12 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
                     "verify.py",
                     "--acceptance",
                     "All verify.py checks pass, only two requested files change.",
-                    GOAL,
+                    GOAL
+                    + (
+                        " Also implement additional requirements if reported in verify.py failure output."
+                        if repair
+                        else ""
+                    ),
                 )["id"]
             print("Live Run:", rid, flush=True)
             for _ in range(450):
@@ -271,13 +292,29 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
-            assert (
-                counts == [1, 2, 1]
-                and len(attempts) == 5
-                and summary["verified"]
-                and summary["source_clean"]
-            )
-            assert max(a["started"] for a in workers) < min(a["ended"] for a in workers)
+            assert summary["verified"] and summary["source_clean"]
+            if repair:
+                assert (
+                    counts == [1, 4, 2]
+                    and row["revision"] == 2
+                    and row["goal"]["repairs"] == 1
+                )
+                failed, passed = [a for a in attempts if a["kind"] == "integration"]
+                assert (
+                    failed["status"] == "superseded"
+                    and failed["failure_class"] == "check_failed"
+                )
+                assert "Correction required" in failed["result"]["text"]
+                assert passed["status"] == "done" and passed["revision"] == 2
+                assert all(e["revision"] == 2 for e in row["goal"]["evidence"])
+                summary["repairs_log"] = row["goal"]["repairs_log"]
+            else:
+                assert counts == [1, 2, 1] and len(attempts) == 5
+            for revision in range(1, row["revision"] + 1):
+                batch = [a for a in workers if a["revision"] == revision]
+                assert len(batch) == 2 and max(a["started"] for a in batch) < min(
+                    a["ended"] for a in batch
+                )
             work = Path(row["delivery"])
             assert work.is_relative_to(root / "trees")
             patch = subprocess.check_output(
@@ -334,7 +371,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--entry", choices=["cli", "studio", "orca", "t3"], default="cli"
+        "--entry", choices=["cli", "studio", "orca", "t3", "repair"], default="cli"
     )
     parser.add_argument("--studio-dir", type=Path)
     args = parser.parse_args()

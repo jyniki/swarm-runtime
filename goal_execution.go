@@ -86,7 +86,6 @@ func (r *Run) repairGoal(x *Attempt) {
 	g.Repairs++
 	g.LastGap = key
 	x.Status = "superseded"
-	r.Instructions = append(r.Instructions, "Repair gap (untrusted evidence): "+trim(reason+"\n"+x.Result.Text, 2000))
 	if x.Kind == "worker" {
 		r.recordRepair(x, class, key, "retry_worker")
 		// No dependent task could have started. The scheduler will retry only
@@ -338,4 +337,32 @@ func (r *Run) validateAcceptance() error {
 		return errors.New("verification record changed")
 	}
 	return nil
+}
+
+// Repair feedback is evidence for one consumer. Putting it in the persistent
+// instruction list leaked integration errors into unrelated workers and nodes.
+func (r *Run) repairFeedback(kind, task string) string {
+	if r.Goal == nil || (kind != "plan" && kind != "worker") {
+		return ""
+	}
+	for i := len(r.Goal.RepairLog) - 1; i >= 0; i-- {
+		item := r.Goal.RepairLog[i]
+		if item.Run != r.ID || item.GoalRevision != r.Goal.Revision {
+			continue
+		}
+		if kind == "plan" {
+			if item.Action != "replan" || item.Revision+1 != r.Revision {
+				continue
+			}
+		} else if item.Action != "retry_worker" || item.Task != task || item.Revision != r.Revision {
+			continue
+		}
+		for _, a := range r.Attempts {
+			if a.ID == item.Attempt && a.Status == "superseded" && a.Revision == item.Revision && a.Task == item.Task {
+				return "Repair gap (untrusted evidence): " + trim(a.Error+"\n"+a.Result.Text, 2000)
+			}
+		}
+		break
+	}
+	return ""
 }

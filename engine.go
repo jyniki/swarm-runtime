@@ -366,6 +366,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if e := json.Unmarshal(jsonBytes(r), &snap); e != nil {
 		return e
 	}
+	if feedback := snap.repairFeedback(kind, t.ID); feedback != "" {
+		snap.Instructions = append(snap.Instructions, feedback)
+	}
 	if snap.Goal != nil && snap.Goal.Autonomy == "L0" {
 		snap.Instructions = append(snap.Instructions, "Read-only analysis. Use only Jcode read tasks with empty write arrays and report evidence; no code changes.")
 	}

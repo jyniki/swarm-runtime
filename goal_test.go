@@ -465,3 +465,22 @@ func TestGoalSingleSlotRoundRobin(t *testing.T) {
 		t.Fatal("a goal reacquired the only slot before its peers started")
 	}
 }
+
+func TestRepairEvidenceDoesNotEscapeItsScope(t *testing.T) {
+	for _, kind := range []string{"integration", "review", "worker"} {
+		r := Run{ID: "one", Revision: 1, Epoch: 1, Instructions: []string{"original"}, Goal: &GoalState{Revision: 1, Budget: GoalBudget{MaxRepairs: 2, MaxAttempts: 12}}}
+		x := &Attempt{ID: "failed", Task: "writer", Kind: kind, Revision: 1, Status: "failed", Error: "failure", Result: Result{Text: "private correction"}}
+		r.Attempts = []*Attempt{x}
+		r.repairGoal(x)
+		if len(r.Instructions) != 1 || r.repairFeedback("worker", "other") != "" || r.repairFeedback("review", "writer") != "" {
+			t.Fatal("shared feedback:", kind)
+		}
+		if (r.repairFeedback("plan", "@plan") != "") != (kind != "worker") || (r.repairFeedback("worker", "writer") != "") != (kind == "worker") {
+			t.Fatal("wrong recipient:", kind)
+		}
+		r.Goal.Revision++
+		if r.repairFeedback("worker", "writer") != "" || r.repairFeedback("plan", "@plan") != "" {
+			t.Fatal("stale feedback:", kind)
+		}
+	}
+}

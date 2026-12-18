@@ -44,3 +44,5 @@ python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /ne
 ```
 
 前四条可指定 `--bin`，Multica 使用 `SWARM_TEST_BIN`。Orca 为模拟宿主身份，Studio 使用原生连接层。生产宿主未接入。`python3 -B integrations/test_model_chain.py --repair` 单独验证合成上游评审拒绝、自动修复和不变任务复用。
+
+`python3 -B integrations/live.py --execute --entry repair --output /new/repair` 为独立的真实模型返工专项（另计费，9 次执行尝试、28 个推理请求预算）。可信检查多验证一个可选分隔符参数。首次缺失时输出明确约束；只有重规划的总控收到集成缺口，各 Worker 仅执行自己的修订任务。要求同一 Run、4 次成功 Worker、两次集成、一次返工，且第 2 次修订通过验证。若首轮直接满足要求，不计为返工测试通过。
