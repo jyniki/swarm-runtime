@@ -322,9 +322,16 @@ func TestLayerFSShared(t *testing.T) {
 	}
 	c, _ := fixture(t)
 	c.Workspace = "layerfs"
+	var fixtureRoot string
+	t.Cleanup(func() {
+		if fixtureRoot != "" {
+			retireFixtureDaemon(t, fixtureRoot)
+		}
+	})
 	en := start(t, c)
 	r, e := en.create(context.Background(), makeRun(task("a", "one", "a"), task("b", "two", "b")), uid())
 	must(t, e)
+	fixtureRoot = filepath.Join(runDir(r.ID), "lf")
 	r = waitFor(t, en, r.ID, "awaiting_review")
 	for _, a := range r.Attempts[:2] {
 		if a.Result.Checkpoint == "" {
