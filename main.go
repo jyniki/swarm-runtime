@@ -21,6 +21,7 @@ import (
 
 const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
+  swarmctl studio grant PROJECT [--control]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME] [--routing FILE]
@@ -30,7 +31,8 @@ const usage = `Swarm Runtime
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
   swarmctl pause|resume|cancel ID [--key KEY]
-  swarmctl message|approve|retry|select|switch ID VALUE [--key KEY]
+  swarmctl message|approve|accept|retry|select ID VALUE [--key KEY]
+  swarmctl decide ID DECISION_ID approve|reject [--key KEY]
   swarmctl bind ID SOURCE REFERENCE | reconcile ID ATTEMPT confirmed-inactive
   swarmctl recover ID ATTEMPT | swarmctl mcp | swarmctl route-check
   swarmctl demo-mcp orca|multica ENVIRONMENT
@@ -51,11 +53,17 @@ func initConfig(args []string) error {
 	if e := os.MkdirAll(home(), 0700); e != nil {
 		return e
 	}
-	unlock, e := lockFile(context.Background(), filepath.Join(home(), "init.lock"))
+	if info, err := os.Lstat(home()); err != nil || !info.IsDir() {
+		return errors.New("invalid instance directory")
+	}
+	if entries, err := os.ReadDir(home()); err != nil || len(entries) != 0 {
+		return errors.New("init requires an empty instance directory")
+	}
+	lock, e := os.OpenFile(filepath.Join(home(), "init.lock"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if e != nil {
 		return e
 	}
-	defer unlock()
+	defer lock.Close()
 	c := defaults()
 	if *policy != "" {
 		b, e := os.ReadFile(*policy)
@@ -83,10 +91,14 @@ func initConfig(args []string) error {
 	if _, e := os.Lstat(cfg); !os.IsNotExist(e) {
 		return errors.New("config already exists; use project add")
 	}
-	if _, e := os.Lstat(tokenFile()); os.IsNotExist(e) {
-		if e = atomicFile(tokenFile(), []byte(uid()+uid())); e != nil {
-			return e
-		}
+	token := uid() + uid()
+	c.Format = Protocol
+	c.Instance = instanceFor(token)
+	if e = atomicFile(tokenFile(), []byte(token)); e != nil {
+		return e
+	}
+	if e = initState(c.Instance); e != nil {
+		return e
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
 	if e := atomicFile(cfg, b); e != nil {
@@ -101,7 +113,7 @@ func serve(ctx context.Context, c Config) error {
 		return e
 	}
 	token := strings.TrimSpace(string(tok))
-	if len(token) < 32 || !strings.HasPrefix(address(), "127.0.0.1:") {
+	if instanceFor(token) != c.Instance || len(token) < 32 || !strings.HasPrefix(address(), "127.0.0.1:") {
 		return errors.New("invalid local token or bind address")
 	}
 	ln, e := net.Listen("tcp4", address())
@@ -211,6 +223,9 @@ func runCLI(ctx context.Context, args []string) error {
 	if op == "acp" {
 		return acp(ctx, args)
 	}
+	if op == "studio" {
+		return grantStudio(ctx, args)
+	}
 	if op == "init" {
 		return initConfig(args)
 	}
@@ -298,10 +313,22 @@ func runCLI(ctx context.Context, args []string) error {
 			fs.StringVar(&q.Acceptance, "acceptance", "", "constraints")
 			fs.StringVar(&q.Mode, "mode", "auto", "mode")
 			checks := fs.String("checks", "", "verification commands")
+			q.Policy = &GoalPolicy{}
+			fs.StringVar(&q.Policy.Autonomy, "autonomy", "L3", "L0 to L4")
+			fs.StringVar(&q.Policy.GoalID, "goal-id", "", "existing goal for a new revision")
+			scope := fs.String("scope", "", "relative write roots")
+			protected := fs.String("protected", "", "protected relative paths")
+			fs.IntVar(&q.Policy.Budget.MaxRepairs, "max-repairs", 0, "repair limit")
 			if e = fs.Parse(args); e != nil {
 				return e
 			}
 			q.Goal = strings.Join(fs.Args(), " ")
+			if *scope != "" {
+				q.Policy.Scope = strings.Split(*scope, ",")
+			}
+			if *protected != "" {
+				q.Policy.Protected = strings.Split(*protected, ",")
+			}
 			if *checks != "" {
 				q.Checks = strings.Split(*checks, ",")
 			}
@@ -357,7 +384,7 @@ func runCLI(ctx context.Context, args []string) error {
 				if err != nil {
 					return err
 				}
-				if one(r.State, "blocked", "paused", "ready", "cancelled", "choosing", "awaiting_review") && !r.working() {
+				if one(r.State, "blocked", "paused", "ready", "cancelled", "choosing", "awaiting_review", "waiting") && !r.working() {
 					printJSON(r)
 					if r.State == "blocked" || r.State == "cancelled" {
 						return errors.New(r.State + ": " + r.Reason)
@@ -387,6 +414,13 @@ func runCLI(ctx context.Context, args []string) error {
 					cmd.Task = args[0]
 					cmd.Value = args[1]
 				}
+			}
+			if op == "decide" {
+				if len(args) != 2 {
+					return errors.New(usage)
+				}
+				cmd.Task = args[0]
+				cmd.Value = args[1]
 			}
 			if op == "retry" || op == "recover" {
 				cmd.Task = cmd.Value

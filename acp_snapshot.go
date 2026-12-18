@@ -8,9 +8,7 @@ import (
 	"strings"
 )
 
-// Older runtimes return only a Run, with no high-water mark. Those and the
-// fixed Demo endpoint use 256-entry pages with no explicit continuation bit.
-const acpLegacyPageSize = 256
+const demoPageSize = 256
 
 type acpSnapshot struct {
 	Run
@@ -48,7 +46,7 @@ func (s *acpService) demoSnapshot(ctx context.Context, r *acpRecord) (acpView, e
 			return acpView{}, errors.New("inconsistent demo event page")
 		}
 		events = append(events, page.Events...)
-		if len(page.Events) < acpLegacyPageSize {
+		if len(page.Events) < demoPageSize {
 			page.Events = events
 			return page, nil
 		}
@@ -66,10 +64,13 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 	}
 	v := acpView{SessionView: SessionView{ID: row.ID, Cursor: r.Cursor}}
 	high := row.EventCursor
-	if high != nil && *high < r.Cursor {
+	if high == nil {
+		return acpView{}, errors.New("missing runtime event cursor")
+	}
+	if *high < r.Cursor {
 		return acpView{}, errors.New("runtime event cursor moved backwards")
 	}
-	for high == nil || v.Cursor < *high {
+	for v.Cursor < *high {
 		b, e := call(ctx, fmt.Sprintf("runs/%s/events?after=%d", row.ID, v.Cursor), nil, "")
 		if e != nil {
 			return acpView{}, e
@@ -83,16 +84,16 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 		if e = json.Unmarshal(b, &events); e != nil {
 			return acpView{}, e
 		}
-		if high != nil && len(events) == 0 {
+		if len(events) == 0 {
 			return acpView{}, errors.New("missing events below the run cursor")
 		}
 		for _, ev := range events {
 			// Sequence numbers are global. Gaps are fine; crossing the exact
 			// watermark without ever seeing it means this page is incomplete.
-			if high != nil && v.Cursor == *high {
+			if v.Cursor == *high {
 				break
 			}
-			if ev.Seq <= v.Cursor || (high != nil && ev.Seq > *high) || (ev.Run != "" && ev.Run != row.ID) {
+			if ev.Seq <= v.Cursor || (ev.Seq > *high) || ev.Run != row.ID {
 				return acpView{}, errors.New("inconsistent runtime event page")
 			}
 			v.Cursor = ev.Seq
@@ -107,17 +108,6 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 				}
 			}
 			v.Events = append(v.Events, fmt.Sprintf("%d:%s", ev.Seq, label))
-		}
-		if high == nil && len(events) < acpLegacyPageSize {
-			break
-		}
-	}
-	if high == nil && len(v.Events) > 0 {
-		// Legacy servers cannot pin a snapshot. At least render a plan no
-		// older than the events just read; never infer a cursor from this GET.
-		row, e = s.trustedSnapshot(ctx, r)
-		if e != nil {
-			return acpView{}, e
 		}
 	}
 	v.State, v.Phase, v.Revision = row.State, row.Phase, row.Revision

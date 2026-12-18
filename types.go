@@ -16,7 +16,8 @@ import (
 	"swarm/internal/plan"
 )
 
-const Version = "1.1.0-rc.1"
+const Version = "2.0.0-dev"
+const Protocol = "swarm/2"
 const MaxPayload = 4 << 20
 
 var safeID = regexp.MustCompile(plan.IDPattern)
@@ -89,6 +90,10 @@ type Policy struct {
 	} `json:"rules"`
 }
 type Config struct {
+	Format        string              `json:"format"`
+	Instance      string              `json:"instance"`
+	Studio        *Grant              `json:"studio,omitempty"`
+	StudioDemo    bool                `json:"studio_demo,omitempty"`
 	DemoSessions  bool                `json:"demo_sessions,omitempty"`
 	DefaultChecks map[string][]string `json:"project_checks,omitempty"`
 	RequireChecks bool                `json:"require_checks"`
@@ -136,6 +141,12 @@ func config() (Config, error) {
 	}
 	if e = decode(b, &c); e != nil {
 		return c, e
+	}
+	if c.Format != Protocol || !validInstance(c.Instance) {
+		return c, errors.New("configuration requires swarm/2 format and instance; use an empty directory")
+	}
+	if err := validateState(c.Instance); err != nil {
+		return c, err
 	}
 	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 1 || c.Timeout < 1 || c.MaxSeconds < 1 {
 		return c, errors.New("limits must be positive")

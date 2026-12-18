@@ -70,12 +70,9 @@ def copy_preflight_inputs(repo, src):
             shutil.copyfile(path, target)
 
 
-def verify(root, previous, go):
+def verify(root, go):
     src = root/'src'
     info = snapshot(src)
-    old = root/'previous'
-    shutil.copyfile(previous, old)
-    info['previous_sha256'] = digest(old)
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'GOCACHE', 'GOPATH', 'GOMODCACHE',
                                       'TMPDIR', 'GOMAXPROCS') if k in os.environ}
     env.update(GOTOOLCHAIN='local', GOENV='off', GOWORK='off', GOPROXY='off', GOTELEMETRY='off',
@@ -91,15 +88,6 @@ def verify(root, previous, go):
     info.update(host=host, toolchain=output(go, 'version'))
     subprocess.run(['make', 'acceptance', 'GO='+go], cwd=src, env=env, check=True)
     native = src/'bin/swarmctl'
-    upgrade = [sys.executable, '-B', 'integrations/orca/upgrade_check.py']
-    duplicate = root/'renamed-candidate'
-    shutil.copyfile(native, duplicate)
-    rejected = subprocess.run([*upgrade, duplicate, native], cwd=src, env=env, text=True,
-                              capture_output=True, timeout=30)
-    if rejected.returncode != 1 or not rejected.stderr.startswith('Upgrade requires distinct binaries:'):
-        raise SystemExit('Identical binary was not rejected for the expected reason')
-    print('PASS: renaming a copy of the candidate cannot supply the previous build', flush=True)
-    subprocess.run([*upgrade, old, native], cwd=src, env=env, check=True)
     info['version'] = output(native, 'version')
     other, = (t for t in TARGETS if t != host)
     system, arch = other.split('-')
@@ -111,27 +99,25 @@ def verify(root, previous, go):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('previous', help='trusted native Demo binary predating session_history')
     parser.add_argument('destination', help='new directory for binaries and local evidence')
     parser.add_argument('--go', default='go')
     args = parser.parse_args()
-    if not args.previous or not args.destination:
-        parser.error('set PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=/new/directory')
-    previous = Path(args.previous).resolve(strict=True)
+    if not args.destination:
+        parser.error('set RELEASE_DIR=/new/directory')
     dest = Path(args.destination).absolute()
-    if not previous.is_file() or dest.exists() or dest.is_symlink():
-        parser.error('expected an existing previous binary and an unused output path')
+    if dest.exists() or dest.is_symlink():
+        parser.error('expected an unused output path')
     if not __debug__:
         parser.error('Python assertions must be enabled')
     with tempfile.TemporaryDirectory(prefix='swarm-release-') as tmp:
         root = Path(tmp).resolve()
-        info, artifacts = verify(root, previous, args.go)
+        info, artifacts = verify(root, args.go)
         artifacts.update(package(root, info, artifacts))
         dest.mkdir(parents=True)
         for name, path in artifacts.items():
             shutil.copy(path, dest/name)
         info['sha256'] = {name: digest(dest/name) for name in artifacts}
-        info['passed'] = ['make acceptance', 'identical binary rejected', 'upgrade and offline rollback',
+        info['passed'] = ['make acceptance', 'fresh instance, current format and same-version restart',
                           'package contents', 'unpacked native CLI and Demo smoke']
         info['cross_compiled_only'] = [t for t in TARGETS if t != info['host']]
         (dest/'local-check.json').write_text(json.dumps(info, indent=2)+'\n')

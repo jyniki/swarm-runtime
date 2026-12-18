@@ -45,6 +45,8 @@ def local_port(addr):
 def request(port, token, path, *, workspace=None, payload=None):
     # No ambient proxy, redirect following, cookies or CLI config fallback.
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    if path.startswith("/v1/") and not workspace:
+        headers.update({"X-Swarm-Protocol": "swarm/2", "X-Swarm-Instance": hashlib.sha256(token.encode()).hexdigest()[:24]})
     if workspace:
         headers["X-Workspace-ID"] = workspace
     client = HTTPConnection("127.0.0.1", port, timeout=1)

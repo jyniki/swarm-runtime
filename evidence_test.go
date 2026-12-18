@@ -35,7 +35,13 @@ func TestRoutingEvidence(t *testing.T) {
 		t.Fatal("stale checks")
 	}
 	r.Attempts[0].Status = "running"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { fmt.Fprint(w, string(jsonBytes(r))) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/v1/health" {
+			reply(w, 200, object{"protocol": Protocol, "instance": instanceFor("synthetic"), "capabilities": adminCaps})
+			return
+		}
+		fmt.Fprint(w, string(jsonBytes(r)))
+	}))
 	defer srv.Close()
 	t.Setenv("SWARM_HOME", t.TempDir())
 	must(t, atomicFile(tokenFile(), []byte("synthetic")))

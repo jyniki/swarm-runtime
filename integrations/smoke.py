@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix='runtime-check-') as tmp:
         results=[json.loads(x)['result'] for x in run(exe,'mcp',raw=''.join(json.dumps(v)+'\n' for v in msgs)).splitlines()];assert len(results)==3 and len(results[1]['tools'])>=10
         record=json.loads(results[2]['content'][0]['text']);assert record['state']=='ready' and len(record['attempts'])==2
         ev=json.loads(run(exe,'events',rid));httpc=http.client.HTTPConnection('127.0.0.1',port,timeout=4)
-        httpc.request('GET',f'/v1/runs/{rid}/events',headers={'Accept':'text/event-stream','Authorization':'Bearer '+(data/'api.token').read_text(),'Last-Event-ID':str(ev[-2]['seq'])})
+        httpc.request('GET',f'/v1/runs/{rid}/events',headers={'X-Swarm-Protocol':'swarm/2','X-Swarm-Instance':c['instance'],'Accept':'text/event-stream','Authorization':'Bearer '+(data/'api.token').read_text(),'Last-Event-ID':str(ev[-2]['seq'])})
         resp=httpc.getresponse();assert resp.status==200 and resp.readline().decode().strip()=='id: '+str(ev[-1]['seq']);resp.close();httpc.close()
         print('PASS: CLI, MCP, HTTP/SSE cursor, 3 source bindings, daemon restart, dedup, clean Git integration')
     finally:

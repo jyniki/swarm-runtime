@@ -87,7 +87,7 @@ func (s *acpService) progress(r *acpRecord, v acpView) error {
 		r.remember(v.Plan)
 	}
 	for len(v.Events) > 0 {
-		n := min(len(v.Events), acpLegacyPageSize)
+		n := min(len(v.Events), demoPageSize)
 		updates = append(updates, acpText("agent", fmt.Sprintf("[%s] %s\n", v.Phase, strings.Join(v.Events[:n], ", "))))
 		v.Events = v.Events[n:]
 	}

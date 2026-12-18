@@ -48,6 +48,7 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 	handler := en.api("test")
 	request := httptest.NewRequest("GET", "/v1/runs/"+a.ID, nil)
 	request.Header.Set("Authorization", "Bearer test")
+	setProtocol(request, instanceFor("test"))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var snap runSnapshot
@@ -59,6 +60,7 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 		t.Helper()
 		q := httptest.NewRequest("GET", "/v1/runs/"+a.ID+"/events"+query, nil)
 		q.Header.Set("Authorization", "Bearer test")
+		setProtocol(q, instanceFor("test"))
 		for _, h := range headers {
 			q.Header.Add("Last-Event-ID", h)
 		}

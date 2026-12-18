@@ -108,7 +108,13 @@ func acpTextPrompt(sid, msg string) object {
 }
 func acpServer(t *testing.T, handler http.Handler) {
 	t.Helper()
-	srv := httptest.NewServer(handler)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/health" {
+			reply(w, 200, object{"instance": instanceFor("test-local-token"), "protocol": Protocol, "capabilities": adminCaps})
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("SWARM_ADDR", strings.TrimPrefix(srv.URL, "http://"))
 	must(t, atomicFile(tokenFile(), []byte("test-local-token")))
@@ -267,7 +273,7 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 			reply(w, 200, []object{})
 			return
 		}
-		reply(w, 200, Run{ID: runID, Request: req, Path: root, State: "ready", Summary: "fixture only"})
+		reply(w, 200, runSnapshot{Run: &Run{ID: runID, Request: req, Path: root, State: "ready", Summary: "fixture only"}})
 	}))
 	c := acpFixture(t, opts)
 	r, _ := c.ask("session/new", object{"cwd": filepath.Dir(root)})

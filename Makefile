@@ -38,8 +38,6 @@ acceptance: verify build
 demo-acp: build
 	python3 -B examples/swarm-demo/test_t3.py
 
-# Local only. Requires cached Go modules, a trusted pre-history Demo binary
-# and a fresh destination. No writes to bin/ or to an installed instance.
-# make release-check PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=.work/rc-1
+# Local candidate only: require cached modules and an unused destination.
 release-check:
-	python3 -B integrations/release_check.py "$(PREVIOUS)" "$(RELEASE_DIR)" --go "$(GO)"
+	python3 -B integrations/release_check.py "$(RELEASE_DIR)" --go "$(GO)"

@@ -43,7 +43,7 @@ func (en *Engine) api(token string) http.Handler {
 		en.mu.Lock()
 		workers, running := len(en.live), !en.stop
 		en.mu.Unlock()
-		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running})
+		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": instanceFor(token), "capabilities": adminCaps})
 	})
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request
@@ -51,9 +51,12 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, e)
 			return
 		}
-		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") {
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "studio:") {
 			reject(w, errors.New("reserved key prefix"))
 			return
+		}
+		if req.Commander != "manual" && len(req.Tasks) == 0 && req.Policy == nil {
+			req.Policy = &GoalPolicy{}
 		}
 		r, e := en.create(q.Context(), req, q.Header.Get("Idempotency-Key"))
 		if e != nil {
@@ -93,7 +96,7 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, e)
 			return
 		}
-		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") {
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "studio:") {
 			reject(w, errors.New("reserved key prefix"))
 			return
 		}
@@ -105,14 +108,37 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, r)
 	})
 	m.HandleFunc("GET /v1/runs/{id}/events", en.stream)
+	studio := en.studioAPI()
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if q.Header.Get("Origin") != "" || token == "" || subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "unauthorized", 401)
+		w.Header().Set("Cache-Control", "no-store")
+		auth := q.Header.Get("Authorization")
+		admin := token != "" && subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+token)) == 1
+		scoped := en.c.Studio != nil && strings.HasPrefix(auth, "Bearer ") && subtle.ConstantTimeCompare([]byte(digest([]byte(strings.TrimPrefix(auth, "Bearer ")))), []byte(en.c.Studio.Digest)) == 1
+		if len(q.Header.Values("Origin")) != 0 || len(q.Header.Values("Authorization")) != 1 || (!admin && !scoped) {
+			reply(w, 401, object{"error": "unauthorized"})
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
+		if len(q.Header.Values("X-Swarm-Protocol")) != 1 || q.Header.Get("X-Swarm-Protocol") != Protocol || len(q.Header.Values("X-Swarm-Instance")) != 1 || q.Header.Get("X-Swarm-Instance") != instanceFor(token) {
+			reply(w, 409, object{"error": "protocol or instance mismatch", "expected": Protocol, "actual": trim(q.Header.Get("X-Swarm-Protocol"), 40)})
+			return
+		}
+		if q.Method == "POST" && len(q.Header.Values("Idempotency-Key")) > 1 {
+			reject(w, errors.New("ambiguous key"))
+			return
+		}
+		if scoped {
+			studio.ServeHTTP(w, q)
+			return
+		}
 		m.ServeHTTP(w, q)
 	})
+}
+
+var adminCaps = []string{"runs", "events", "commands", "submit", "delivery", "admin"}
+
+func setProtocol(q *http.Request, id string) {
+	q.Header.Set("X-Swarm-Protocol", Protocol)
+	q.Header.Set("X-Swarm-Instance", id)
 }
 func readBody(w http.ResponseWriter, q *http.Request, x any) error {
 	b, e := io.ReadAll(http.MaxBytesReader(w, q.Body, MaxPayload))
@@ -149,7 +175,8 @@ func eventCursor(q *http.Request) (int64, error) {
 	}
 }
 
-func (en *Engine) stream(w http.ResponseWriter, q *http.Request) {
+func (en *Engine) stream(w http.ResponseWriter, q *http.Request) { en.eventsPage(w, q, false) }
+func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped bool) {
 	id := q.PathValue("id")
 	seq, err := eventCursor(q)
 	if err != nil {
@@ -172,6 +199,11 @@ func (en *Engine) stream(w http.ResponseWriter, q *http.Request) {
 		ev, e := en.store.events(id, seq)
 		if e != nil {
 			return
+		}
+		if scoped {
+			for i := range ev {
+				ev[i].Data = nil
+			}
 		}
 		if !live {
 			reply(w, 200, ev)
@@ -204,13 +236,33 @@ func address() string {
 	return "127.0.0.1:8741"
 }
 func call(ctx context.Context, route string, payload any, key string) ([]byte, error) {
+	token, err := os.ReadFile(tokenFile())
+	if err != nil {
+		return nil, err
+	}
+	secret := strings.TrimSpace(string(token))
+	instance := instanceFor(secret)
+	health, err := requestLocal(ctx, "health", nil, "", secret)
+	if err != nil {
+		return nil, err
+	}
+	var h struct {
+		Protocol, Instance string
+		Capabilities       []string
+	}
+	if json.Unmarshal(health, &h) != nil || h.Protocol != Protocol || h.Instance != instance || !one("admin", h.Capabilities...) {
+		return nil, errors.New("runtime contract or instance mismatch")
+	}
+	if route == "health" {
+		return health, nil
+	}
+	return requestLocal(ctx, route, payload, key, secret)
+}
+func requestLocal(ctx context.Context, route string, payload any, key, token string) ([]byte, error) {
 	if !strings.HasPrefix(address(), "127.0.0.1:") {
 		return nil, errors.New("use a loopback address or SSH tunnel")
 	}
-	token, e := os.ReadFile(tokenFile())
-	if e != nil {
-		return nil, e
-	}
+
 	method := "GET"
 	var rd io.Reader
 	if payload != nil {
@@ -222,6 +274,7 @@ func call(ctx context.Context, route string, payload any, key string) ([]byte, e
 		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	setProtocol(req, instanceFor(token))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", key)
 	client := http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

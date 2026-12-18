@@ -32,24 +32,14 @@ func openStore() (*Store, error) {
 		f.Close()
 		return nil, fmt.Errorf("coordinator already active: %w", e)
 	}
-	db, e := sql.Open("sqlite", filepath.Join(home(), "state.db"))
+	db, e := sql.Open("sqlite", dbURI("mode=rw"))
 	if e != nil {
 		f.Close()
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db, f}
-	_, e = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
- CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, state TEXT NOT NULL, updated TEXT NOT NULL, body BLOB NOT NULL);
- CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY,run TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
- CREATE INDEX IF NOT EXISTS events_run ON events(run,seq);
- CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, run TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS sessions(ref TEXT PRIMARY KEY,run TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS session_history(seq INTEGER PRIMARY KEY AUTOINCREMENT,ref TEXT NOT NULL,run TEXT NOT NULL,UNIQUE(ref,run));
- INSERT OR IGNORE INTO session_history(ref,run) SELECT ref,run FROM sessions;
- CREATE TABLE IF NOT EXISTS session_actions(ref TEXT NOT NULL,event TEXT NOT NULL,op TEXT NOT NULL,run TEXT NOT NULL,PRIMARY KEY(ref,event));
- CREATE TABLE IF NOT EXISTS links(source TEXT, ref TEXT,run TEXT NOT NULL,PRIMARY KEY(source,ref,run));`)
+	_, e = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;`)
 	if e != nil {
 		s.close()
 		return nil, e
