@@ -1,54 +1,28 @@
-# Swarm Runtime 1.1.0-rc.1
+# Swarm Runtime 2.0.0-dev
 
-> **开发目标与实现状态**：以[双产品总计划](ROADMAP.md)为准。当前程序尚未完成唯一契约、Magpie 双组和同版发布检查。以下命令记录现存实现，不能作为新目标的安装或放行依据。
+独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。开发候选仅通过隔离环境验证；[实测范围与缺口](docs/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md)。
 
-独立于工作台的本地协调服务。一个 Run 固定一个 Git 仓库、一份基线和一个有效总控。目标架构由 Codex 统筹、Jcode 并行执行；Magpie 绑定各自唯一的模型，Jev 按任务轮次判断强度。交付的是可审查的 Git Worktree 与证据，不会自动合入业务分支。
+## 先在隔离环境试用
 
-**工作台目标**：Orca Bot、T3 Code、Multica Agent 或 [Swarm Studio](docs/studio.md) 任选其一。结果返回发起端，跨端关联可选。Studio 目前是[V2 离线交互原型](docs/studio-v2.html)，详见[双产品总计划](ROADMAP.md)、[Runtime 开发计划](docs/runtime-roadmap.md)和 [Studio 开发计划](docs/studio-roadmap.md)。
-
-### 策略与运行记录
-
-Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。实现边界和待处理问题见[架构审查](docs/architecture-review.md)。
-
-## 安装与实例
-
-`make install` 默认在 `~/.local/bin` 生成 `swarmctl` 及 `swarm`、`swarmd`、`swarm-mcp` 入口，首次初始化后的配置默认在 `~/.local/share/swarm/config.json`。用 `swarmctl version` 核对当前命令；源码分支和已安装的版本可能不同。目前 `route-check` 检查的是原实现，不能证明双组已经生效。
-
-### 不使用模型的验收
-
-在源码根目录先运行 `make build`。`python3 -B integrations/smoke.py` 在临时仓库和数据库中验证 CLI、HTTP、SSE、MCP、重启与去重，结束后清理。`python3 -B integrations/load.py` 测试 2/4/8/16/32 路固定命令写入。两者默认都用本仓库的 `bin/swarmctl`，可传第一个位置参数指定其他构建。脚本使用临时 HOME 和独立 Git 环境。
-
-`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。当前 `make release-check` 仍带遗留的旧版输入，尚未满足“不向后兼容”的新发布门禁；在改造完成前只把结果当开发预检。目标是从当前提交和空实例验证全新安装、同版恢复、摘要和格式不符拒绝，不读取或迁移旧状态。详见[可靠性与回退](docs/reliability.md)及[运行包与 Demo 配套包](docs/release.md)。
-
-### 使用真实模型的可选验收
-
-`python3 -B integrations/live.py --execute --transfer` 使用已有模型账号，在合成仓库中验证 Codex 规划、Jcode 写入、Claude Code 接管和集成检查，保留独立测试目录和 Git 工作区。会产生实际模型用量，默认使用本仓库的 `bin/swarmctl`，可用 `--bin` 指定其他构建。
-
-### 用自己的仓库执行
-
-在目标 Git 仓库根目录注册一次，或让 `~/.swarm/projects/<名称>` 软链指向 Git 根目录。使用已存在的完整 Git 基线，不带入未提交修改。项目别名允许字母、数字、点、下划线和短横线，首字符须为字母或数字。
+本机需 Git、Go 1.26+、Python 3.11+。`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 
 ```sh
-swarmctl project add myrepo "$PWD"
-swarmctl project resolve myrepo
-swarmctl project current
-swarmctl route-check
-swarmd
+python3 -B integrations/studio_demo.py --bin bin/swarmctl
 ```
 
-服务只监听 `127.0.0.1:8741`。另开终端使用以下命令。`--key` 是一次提交的稳定标识，网络重试沿用原值。新的需求使用新值。命令行选项写在目标正文之前。
+首行 JSON 的 `home` 为临时实例目录。在另一终端运行 `SWARM_HOME=该目录 "/path/to/Swarm Studio.app/Contents/MacOS/SwarmStudio"`。连接后提交“区间规范化与序列化”。两条固定动作真实写文件并运行检查，不调用模型。脚本结束会移除该临时实例和合成交付，不要在这里放真实文件。
 
-```sh
-swarmctl health
-swarmctl run --project myrepo --mode local --key review-001 '只读分析入口函数和测试覆盖，给出文件路径及证据，不改文件'
-swarmctl list
-swarmctl inspect RUN_ID
-swarmctl events RUN_ID
-swarmctl wait RUN_ID 900
-swarmctl artifacts RUN_ID
-```
+## 新建受控实例
 
-从已关联的 Git 目录或子目录启动时，可省略 `--project`。先用 `swarmctl project current` 只读核对项目别名、真实根、来源摘要与 HEAD。优先使用显式注册；否则在配置根的第一层匹配目录或软链，软链可与目标目录不同名。存在多个匹配别名时明确指定 `--project`；配置读取失败时停止自动发现。配置改动在下次启动生效。关闭 CLI 不影响 `swarmd`；前台 `swarmd` 本身不能关闭。需要无人值守时参见 `deploy/`。运行中的操作在服务停止时会被中止，运行记录保留，重启后先检查状态。
+只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。为示例项目配置下方可信检查后，任选入口：
+
+- CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
+- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。仅需当前 `swarm/2` 服务，不依赖其他工作台。
+- Orca：启动服务前执行 `swarmctl orca grant sample --control`，为专用 Bot 配置 `swarmctl orca-mcp --bot UUID --project sample --allow-runs`。每次调用重新核验宿主聊天，不接收手填聊天 ID。`goal_start` 需目标和稳定键，`goal_status` 只查询。
+- T3：通过 `swarm acp --project sample --allow-runs` 和原生许可发起 `/new 目标`，`/status` 查看交付。
+- Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。参考 [隔离样例](integrations/multica/goal_probe.py)。
+
+当前每实例一份受限客户端授权，不可原地覆盖。凭据和状态均在本机私有目录；不要把 `api.token` 交给渲染层。`serve` 独立于窗口，需要保持在线。`deploy/` 提供服务模板，关机续跑另验。
 
 ## 交付、验证和证据
 
@@ -65,35 +39,10 @@ swarmctl artifacts RUN_ID
 }
 ```
 
-`project_checks` 自动追加；`--checks verify` 可按次显式指定。`require_checks` 默认 false，未配置检查时 `ready` 只代表集成和决策验收，不能推断测试通过。对于业务代码建议设为 true 并绑定可信测试命令。检查只能在可信项目运行，工具列表、Git 路径核查和 LayerFS Host 挂载不是操作系统沙箱。不要让未受信仓库在账户环境中执行脚本。每次运行以主控实际收到的根目录 AGENTS.md、目标及追加约束为基础，子目录规范、业务门禁和调用授权仍需在目标及验证脚本中明确。
+`project_checks` 自动追加。代码交付至少有一个已注册检查，支持 `policy.criteria` 和 `criterion_checks`。多项总控审查需逐项引用已绑定的检查。只读报告单独交付。仅对可信合成项目运行命令，文件范围校验不是操作系统沙箱。
 
-`runs/<run>/<attempt>/` 下可查看 `receipt.json`、`candidate.patch`、`review.patch`、`context.json` 等。`state.db` 用 SQLite WAL；同一个状态目录只允许一个协调器。目录包含代码、目标与运行证据，勿直接公开。以实际 SHA 和文件范围重验；测试引入新文件或改变被测内容时阻塞。自动评审补丁限制 100000 字节，超过时需拆分或人工评审。符号链接不允许指向外部或 Git 元数据。项目内嵌仓库、子模块和 LFS 需先单独适配。
+`inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。`max_run_seconds` 包含暂停时间，`max_inference_requests` 保守预留每次生成和分类；没有上游金额预留时，显式硬金额限制会阻止模型执行。
 
-## 任务图和主控切换
+## 验证和发布
 
-`swarmctl submit examples/request.json` 接受显式计划。若无 tasks，总控规划。每个 Task 的 `id` 唯一，`depends` 列出前驱，`write` 为相对文件或子树，空数组为只读；`action` 默认为 `jcode`。注册的固定命令仅可在明确提交的计划中按名称引用。依赖补丁按拓扑序只应用一次，依赖任务的进程输出也会传给后继。写范围重合时默认串行；若后一步修改依赖前一步，则必须显式指定依赖。`candidate` 相同的叶任务可竞争，集成只取每组选中结果。失败或冲突阻塞，不强行覆盖。
-
-```sh
-swarmctl run --project myrepo --commander claude-code '目标'
-swarmctl switch RUN_ID claude-code
-swarmctl message RUN_ID '追加约束：保持旧接口'
-swarmctl pause RUN_ID
-swarmctl resume RUN_ID
-swarmctl cancel RUN_ID
-swarmctl retry RUN_ID TASK_ID
-swarmctl recover RUN_ID ATTEMPT_ID
-```
-
-- `switch` 冻结派工，递增代次，等待在途任务交付，新引擎确认交接后继续；失败保持暂停。自动决策使用独立的 `codex exec` 或 `claude -p` 调用，持久化任务事实，不依赖私有对话历史。`message` 在步骤边界从原基线生成新计划，旧产物保留但不会自动沿用。`manual` 总控要求显式任务，通过 `select RUN_ID TASK_ID` 选择候选，通过 `approve RUN_ID '证据说明'` 确认已验收。
-- `pause` 等正在运行的步骤收尾；`cancel` 终止本机进程组。远端断开不能证明进程已退出，进入 `unknown` 时用 `recover` 查询原始回执。只有人工核实原尝试不再运行且无未确认副作用后，才可用 `reconcile RUN_ID ATTEMPT_ID confirmed-inactive` 和显式 `retry`。没有自动重发外部动作。重启会采信已落盘的匹配回执，没有回执则阻塞。
-- `max_run_seconds` 是绝对时限，暂停也计时。`max_attempts` 覆盖规划、交接、执行、集成和复审；`max_inference_requests` 统计本地 Jcode 请求并为远端模型任务预留 4 个请求。它不含总控或网关内部的分类、供应商重试，也不是费用上限。要对总费用进行强限制，需在获授权的供应商或网关侧另设额度。
-
-## 路由
-
-当前目标策略由两组 Magpie 管理：Codex 总控固定使用 `group/swarm-controller` / `openai/gpt-6.3-astra`，Jcode 固定使用 `group/swarm-worker` / `deepseek/deepseek-flash`；两组均由 `jevgo/jev-latest` 以 `effort=auto`、`stays=turn` 按轮次判断推理强度。目标尚未在当前本机与 rt_dev 组中生效；SW-022 必须先完成双组预检。不要把请求档位当成实际档位，无法唯一归因就写 `unknown`。目标模型不可用时阻塞，不跨模型回退。
-
-`auto` 工作区在没安装 LayerFS 时选 Git；已安装但初始化失败会阻塞，避免静默失去隔离。设置 `workspace: git` 可明确指定 Git 后端。
-
-## 源码与构建
-
-Go 1.26+、Git、macOS arm64 或 Linux amd64；SQLite 驱动为纯 Go。`make verify`、`make build`、`make linux`、`make smoke`。带 LayerFS 时运行 `SWARM_TEST_LAYERFS=1 go test -race ./...`。`make install` 仅用于尚未安装的机器。当前的单组初始化样例不满足新契约，切勿用于目标部署。`SWARM_HOME` 和 `SWARM_ADDR` 可选择隔离实例。更多见 [接入与运维](docs/operations.md)、[验收记录](docs/verification.md)。
+[Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute`，该命令消耗已配置的模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。

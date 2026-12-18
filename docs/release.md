@@ -1,13 +1,13 @@
 # 本地候选与原生 Demo 配套包
 
-当前发布目标不向后兼容。现有 `make release-check` 仍接受遗留的 `PREVIOUS`，因此尚未达到新发布门禁。目标检查只接收当前提交和空输出目录，验证全新安装、同版恢复、摘要及格式不符拒绝；不读取、迁移或覆盖旧状态。完成改造前，候选只能标为开发预检。
+`make release-check RELEASE_DIR=/new/output` 从当前提交构建，输出目录不得已存在。仅全新安装和同版本恢复，拒绝不匹配的状态、协议和证据。`preflight_only=true` 表示源码快照未经干净提交确认；即使为 false 也仅代表本机检查。包内 Demo 的 `integrations/studio_demo.py --bin <swarmctl>` 可供独立 Studio 连接。只在隔离目录运行，退出时清理。
 
 在输出目录用 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）检查两个二进制、三个包和 `local-check.json`。摘要用于核对文件一致性。实际执行平台见 `unpacked_smoke_host`，`cross_compiled_only` 仅做了交叉编译和包内容检查。`package_members` 列出每个包的完整清单。
 
 |文件|用途|
 |---|---|
 |`swarm-runtime-darwin-arm64.tar.gz` 或 `swarm-runtime-linux-amd64.tar.gz`|选本机平台。解压得到 `swarm-runtime/bin/swarmctl` 和 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。|
-|`swarm-native-demo.tar.gz`|配合同批次运行包。仅含本文、合成区间应用及其验证程序、Orca 安装脚本和专属 MCP 入口、Bot 卡片、Multica Profile、[独立取消确认工具](multica.md)及 `integrations/workbench.py` 命令行桥接。T3 的 ACP 入口已内置于二进制。|
+|`swarm-native-demo.tar.gz`|配合同批次运行包。含 Studio 合成启动器、本文、合成区间应用及其验证程序、Orca 安装脚本和专属 MCP 入口、Bot 卡片、Multica Profile、[独立取消确认工具](multica.md)及 `integrations/workbench.py` 命令行桥接。T3 的 ACP 入口已内置于二进制。|
 |`swarmctl-darwin-arm64`、`swarmctl-linux-amd64`|与相应运行包内的 `swarmctl` 内容一致；保留给已有脚本。|
 
 ## 在独立目录试运行

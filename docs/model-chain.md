@@ -26,3 +26,7 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 在该版本 Magpie 上，组级 `effort=auto` 要求客户端请求推理。省略请求或把请求字段写成字面量 `auto` 的对照试验未触发分类。Runtime 不按角色写死档位；以隔离的 Magpie 目录给 Codex 提供对应模型元数据，使用 Jcode 原生请求，交给 Magpie 按任务轮次改写。缺少有效请求或显式关闭推理时拒绝转发。每次转发前保守预留生成和分类两个请求额度；工具续轮可能复用判档，预留数不能视为实际计费次数。
 
 `swarmctl evidence RUN_ID` 的 `schema=2`、`calls` 同时包含总控与执行端。按节点、任务与尝试序号、尝试内轮次和请求序号区分。请求档位、分类建议、实际发送、可验证的供应商生效档位、路由及服务模型、费用分列。只用无歧义的请求或响应 ID 关联本机用量；不按相邻行或时间猜测分类建议和费用。CLI 用量未提供能可靠关联的 Jev 建议时为 `unknown`；不得由出口倒推。未观测的供应商生效档位和成本保留 `unknown`/`null`，不能用入口默认值补齐。若网关内部静默回退且无失败标识，现有回执无法可靠识别，必须单独验证网关异常路径后再放行正式模型验收。
+
+## 其他入口
+
+`python3 -B integrations/test_model_chain.py --orca` 实测项目授权、MCP、重投及交付，Bot 与聊天为合成身份。`python3 -B integrations/multica/lab.py /path/to/multica --goal` 通过专用 Multica 授权和临时原生 Profile 验证交付与重派。二者均使用同一隔离模型夹具。

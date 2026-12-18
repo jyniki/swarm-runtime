@@ -1,6 +1,6 @@
 # Goal 自主交付契约 · SW-033
 
-[总览](../ROADMAP.md) · [Runtime](runtime-roadmap.md) · [Studio](studio-roadmap.md)｜2026-12-18｜**开发基线，尚未实现**。这是 RT-01～04 共同使用的语义约束，不增加一套协议。字段名用于说明含义，线上格式、严格校验器和脱敏回放样本由 R1 一起交付。当前 `Request.Goal` 字符串、`Run.Revision`、`ready` 和 `/v1/health` 均不能证明达标。
+[总览](../ROADMAP.md) · [Runtime](runtime-roadmap.md) · [Studio](studio-roadmap.md)｜2026-12-19｜**开发基线，已在本机候选实现核心路径，范围见[验收记录](acceptance-v2.md)**。这是 RT-01～04 共同使用的语义约束，不增加一套协议。字段名用于说明含义，线上格式、严格校验器和脱敏回放样本由 R1 一起交付。当前 `Request.Goal` 字符串、`Run.Revision`、`ready` 和 `/v1/health` 均不能证明达标。
 
 ## 一份目标，一条执行链
 

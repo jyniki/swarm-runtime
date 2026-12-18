@@ -2,7 +2,7 @@
 
 ## 运行接口
 
-`swarmd` 使用本机回环 HTTP，要求 `Authorization: Bearer <api.token 文件内容>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
+`swarmd` 使用本机回环 HTTP，每次请求要求 `X-Swarm-Protocol: swarm/2`、`X-Swarm-Instance: <instance>` 和 `Authorization: Bearer <本机授权令牌>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
 
 |方法和路径|语义|
 |---|---|
@@ -10,16 +10,24 @@
 |POST /v1/runs|见 `examples/request.json`。不传 tasks 自动规划|
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
-|POST /v1/runs/{id}/commands|`{"op":"switch","value":"claude-code","epoch":1,"revision":1}`。过时代次或修订被拒绝。CLI 会先读取当前版本|
+|POST /v1/runs/{id}/commands|`{"op":"pause","epoch":1,"revision":1}`。过时代次或修订被拒绝。CLI 会先读取当前版本|
 |POST /v1/demo/session|仅隔离 Demo 开启。由服务端按来源、环境和会话定位；`status`、`history` 只读，`new`、`use` 使用独立的 `event_id`|
 |GET /v1/runs/{id}/events|`after` 或 `Last-Event-ID` 指定上次序号，默认每批 256；`Accept: text/event-stream` 实时续传|
 |GET /v1/runs/{id}/artifacts|结果摘要、工作目录、每次尝试、路由与补丁路径|
 
 MCP `swarm_events` 的 `after` 使用十进制字符串，返回结构仍是数组；按最后一条 `seq` 继续读。每个 Run 独立保存最后处理成功的 `seq`，重连时 `Last-Event-ID` 优先于 URL 中的 `after`。省略游标或给 `0` 从头读取。格式错误、重复传参返回 400；不存在或属于其他 Run 的序号返回 409。此时先重新核实 Run，再从 0 读取并按 `(run_id, seq)` 去重。序号在数据库中全局分配，同一 Run 内不一定连续。
 
-MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 tools/list。客户端配置见 `examples/mcp.json`，GUI PATH 不完整时使用绝对路径。工具包含 run、list、inspect、events、artifacts、message、pause、resume、switch、cancel、select、retry、bind，均以 `swarm_` 开头。MCP 未开放任意 shell、任意路径加载、人工核销和批准。
+MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 tools/list。客户端配置见 `examples/mcp.json`，GUI PATH 不完整时使用绝对路径。工具包含 run、list、inspect、events、artifacts、message、pause、resume、cancel、select、retry、bind，均以 `swarm_` 开头。MCP 未开放任意 shell、任意路径加载、人工核销和批准。
 
-## 连接三个工作台
+## 受限工作台
+
+各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；每个实例固定一个项目、基线和客户端。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
+
+- `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
+- `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。
+- `GET /v1/runs/{id}/delivery?revision=N&offset=0` 按 `next_offset` 续页，返回基线工作区、哈希、检查清单和 Diff。二进制和过大文本只给摘要。Studio 可提交 `decide`、`accept`、`pause`、`resume`、`message`、`cancel`。人工验收 `value` 必须是当前哈希。
+
+## 原生 Demo
 
 ### 已有原生 Demo 会话：只读查询
 
@@ -61,7 +69,7 @@ Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Mult
 首选 Mac 本机服务配合 SSH 节点。SSH 使用已验证主机密钥和非交互登录，关闭端口转发。单机只读节点不要求安装 Go：可由管理员在远端部署 `deploy/swarm-node.py`，使用 Python 3.10+，确保脚本可执行，`~/.local/share/swarm/node.json` 示例：
 
 ```json
-{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"allow_jcode":false,"timeout":300,"group":"group/swarm-auto"}
+{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/2","timeout":300}
 ```
 
 远端已有本机 Magpie 组且允许真实推理时才打开 `allow_jcode`。SSH 非交互 PATH 需包含 Jcode。Python 节点只允许只读任务；有写入需求时使用 Go 节点。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
@@ -82,4 +90,4 @@ Go 节点 `binary` 填 `swarmctl` 的绝对路径，使用自身 `config.json`�
 
 每个 Run 当前一个 Git 仓库。协调器可并发管理多个项目；跨仓原子交付、共享 Jcode daemon 会话池、无人值守主控容灾、平台原生双向插件不包含在本版本内。当前 `project list` 只枚举显式注册，软链和 roots 按名解析。上下文来自 Git 树、根指令、任务和证据；未接入自动 TeamAI 分享或 HiFox 外发。总控依赖本机 CLI 的认证和运行策略。使用可信代码和配置；需要恶意代码级隔离时应另配受限账户或沙箱。
 
-服务停止前暂停并等待当前步骤交回结果。升级先保留旧二进制、私有配置和停服后的完整状态目录，回退时用同一版本与对应状态。不要用同一个 SQLite 文件做跨主机共享。不再使用时退出服务、撤销自行登记的自启和 MCP，先保存需保留的成果，再按 Run 处置工作区。
+服务停止前暂停并等待当前步骤交回结果。仅在空目录初始化，停服后保留完整状态，恢复须使用同版程序。不要用同一个 SQLite 文件做跨主机共享。不再使用时退出服务、撤销自行登记的自启和 MCP，先保存需保留的成果，再按 Run 处置工作区。
