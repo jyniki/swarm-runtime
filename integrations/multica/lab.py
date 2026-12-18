@@ -104,7 +104,7 @@ with (
         return r.stdout
 
     def stop(p):
-        if p.poll() == None:
+        if p.poll() is None:
             os.killpg(p.pid, signal.SIGTERM)
             try:
                 p.wait(timeout=7)
@@ -128,7 +128,7 @@ with (
 
     def waitport(p, n):
         for _ in range(100):
-            if p.poll() != None:
+            if p.poll() is not None:
                 raise RuntimeError("startup failure")
             try:
                 with socket.create_connection(("127.0.0.1", int(n)), 0.15):
@@ -221,7 +221,7 @@ with (
     say("synthetic project created")
     ctl = C
     swport = port()
-    senv = dict(env, SWARM_HOME=str(d / "s"), SWARM_ADDR="127.0.0.1:" + swport)
+    senv = dict(env, SWARM_HOME=str(d / "state"), SWARM_ADDR="127.0.0.1:" + swport)
     repo = d / "demo"
     shutil.copytree(S / "examples/swarm-demo/app", repo)
 
@@ -245,7 +245,7 @@ with (
     ]:
         run("git", *args, cwd=repo)
     ctlrun("init", "--project", repo)
-    cf = d / "s/config.json"
+    cf = d / "state/config.json"
     cfg = json.loads(cf.read_text())
     # An isolated sentinel makes the cancellation window deterministic.
     gate=d/'slow'
@@ -263,10 +263,22 @@ with (
     cf.write_text(json.dumps(cfg))
     sp = start("swarm.log", ctl, "serve", ev=senv)
     waitport(sp, swport)
+    # Exercise the same stdio launcher shipped with the Bot rather than
+    # calling the runtime's demo-mcp command directly.
+    orca = d / 'swarm-demo-mcp'
+    shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
+    orca.chmod(0o700)
+    (d/'swarmctl').symlink_to(ctl)
+    (d/'shared.port').write_text(swport)
+    def orca_call(name,conversation):
+        request = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name=name,arguments=dict(conversation=conversation)))
+        payload = json.loads(run(sys.executable,orca,stdin=json.dumps(request)+'\n',ev=senv))['result']
+        assert not payload['isError'], payload
+        return json.loads(payload['content'][0]['text'])
     (d / "adapter.json").write_text(
         json.dumps(
             dict(
-                ctl=str(ctl), workspace=wid, home=str(d / "s"), addr=senv["SWARM_ADDR"]
+                ctl=str(ctl), workspace=wid, home=str(d / "state"), addr=senv["SWARM_ADDR"]
             )
         )
     )
@@ -341,7 +353,7 @@ with (
             dict(
                 ctl=str(ctl),
                 workspace=wid,
-                home=str(d / "s"),
+                home=str(d / "state"),
                 addr=senv["SWARM_ADDR"],
                 multica=M,
                 server=url,
@@ -470,19 +482,10 @@ with (
         )
     )
     assert rid in resume["reply"] and "SWARM_OK" in resume["reply"]
-    ctlrun("demo-session", "orca", "lab", "session-001", "attach", rid)
-    for name in ["demo_status", "demo_start"]:
-        q = dict(
-            jsonrpc="2.0",
-            id=1,
-            method="tools/call",
-            params=dict(name=name, arguments=dict(conversation="session-001")),
-        )
-        payload = json.loads(
-            run(ctl, "demo-mcp", "orca", "lab", stdin=json.dumps(q) + "\n", ev=senv)
-        )["result"]
-        view = json.loads(payload["content"][0]["text"])
-        assert view["verified"] and view["run_id"] == rid
+    ctlrun('demo-session','orca','local-swarm-bot','session-001','attach',rid)
+    for name in ['demo_status','demo_start']:
+        view=orca_call(name,'session-001')
+        assert view['verified'] and view['run_id']==rid
     assert (
         len(json.loads(ctlrun("list"))) == 1
         and len(json.loads(ctlrun("inspect", rid))["attempts"]) == 2
@@ -497,9 +500,7 @@ with (
     for turn in ('orca','t3'):
         conversation = 'origin-' + turn
         if turn == 'orca':
-            ask = dict(jsonrpc='2.0',id=2,method='tools/call',params=dict(name='demo_start',arguments=dict(conversation=conversation)))
-            initial = json.loads(run(ctl,'demo-mcp','orca','lab',stdin=json.dumps(ask)+'\n',ev=senv))['result']
-            rid = json.loads(initial['content'][0]['text'])['run_id']
+            rid = orca_call('demo_start',conversation)['run_id']
             assert json.loads(ctlrun('wait',rid,'20'))['state']=='awaiting_review'
             message='/attach '+rid
         else:
@@ -508,9 +509,9 @@ with (
         observed=re.search('run=([a-f0-9]{24})',response['reply']).group(1)
         if turn=='t3':
             rid=observed
-            ctlrun('demo-session','orca','lab',conversation,'attach',rid)
+            ctlrun('demo-session','orca','local-swarm-bot',conversation,'attach',rid)
         assert observed==rid
-        assert json.loads(ctlrun('demo-session','orca','lab',conversation,'status'))['verified']
+        assert orca_call('demo_status',conversation)['verified']
         ii=mc('issue','create','--allow-duplicate','--title','SWARM_DEMO_CHECK','--project',pid,'--status','todo')['id']
         sid='ses_'+hashlib.sha256((wid+':'+aid+':'+ii).encode()).hexdigest()[:32]
         ctlrun('demo-session','multica',wid,aid+':'+sid,'attach',rid)

@@ -36,3 +36,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(ids)==1
     assert rpc('tools/call',name='demo_status',arguments={'conversation':'beta'})['isError']
     print('PASS: isolated demo; 2 tools; one result per request; persistent run; unknown session rejected')
+
+    import socket
+    marker=root/'shared.port'
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0))
+        marker.write_text(str(sock.getsockname()[1]));marker.chmod(0o600)
+        denied=dict(jsonrpc='2.0',id=2,method='tools/call',params={'name':'demo_start','arguments':{'conversation':'no-fallback'}})
+        def fail_closed():
+            answer=json.loads(subprocess.check_output([launcher],input=json.dumps(denied)+'\n',text=True,timeout=10))
+            assert 'error' in answer and len(list((root/'state/runs').iterdir()))==1
+        fail_closed()
+        marker.write_text('1234@host')
+        fail_closed()
+        marker.unlink();marker.symlink_to(root/'state/config.json');fail_closed()
+        print('PASS: unreachable shared coordinator, malformed port and symlink never start a standalone run')

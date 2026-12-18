@@ -4,6 +4,8 @@ import fcntl
 import json
 import os
 import socket
+import re
+import stat
 import subprocess
 import sys
 import time
@@ -24,12 +26,36 @@ def cli(*args, data=None):
 def forward(text):
     return cli('demo-mcp','orca','local-swarm-bot',data=text.rstrip('\r\n')+'\n')
 
+def shared_addr():
+    # Only the test coordinator in this installation may opt in. No URL,
+    # alternate credential path or caller-provided command is accepted.
+    try:
+        fd=os.open(root/'shared.port', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,'r') as f:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
+            raise ValueError('unsafe shared instance marker')
+        port=f.read(10).strip()
+        if info.st_size>9 or not re.fullmatch('[1-9][0-9]{0,4}',port) or int(port)>65535:
+            raise ValueError('invalid shared port')
+        return '127.0.0.1:'+port
+
 def handle(text):
     req = json.loads(text)
     if req.get('method')!='tools/call':
         return forward(text)
     with (root/'call.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        shared=shared_addr()
+        if shared:
+            env['SWARM_ADDR']=shared
+            if not json.loads(cli('health'))['running']:
+                raise RuntimeError('coordinator not ready')
+            # The caller does not own a shared coordinator. Do not wait for the
+            # work or create a second runtime if it is unavailable.
+            return forward(text)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));env['SWARM_ADDR']='127.0.0.1:'+str(sock.getsockname()[1])
         daemon = subprocess.Popen([ctl,'serve'],env=env,cwd=repo,stdin=subprocess.DEVNULL,
