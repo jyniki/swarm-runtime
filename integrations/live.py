@@ -1,25 +1,28 @@
+#!/usr/bin/env python3
 """Opt-in, bounded live model check on an isolated synthetic Git repository."""
+
 import argparse
-from contextlib import contextmanager
 import hashlib
 import json
-import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from fixture import binary, fixture_env
 
-GOAL = ('In exactly two parallel, independent Python tasks, one file per task, '
-        'implement intervals.py: normalize(pairs) sorts half-open signed integer intervals, rejects start>=end '
-        'with ValueError and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. '
-        'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
-        'Each task must include its complete function spec, write only its own file once using write. '
-        'No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts.')
-VERIFY = '''from intervals import normalize
+GOAL = (
+    "In exactly two parallel, independent Python tasks, one file per task, "
+    "implement intervals.py: normalize(pairs) sorts half-open signed integer intervals, rejects start>=end "
+    "with ValueError and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. "
+    'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
+    "Each task must include its complete function spec, write only its own file once using write. "
+    "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
+)
+VERIFY = """from intervals import normalize
 from serialize import serialize
 assert normalize([])==[] and serialize([])==''
 assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
@@ -29,112 +32,319 @@ for pair in [(3,2),(1,1)]:
     except ValueError: pass
     else: raise AssertionError('invalid interval accepted')
 print('verified')
-'''
+"""
+
 
 @contextmanager
 def service(exe, root, client):
-    repo = root/'demo';repo.mkdir()
+    repo = root / "demo"
+    repo.mkdir()
     with socket.socket() as s:
-        s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-    state=root/'state'
-    env=fixture_env(root,state,port,live=True)
-    def run(*args,data=None,timeout=35):
-        return subprocess.check_output(args,cwd=repo,env=env,input=data,text=True,timeout=timeout).strip()
-    def ctl(*args,data=None):return json.loads(run(exe,*args,data=data))
-    run('git','init','-q');(repo/'verify.py').write_text(VERIFY);run('git','add','verify.py')
-    run('git','-c','user.name=Demo','-c','user.email=demo@example.invalid','-c','commit.gpgsign=false','commit','-qm','interval demo')
-    run(exe,'init','--project',repo)
-    cf=state/'config.json';cfg=json.loads(cf.read_text());cfg.update(roots=[],worktrees=str(root/'trees'),workspace='git',
-        checks={'verify':[sys.executable,'-I','-B','-c',"import sys,runpy;sys.path.insert(0,'.');runpy.run_path('verify.py')"]},
-        project_checks={'demo':['verify']},require_checks=True,jcode_tools='write',max_inference_requests=16,
-        max_tasks=2,max_attempts=5,parallel=2,write_slots=2,max_run_seconds=210,timeout_seconds=100)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    state = root / "state"
+    env = fixture_env(root, state, port, live=True)
+
+    def run(*args, data=None, timeout=35):
+        return subprocess.check_output(
+            args, cwd=repo, env=env, input=data, text=True, timeout=timeout
+        ).strip()
+
+    def ctl(*args, data=None):
+        return json.loads(run(exe, *args, data=data))
+
+    run("git", "init", "-q")
+    (repo / "verify.py").write_text(VERIFY)
+    run("git", "add", "verify.py")
+    run(
+        "git",
+        "-c",
+        "user.name=Demo",
+        "-c",
+        "user.email=demo@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "interval demo",
+    )
+    run(exe, "init", "--project", repo)
+    cf = state / "config.json"
+    cfg = json.loads(cf.read_text())
+    cfg.update(
+        roots=[],
+        worktrees=str(root / "trees"),
+        workspace="git",
+        checks={
+            "verify": [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                "import sys,runpy;sys.path.insert(0,'.');runpy.run_path('verify.py')",
+            ]
+        },
+        project_checks={"demo": ["verify"]},
+        require_checks=True,
+        jcode_tools="write",
+        max_inference_requests=16,
+        max_tasks=2,
+        max_attempts=5,
+        parallel=2,
+        write_slots=2,
+        max_run_seconds=210,
+        timeout_seconds=100,
+    )
     cf.write_text(json.dumps(cfg))
-    if client: run(exe,client,'grant','demo','--control')
-    status=ctl('route-check');assert status['route_available']
-    proc=subprocess.Popen([exe,'serve'],cwd=root,env=env,stderr=subprocess.DEVNULL)
+    if client:
+        run(exe, client, "grant", "demo", "--control")
+    status = ctl("route-check")
+    assert status["route_available"]
+    proc = subprocess.Popen(
+        [exe, "serve"], cwd=root, env=env, stderr=subprocess.DEVNULL
+    )
     try:
         for _ in range(100):
-            if proc.poll() is not None:raise RuntimeError('service stopped')
+            if proc.poll() is not None:
+                raise RuntimeError("service stopped")
             try:
-                with socket.create_connection(('127.0.0.1',port),.2):break
-            except OSError:time.sleep(.05)
-        else:raise TimeoutError('service unavailable')
-        yield ctl,run,env,status['routing']
+                with socket.create_connection(("127.0.0.1", port), 0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("service unavailable")
+        yield ctl, run, env, status["routing"]
     finally:
-        if proc.poll() is None:proc.terminate()
+        if proc.poll() is None:
+            proc.terminate()
         proc.wait(timeout=30)
 
 
-def exercise(exe, destination, *, entry="cli",studio=None,multica=None):
-    destination.mkdir(mode=0o700,parents=True,exist_ok=False)
-    with tempfile.TemporaryDirectory(prefix='swarm-studio-live-') as tmp:
-        root=Path(tmp).resolve()
-        with service(exe,root,entry if entry in ("studio","multica","orca") else None) as (ctl,run,env,policy):
-            client_ok=True
-            def submit(fn,*args,**kw):
+def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="swarm-studio-live-") as tmp:
+        root = Path(tmp).resolve()
+        with service(
+            exe, root, entry if entry in ("studio", "multica", "orca") else None
+        ) as (ctl, run, env, policy):
+            client_ok = True
+
+            def submit(fn, *args, **kw):
                 nonlocal client_ok
                 try:
-                    return fn(*args,**kw)
-                except (Exception,SystemExit) as exc:
-                    rows=ctl('list')
-                    if len(rows)!=1:raise
-                    client_ok=False
-                    print('host failed after submission:',type(exc).__name__,str(exc)[:120] if fn.__name__=='submit_t3' else '',flush=True)
-                    return rows[0]['id']
-            if entry=='studio':
-                hostenv={k:env[k] for k in ('PATH','HOME','SWARM_HOME','TMPDIR','USER','DEVELOPER_DIR','SDKROOT') if k in env}
-                hostenv.update(STUDIO_TEST_ADDRESS=env['SWARM_ADDR'],STUDIO_TEST_MODE='live',STUDIO_TEST_GOAL=GOAL)
-                client_ok = subprocess.run(['swift','test','--filter','BridgeTests'],env=hostenv,cwd=studio,timeout=340).returncode==0
-                rid,=[r['id'] for r in ctl('list')]
-            elif entry=='t3':
-                from model_chain_t3 import submit_t3
-                local={k:env[k] for k in ['PATH','SWARM_HOME','SWARM_ADDR']}
-                local.update(HOME=str(root),MAGPIE_ADDR='127.0.0.1:3425',XDG_CONFIG_HOME=str(root/'cfg'),GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1')
-                rid=submit(submit_t3,exe,ctl,local,root,goal=GOAL)
-            elif entry=='orca':
-                from model_chain_orca import submit_orca
-                rid=submit(submit_orca,exe,ctl,env,root,goal=GOAL)
-            elif entry=='multica':
-                rid=submit(multica,ctl,env,root)
-            else:
-                rid=ctl('run','--project','demo','--mode','local','--key','live-once','--scope','intervals.py,serialize.py','--protected','verify.py','--acceptance','All verify.py checks pass, only two requested files change.',GOAL)['id']
-            print('Live Run:',rid,flush=True)
-            for _ in range(450):
-                row=ctl('inspect',rid)
-                if row['state'] in ('ready','blocked','cancelled','paused','waiting') and not any(a['status']=='running' for a in row['attempts']):break
-                time.sleep(.5)
-            else:raise TimeoutError('live run deadline')
-            evidence=ctl('evidence',rid)
-            attempts=row['attempts'];workers=[a for a in attempts if a['kind']=='worker' and a['status']=='done']
-            counts=[len(ctl('list')),len(workers),sum(a['kind']=='integration' for a in attempts)]
-            summary=dict(entry=entry,client_ok=client_ok,synthetic_host_identity=entry=='orca',models='live',policy=policy,counts=counts,verified=row['goal']['verified'],
-                attempts=[(a['kind'],a['status']) for a in attempts],evidence=evidence,source_clean=not run('git','status','--porcelain'))
-            (destination/'evidence.json').write_text(json.dumps(summary,indent=2)+'\n')
-            print(row['state'],counts,summary['attempts'],flush=True)
-            if row['state']!='ready':
-                print('Failure detail:',[(a['kind'],a.get('error','')[:120].replace(str(root),'<demo>')) for a in attempts if a['status']!='done'])
-                print('Stop:',row.get('reason','')[:280].replace(str(root),'<demo>'),file=sys.stderr);raise SystemExit(1)
-            assert counts==[1,2,1] and len(attempts)==5 and summary['verified'] and summary['source_clean']
-            assert max(a['started'] for a in workers)<min(a['ended'] for a in workers)
-            work=Path(row['delivery']);assert work.is_relative_to(root/'trees')
-            patch=subprocess.check_output(['git','diff','--no-ext-diff','--no-textconv','--no-renames','--cached','--binary','--full-index',row['request']['base'],'--'],cwd=work,env=env)
-            sha=hashlib.sha256(patch).hexdigest();assert sha==row['goal']['delivery_hash']
-            (destination/'delivery.patch').write_bytes(patch)
-            for file in ('verify.py','intervals.py','serialize.py'):(destination/file).write_bytes((work/file).read_bytes())
-            assert run(sys.executable,'-B',destination/'verify.py')=='verified'
-            assert evidence['configured_checks_passed']
-            summary.update(delivery_hash=sha,checks_replayed=True)
-            (destination/'evidence.json').write_text(json.dumps(summary,indent=2)+'\n')
-            assert client_ok
-            print('Verified delivery:',sha)
+                    return fn(*args, **kw)
+                except (Exception, SystemExit) as exc:
+                    rows = ctl("list")
+                    if len(rows) != 1:
+                        raise
+                    client_ok = False
+                    print(
+                        "host failed after submission:",
+                        type(exc).__name__,
+                        str(exc)[:120] if fn.__name__ == "submit_t3" else "",
+                        flush=True,
+                    )
+                    return rows[0]["id"]
 
-if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--execute',action='store_true',required=True)
-    parser.add_argument('--bin');parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--entry',choices=['cli','studio','orca','t3'],default='cli')
-    parser.add_argument('--studio-dir',type=Path)
-    args=parser.parse_args()
-    if args.entry=='studio' and not args.studio_dir:parser.error('Studio requires --studio-dir')
-    if not __debug__:parser.error('assertions required')
-    exercise(binary(args.bin),args.output.resolve(),entry=args.entry,studio=args.studio_dir)
+            if entry == "studio":
+                hostenv = {
+                    k: env[k]
+                    for k in (
+                        "PATH",
+                        "HOME",
+                        "SWARM_HOME",
+                        "TMPDIR",
+                        "USER",
+                        "DEVELOPER_DIR",
+                        "SDKROOT",
+                    )
+                    if k in env
+                }
+                hostenv.update(
+                    STUDIO_TEST_ADDRESS=env["SWARM_ADDR"],
+                    STUDIO_TEST_MODE="live",
+                    STUDIO_TEST_GOAL=GOAL,
+                )
+                client_ok = (
+                    subprocess.run(
+                        ["swift", "test", "--filter", "BridgeTests"],
+                        check=False,
+                        env=hostenv,
+                        cwd=studio,
+                        timeout=340,
+                    ).returncode
+                    == 0
+                )
+                (rid,) = [r["id"] for r in ctl("list")]
+            elif entry == "t3":
+                from model_chain_t3 import submit_t3
+
+                local = {k: env[k] for k in ["PATH", "SWARM_HOME", "SWARM_ADDR"]}
+                local.update(
+                    HOME=str(root),
+                    MAGPIE_ADDR="127.0.0.1:3425",
+                    XDG_CONFIG_HOME=str(root / "cfg"),
+                    GIT_CONFIG_GLOBAL="/dev/null",
+                    GIT_CONFIG_NOSYSTEM="1",
+                )
+                rid = submit(submit_t3, exe, ctl, local, root, goal=GOAL)
+            elif entry == "orca":
+                from model_chain_orca import submit_orca
+
+                rid = submit(submit_orca, exe, ctl, env, root, goal=GOAL)
+            elif entry == "multica":
+                rid = submit(multica, ctl, env, root)
+            else:
+                rid = ctl(
+                    "run",
+                    "--project",
+                    "demo",
+                    "--mode",
+                    "local",
+                    "--key",
+                    "live-once",
+                    "--scope",
+                    "intervals.py,serialize.py",
+                    "--protected",
+                    "verify.py",
+                    "--acceptance",
+                    "All verify.py checks pass, only two requested files change.",
+                    GOAL,
+                )["id"]
+            print("Live Run:", rid, flush=True)
+            for _ in range(450):
+                row = ctl("inspect", rid)
+                if row["state"] in (
+                    "ready",
+                    "blocked",
+                    "cancelled",
+                    "paused",
+                    "waiting",
+                ) and not any(a["status"] == "running" for a in row["attempts"]):
+                    break
+                time.sleep(0.5)
+            else:
+                raise TimeoutError("live run deadline")
+            evidence = ctl("evidence", rid)
+            attempts = row["attempts"]
+            workers = [
+                a for a in attempts if a["kind"] == "worker" and a["status"] == "done"
+            ]
+            counts = [
+                len(ctl("list")),
+                len(workers),
+                sum(a["kind"] == "integration" for a in attempts),
+            ]
+            summary = {
+                "binary_sha256": hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
+                "entry": entry,
+                "client_ok": client_ok,
+                "synthetic_host_identity": entry == "orca",
+                "models": "live",
+                "policy": policy,
+                "counts": counts,
+                "verified": row["goal"]["verified"],
+                "attempts": [(a["kind"], a["status"]) for a in attempts],
+                "evidence": evidence,
+                "source_clean": not run("git", "status", "--porcelain"),
+            }
+            (destination / "evidence.json").write_text(
+                json.dumps(summary, indent=2) + "\n"
+            )
+            print(row["state"], counts, summary["attempts"], flush=True)
+            if row["state"] != "ready":
+                print(
+                    "Failure detail:",
+                    [
+                        (
+                            a["kind"],
+                            a.get("error", "")[:120].replace(str(root), "<demo>"),
+                        )
+                        for a in attempts
+                        if a["status"] != "done"
+                    ],
+                )
+                print(
+                    "Stop:",
+                    row.get("reason", "")[:280].replace(str(root), "<demo>"),
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+            assert (
+                counts == [1, 2, 1]
+                and len(attempts) == 5
+                and summary["verified"]
+                and summary["source_clean"]
+            )
+            assert max(a["started"] for a in workers) < min(a["ended"] for a in workers)
+            work = Path(row["delivery"])
+            assert work.is_relative_to(root / "trees")
+            patch = subprocess.check_output(
+                [
+                    "git",
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    "--cached",
+                    "--binary",
+                    "--full-index",
+                    row["request"]["base"],
+                    "--",
+                ],
+                cwd=work,
+                env=env,
+            )
+            sha = hashlib.sha256(patch).hexdigest()
+            assert sha == row["goal"]["delivery_hash"]
+            (destination / "delivery.patch").write_bytes(patch)
+            for file in ("verify.py", "intervals.py", "serialize.py"):
+                (destination / file).write_bytes((work / file).read_bytes())
+            assert run(sys.executable, "-B", destination / "verify.py") == "verified"
+            assert evidence["configured_checks_passed"]
+            calls = evidence["calls"]
+            assert {c["served_model"] for c in calls} == {
+                "gpt-6.3-astra",
+                "deepseek-flash",
+            }
+            assert all(
+                c["http_status"] == 200
+                and c["policy_fingerprint"] == policy["policy_fingerprint"]
+                and c["sent_model"] == policy[c["kind"]]["expected_model"]
+                and c["requested_model"] == policy[c["kind"]]["group"]
+                for c in calls
+            )
+            summary.update(
+                delivery_hash=sha,
+                checks_replayed=True,
+                parallel=True,
+                verified_routes=True,
+            )
+            (destination / "evidence.json").write_text(
+                json.dumps(summary, indent=2) + "\n"
+            )
+            assert client_ok
+            print("Verified delivery:", sha)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--execute", action="store_true", required=True)
+    parser.add_argument("--bin")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--entry", choices=["cli", "studio", "orca", "t3"], default="cli"
+    )
+    parser.add_argument("--studio-dir", type=Path)
+    args = parser.parse_args()
+    if args.entry == "studio" and not args.studio_dir:
+        parser.error("Studio requires --studio-dir")
+    if not __debug__:
+        parser.error("assertions required")
+    exercise(
+        binary(args.bin),
+        args.output.resolve(),
+        entry=args.entry,
+        studio=args.studio_dir,
+    )

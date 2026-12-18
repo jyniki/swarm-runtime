@@ -30,3 +30,17 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 ## 其他入口
 
 `python3 -B integrations/test_model_chain.py --orca` 实测项目授权、MCP、重投及交付，Bot 与聊天为合成身份。`python3 -B integrations/multica/lab.py /path/to/multica --goal` 通过专用 Multica 授权和临时原生 Profile 验证交付与重派。二者均使用同一隔离模型夹具。
+
+## 显式使用真实上游的隔离测试
+
+每条命令都使用本机已配置的 Magpie，会实际计费。使用新输出目录，一次只测一个入口。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
+
+```sh
+python3 -B integrations/live.py --execute --entry cli --output /new/cli
+python3 -B integrations/live.py --execute --entry studio --studio-dir ../swarm-studio --output /new/studio
+python3 -B integrations/live.py --execute --entry t3 --output /new/t3
+python3 -B integrations/live.py --execute --entry orca --output /new/orca
+python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /new/multica
+```
+
+前四条可指定 `--bin`，Multica 使用 `SWARM_TEST_BIN`。Orca 为模拟宿主身份，Studio 使用原生连接层。生产宿主未接入。`python3 -B integrations/test_model_chain.py --repair` 单独验证合成上游评审拒绝、自动修复和不变任务复用。

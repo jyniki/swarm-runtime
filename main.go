@@ -26,7 +26,7 @@ const usage = `Swarm Runtime
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME]
-  swarmctl project add NAME /absolute/path | project list | project current | project resolve NAME
+  swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]

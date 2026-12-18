@@ -18,7 +18,16 @@ from benchmark import port
 @contextmanager
 def host(t3, base, env, repo, tcp):
     child = subprocess.Popen(
-        [t3, "--base-dir", base, "--host", "127.0.0.1", "--port", str(tcp), "--no-browser"],
+        [
+            t3,
+            "--base-dir",
+            base,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(tcp),
+            "--no-browser",
+        ],
         env=env,
         cwd=repo,
         start_new_session=True,
@@ -100,6 +109,7 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
     def command(*argv, output=True):
         result = subprocess.run(
             [t3, *argv, "--base-dir", base],
+            check=False,
             env=host_env,
             cwd=repo,
             capture_output=True,
@@ -113,7 +123,9 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
     def cli(*argv):
         return command(*argv, "--json")
 
-    project = command("project", "add", repo, "--title", "Synthetic delivery", output=False)
+    project = command(
+        "project", "add", repo, "--title", "Synthetic delivery", output=False
+    )
     project_id = re.search(r"Added project ([a-f0-9-]{36}) ", project)[1]
     tcp = port()
     tid = str(uuid.uuid4())
@@ -159,17 +171,28 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
                 for _ in range(20):
                     response = json.loads(ws.recv())
                     if response.get("_tag") == "Ping":
-                        ws.send(json.dumps({"_tag":"Pong"}))
+                        ws.send(json.dumps({"_tag": "Pong"}))
                         continue
                     if response.get("_tag") == "Pong":
                         continue
                     break
-                if response.get("requestId") != str(seq) or response["exit"]["_tag"] != "Success":
-                    raise RuntimeError(f"T3 RPC failed: {name} ({response.get('_tag')}, seq={seq}, id={response.get('requestId')})")
+                if (
+                    response.get("requestId") != str(seq)
+                    or response["exit"]["_tag"] != "Success"
+                ):
+                    raise RuntimeError(
+                        f"T3 RPC failed: {name} ({response.get('_tag')}, seq={seq}, id={response.get('requestId')})"
+                    )
                 return response["exit"]["value"]
 
             def dispatch(op, **params):
-                rpc("dispatchCommand", type=op, threadId=tid, commandId=str(uuid.uuid4()), **params)
+                rpc(
+                    "dispatchCommand",
+                    type=op,
+                    threadId=tid,
+                    commandId=str(uuid.uuid4()),
+                    **params,
+                )
 
             def thread():
                 return cli("thread", "show", tid)["thread"]
@@ -187,7 +210,10 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
                 modelSelection={"instanceId": provider, "model": "swarm"},
             )
             target = thread()
-            assert target["runtimeMode"] == "approval-required" and target["providerInstanceId"] == provider
+            assert (
+                target["runtimeMode"] == "approval-required"
+                and target["providerInstanceId"] == provider
+            )
             dispatch(
                 "message.dispatch",
                 text="/new " + goal,
@@ -203,9 +229,13 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
             assert request["nativeRequestRef"]["driver"] == "acpRegistry"
             assert request["nativeRequestRef"]["nativeId"].startswith("permit-")
             assert not ctl("list")
-            dispatch("runtime-request.respond", requestId=request["id"], decision="accept")
+            dispatch(
+                "runtime-request.respond", requestId=request["id"], decision="accept"
+            )
             finished = until(
-                thread, lambda v: not v["pendingRequestCount"] and not v["activeRunId"], timeout=95
+                thread,
+                lambda v: not v["pendingRequestCount"] and not v["activeRunId"],
+                timeout=95,
             )
             projection = rpc("getThreadProjection", threadId=tid)
             (resolved,) = projection["runtimeRequests"]
@@ -216,12 +246,16 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
             )
             assert finished["status"] == "completed"
             first = "".join(
-                m["text"] for m in projection["messages"] if m["role"] == "assistant" and m["threadId"] == tid
+                m["text"]
+                for m in projection["messages"]
+                if m["role"] == "assistant" and m["threadId"] == tid
             )
             assert first.count("attempt.started") >= 2
             (run,) = ctl("list")
             row = ctl("inspect", run["id"])
-            assert row["request"]["source"] == "t3" and row["request"]["reference"].startswith("t3fixture:")
+            assert row["request"]["source"] == "t3" and row["request"][
+                "reference"
+            ].startswith("t3fixture:")
             assert row["request"]["goal"] == goal
             reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
             for text in (first, reply):

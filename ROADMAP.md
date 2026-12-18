@@ -2,16 +2,16 @@
 
 2026-12-19（上海）｜[本次验收报告](docs/acceptance-v2.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [V2 离线原型](docs/studio-v2.html)
 
-**结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。本机候选已通过隔离实连与合成上游验证，当前未放行真实模型和稳定版。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
+**结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。本机开发候选已跑通隔离 Demo 和真实模型，未放行正式部署。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
 ## 1. 已核实的状态与缺口
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/2`、新实例、项目授权、Goal 单活、预算、重规划、审批、证据与同版恢复已接入 Go Engine。|正式上游、完整故障矩阵、Linux 原生和托管 CI。|
-|工作台|CLI、Studio、T3、Multica、Orca MCP 独立合成 1/2/1，哈希一致；Orca 身份为模拟。|正式双组真实模型、Orca 原生聊天身份与 Multica 正式取消。|
+|Runtime|`swarm/2`、新实例、项目授权、Goal 单活、预算、重规划、审批、证据与同版恢复已接入 Go Engine。|完整 Jev 与供应商生效证据、完整故障矩阵、Linux 原生和托管 CI。|
+|工作台|CLI、Studio、T3、Multica、Orca MCP 各自实现真实模型 1/2/1，独立复验补丁；Orca 身份为模拟。|Orca 原生聊天身份与 Multica 正式取消。|
 |Studio|同级 `swarm-studio` 独立 Git、SwiftUI、CI 定义、macOS 本地签名包；原生桥与真实服务实连。|正式分发与无障碍全量回归；V2 HTML 仅供设计追溯。|
-|容量与节点|Git / LayerFS 对照和 `rt_dev` 只读临时节点、原尝试恢复通过。|付费容量、跨机 Git 通道、远端总控常驻和受控接管。|
+|容量与节点|Git / LayerFS 对照、`rt_dev` SSH 只读临时节点、原尝试恢复、同目录离线交接通过。|付费容量、跨机 Git 通道、远端总控常驻和受控接管。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
 

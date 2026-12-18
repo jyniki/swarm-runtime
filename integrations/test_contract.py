@@ -1,144 +1,327 @@
 """Current protocol, install safety and independent CLI/Studio delivery on synthetic Git only."""
+
 import hashlib
 import http.client
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
 from fixture import binary, fixture_env
-from studio_demo import demo, TITLE
+from studio_demo import TITLE, demo
 
 
 def snapshot(root):
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
-            for p in root.rglob('*')}
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        if p.is_file()
+        else None
+        for p in root.rglob("*")
+    }
 
 
 def check_install(exe):
-    with tempfile.TemporaryDirectory(prefix='swarm-install-') as tmp:
+    with tempfile.TemporaryDirectory(prefix="swarm-install-") as tmp:
         root = Path(tmp).resolve()
-        for case in ('nonempty','version','db','evidence','missing','schema','single','unexpected'):
-            d=root/case
-            def run(*args):
-                return subprocess.run([exe,*args],env=fixture_env(root,d,8741),cwd=root,timeout=5,capture_output=True)
-            if case=='nonempty':
-                d.mkdir();(d/'sentinel').write_text('existing data')
+        for case in (
+            "nonempty",
+            "version",
+            "db",
+            "evidence",
+            "missing",
+            "schema",
+            "single",
+            "unexpected",
+        ):
+            d = root / case
+
+            def run(*args, d=d):
+                return subprocess.run(
+                    [exe, *args],
+                    check=False,
+                    env=fixture_env(root, d, 8741),
+                    cwd=root,
+                    timeout=5,
+                    capture_output=True,
+                )
+
+            if case == "nonempty":
+                d.mkdir()
+                (d / "sentinel").write_text("existing data")
             else:
-                assert run('init').returncode==0
-                if case in ('version','single','unexpected'):
-                    p=d/'config.json';c=json.loads(p.read_text())
-                    if case=='version':c.pop('format')
-                    if case=='single':c.pop('worker_group')
-                    if case=='unexpected':c['group']='unsupported'
+                assert run("init").returncode == 0
+                if case in ("version", "single", "unexpected"):
+                    p = d / "config.json"
+                    c = json.loads(p.read_text())
+                    if case == "version":
+                        c.pop("format")
+                    if case == "single":
+                        c.pop("worker_group")
+                    if case == "unexpected":
+                        c["group"] = "unsupported"
                     p.write_text(json.dumps(c))
-                elif case=='missing':(d/'state.db').unlink()
+                elif case == "missing":
+                    (d / "state.db").unlink()
                 else:
                     # Corrupt copies of fresh synthetic fixtures only. Never open user databases.
                     import sqlite3
-                    with sqlite3.connect(d/'state.db') as db:
-                        if case=='db':db.execute('PRAGMA user_version=1')
-                        if case=='evidence':db.execute("UPDATE installation SET evidence='invalid'")
-                        if case=='schema':db.execute('DROP TABLE commands')
+
+                    with sqlite3.connect(d / "state.db") as db:
+                        if case == "db":
+                            db.execute("PRAGMA user_version=1")
+                        if case == "evidence":
+                            db.execute("UPDATE installation SET evidence='invalid'")
+                        if case == "schema":
+                            db.execute("DROP TABLE commands")
                     db.close()
-            before=snapshot(d)
-            assert run('init').returncode!=0
-            if case!='nonempty':assert run('serve').returncode!=0
-            assert before==snapshot(d),case
-    print('PASS: nonempty init, missing format/state, schema, state and evidence mismatch refused without writes')
+            before = snapshot(d)
+            assert run("init").returncode != 0
+            if case != "nonempty":
+                assert run("serve").returncode != 0
+            assert before == snapshot(d), case
+    print(
+        "PASS: nonempty init, missing format/state, schema, state and evidence mismatch refused without writes"
+    )
 
 
-def check_client(exe,control):
-    def configure(state,repo,run):
-        root=state.parent
-        other=root/'other'
-        run('git','clone','--quiet','--no-local',repo,other)
-        folder=root/'links';folder.mkdir();(folder/'viewer').symlink_to(other)
-        config=state/'config.json';cfg=json.loads(config.read_text());cfg['roots']=[str(folder)];config.write_text(json.dumps(cfg))
-        found=json.loads(run(exe,'project','discover').stdout)
-        assert [(r['project'],r['registered']) for r in found]==[('demo',True),('viewer',False)]
-        d=state/'studio.json';saved=d.read_bytes();d.chmod(0o644)
-        assert run(exe,'studio','grant','viewer',check=False).returncode!=0
-        d.chmod(0o600);run(exe,'studio','grant','viewer')
-        assert run(exe,'studio','grant','viewer','--control',check=False).returncode!=0
-        run(exe,'multica','grant','demo','--control')
-        assert d.read_bytes()==saved
-    with demo(exe,control,configure=configure) as (state,repo,run):
-        settings=json.loads((state/'studio.json').read_text());addr=settings['address']
-        headers={'Authorization':'Bearer '+settings['token'],'X-Swarm-Protocol':settings['protocol'],
-                 'X-Swarm-Instance':settings['instance'],'Content-Type':'application/json'}
-        def api(path,body=None,key=None,expect=200,extra=None):
-            conn=http.client.HTTPConnection(addr,timeout=15)
+def check_client(exe, control):
+    def configure(state, repo, run):
+        root = state.parent
+        other = root / "other"
+        run("git", "clone", "--quiet", "--no-local", repo, other)
+        folder = root / "links"
+        folder.mkdir()
+        (folder / "viewer").symlink_to(other)
+        config = state / "config.json"
+        cfg = json.loads(config.read_text())
+        cfg["roots"] = [str(folder)]
+        config.write_text(json.dumps(cfg))
+        found = json.loads(run(exe, "project", "discover").stdout)
+        assert [(r["project"], r["registered"]) for r in found] == [
+            ("demo", True),
+            ("viewer", False),
+        ]
+        d = state / "studio.json"
+        saved = d.read_bytes()
+        d.chmod(0o644)
+        assert run(exe, "studio", "grant", "viewer", check=False).returncode != 0
+        d.chmod(0o600)
+        run(exe, "studio", "grant", "viewer")
+        assert (
+            run(exe, "studio", "grant", "viewer", "--control", check=False).returncode
+            != 0
+        )
+        run(exe, "multica", "grant", "demo", "--control")
+        assert d.read_bytes() == saved
+
+    with demo(exe, control, configure=configure) as (state, repo, run):
+        settings = json.loads((state / "studio.json").read_text())
+        addr = settings["address"]
+        headers = {
+            "Authorization": "Bearer " + settings["token"],
+            "X-Swarm-Protocol": settings["protocol"],
+            "X-Swarm-Instance": settings["instance"],
+            "Content-Type": "application/json",
+        }
+
+        def api(path, body=None, key=None, expect=200, extra=None):
+            conn = http.client.HTTPConnection(addr, timeout=15)
             try:
-                h=dict(headers)
-                if key:h['Idempotency-Key']=key
+                h = dict(headers)
+                if key:
+                    h["Idempotency-Key"] = key
                 h.update(extra or {})
-                conn.request('GET' if body is None else 'POST','/v1/'+path,json.dumps(body) if body is not None else None,h)
-                res=conn.getresponse();data=res.read();assert res.status==expect,(path,res.status,data[:120]);return json.loads(data)
-            finally:conn.close()
-        caps=api('health')['capabilities'];assert ('submit' in caps)==control
-        if control: assert 'context' in caps
-        projects=api('projects');base=projects[0]['base'];assert api('runs')==[]
-        assert [(r['id'],r['control']) for r in projects]==[('demo',control),('viewer',False)]
-        link=state.parent/'links/viewer';link.unlink();link.symlink_to(repo)
-        assert api('projects')==projects[:1]
-        q=dict(project='demo',goal=TITLE,base=base,context=json.dumps({'text':'scope','attachments':[{'name':'说明 文档.txt','text':'synthetic'}]}),policy={'autonomy':'L3'})
-        api('runs',q,'wrong-instance',409,{'X-Swarm-Instance':'missing'})
-        api('runs',q,'wrong-contract',409,{'X-Swarm-Protocol':'swarm/1'})
-        api('runs',q,'browser',401,{'Origin':'https://example.invalid'})
-        for change in (dict(project='viewer'),dict(context=json.dumps({'attachments':[{'name':'../evil.txt','text':'no'}]})),dict(project='secret'),dict(base='a'*40),dict(commander='manual'),dict(checks=['verify']),dict(mode='remote')):
-            api('runs',{**q,**change},'denied',403)
-        assert api('runs')==[]
+                conn.request(
+                    "GET" if body is None else "POST",
+                    "/v1/" + path,
+                    json.dumps(body) if body is not None else None,
+                    h,
+                )
+                res = conn.getresponse()
+                data = res.read()
+                assert res.status == expect, (path, res.status, data[:120])
+                return json.loads(data)
+            finally:
+                conn.close()
+
+        caps = api("health")["capabilities"]
+        assert ("submit" in caps) == control
+        if control:
+            assert "context" in caps
+        projects = api("projects")
+        base = projects[0]["base"]
+        assert api("runs") == []
+        assert [(r["id"], r["control"]) for r in projects] == [
+            ("demo", control),
+            ("viewer", False),
+        ]
+        api(
+            "runs",
+            {"project": "viewer", "goal": TITLE, "base": projects[1]["base"]},
+            "readonly-project",
+            403,
+        )
+        link = state.parent / "links/viewer"
+        link.unlink()
+        link.symlink_to(repo)
+        assert api("projects") == projects[:1]
+        q = {
+            "project": "demo",
+            "goal": TITLE,
+            "base": base,
+            "context": json.dumps(
+                {
+                    "text": "scope",
+                    "attachments": [{"name": "说明 文档.txt", "text": "synthetic"}],
+                }
+            ),
+            "policy": {"autonomy": "L3"},
+        }
+        api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})
+        api("runs", q, "wrong-contract", 409, {"X-Swarm-Protocol": "swarm/1"})
+        api("runs", q, "browser", 401, {"Origin": "https://example.invalid"})
+        for change in (
+            {"project": "viewer"},
+            {
+                "context": json.dumps(
+                    {"attachments": [{"name": "../evil.txt", "text": "no"}]}
+                )
+            },
+            {"project": "secret"},
+            {"base": "a" * 40},
+            {"commander": "manual"},
+            {"checks": ["verify"]},
+            {"mode": "remote"},
+        ):
+            api("runs", {**q, **change}, "denied", 403)
+        assert api("runs") == []
         if not control:
-            api('runs',q,'readonly',403);assert api('runs')==[]
-            print('PASS: scoped read-only, identity, origin and dispatch refusal');return
-        rid=api('runs',q,'studio-case')['id']
-        other=json.loads((state/'multica.json').read_text());other_auth={'Authorization':'Bearer '+other['token']}
-        assert api('runs',extra=other_auth)==[]
-        api('runs/'+rid,expect=403,extra=other_auth);api('receipts/studio-case',expect=404,extra=other_auth)
-        assert api('receipts/studio-case')['id']==rid
-        assert api('runs',q,'studio-case')['id']==rid
-        api('runs',{**q,'acceptance':'different'},'studio-case',409)
-        def cli(*args):return json.loads(run(exe,*args).stdout)
-        row=cli('wait',rid,'20');assert row['state']=='ready' and row['goal']['verified']
-        path='runs/'+rid;view=api(path)
-        assert 'path' not in view and 'origin' not in view and 'accept' in view['allowed_actions']
-        assert len(api('runs'))==1 and len(view['attempts'])==3
-        workers=[a for a in view['attempts'] if a['kind']=='worker' and a['status']=='done']
-        assert len(workers)==2 and max(a['started'] for a in workers)<min(a['ended'] for a in workers)
-        rev=view['revision'];api(path+'/delivery?revision=0',expect=409)
-        result=api(path+'/delivery?revision='+str(rev)); assert result['hash']==view['goal']['delivery_hash']
-        assert sorted(f['path'] for f in result['files'])==['intervals.py','serialize.py']
-        approve=dict(op='accept',epoch=view['epoch'],revision=rev,value=result['hash'])
-        api(path+'/commands',{**approve,'value':'wrong'},'bad-hash',409)
-        assert api(path+'/commands',approve,'approve')['goal']['accepted']
-        assert api(path+'/commands',approve,'approve')['goal']['accepted']
-        assert not run('git','status','--porcelain').stdout
-        (Path(result['worktree'])/'intervals.py').write_text('changed')
-        api(path+'/delivery?revision='+str(rev),expect=409)
-        run('git','-c','user.name=Demo','-c','user.email=demo@example.invalid','commit','--allow-empty','-qm','new base')
-        assert api('projects')==[] and api('runs')==[]
-        api(path,expect=403);api(path+'/events',expect=403);api('receipts/studio-case',expect=403)
-        print('PASS: scoped synthetic delivery 1/2/1, receipt replay, conflicting intent, stale hash and changed worktree')
+            api("runs", q, "readonly", 403)
+            assert api("runs") == []
+            print("PASS: scoped read-only, identity, origin and dispatch refusal")
+            return
+        rid = api("runs", q, "studio-case")["id"]
+        other = json.loads((state / "multica.json").read_text())
+        other_auth = {"Authorization": "Bearer " + other["token"]}
+        assert api("runs", extra=other_auth) == []
+        api("runs/" + rid, expect=403, extra=other_auth)
+        api("receipts/studio-case", expect=404, extra=other_auth)
+        assert api("receipts/studio-case")["id"] == rid
+        assert api("runs", q, "studio-case")["id"] == rid
+        api("runs", {**q, "acceptance": "different"}, "studio-case", 409)
+
+        def cli(*args):
+            return json.loads(run(exe, *args).stdout)
+
+        row = cli("wait", rid, "20")
+        assert row["state"] == "ready" and row["goal"]["verified"]
+        path = "runs/" + rid
+        view = api(path)
+        assert (
+            "path" not in view
+            and "origin" not in view
+            and "accept" in view["allowed_actions"]
+        )
+        assert len(api("runs")) == 1 and len(view["attempts"]) == 3
+        workers = [
+            a
+            for a in view["attempts"]
+            if a["kind"] == "worker" and a["status"] == "done"
+        ]
+        assert len(workers) == 2 and max(a["started"] for a in workers) < min(
+            a["ended"] for a in workers
+        )
+        rev = view["revision"]
+        api(path + "/delivery?revision=0", expect=409)
+        result = api(path + "/delivery?revision=" + str(rev))
+        assert result["hash"] == view["goal"]["delivery_hash"]
+        assert sorted(f["path"] for f in result["files"]) == [
+            "intervals.py",
+            "serialize.py",
+        ]
+        approve = {
+            "op": "accept",
+            "epoch": view["epoch"],
+            "revision": rev,
+            "value": result["hash"],
+        }
+        api(path + "/commands", {**approve, "value": "wrong"}, "bad-hash", 409)
+        assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
+        assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
+        assert not run("git", "status", "--porcelain").stdout
+        (Path(result["worktree"]) / "intervals.py").write_text("changed")
+        api(path + "/delivery?revision=" + str(rev), expect=409)
+        run(
+            "git",
+            "-c",
+            "user.name=Demo",
+            "-c",
+            "user.email=demo@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "new base",
+        )
+        assert api("projects") == [] and api("runs") == []
+        api(path, expect=403)
+        api(path + "/events", expect=403)
+        api("receipts/studio-case", expect=403)
+        print(
+            "PASS: scoped synthetic delivery 1/2/1, receipt replay, conflicting intent, stale hash and changed worktree"
+        )
 
 
 def check_cli(exe):
-    with demo(exe) as (state,repo,run):
-        req=dict(project='demo',commander='manual',goal=TITLE,source='cli',policy={'autonomy':'L2'},
-                 tasks=[dict(id=n,goal=n,action=n,write=[f]) for n,f in [('normalize','intervals.py'),('serialize','serialize.py')]])
-        file=state/'request.json';file.write_text(json.dumps(req))
-        def cli(*args):return json.loads(run(exe,*args).stdout)
-        rid=cli('submit',file,'--key','cli-demo')['id']
-        wait=cli('wait',rid,'20');assert wait['state']=='waiting',wait['state']
-        assert len(wait['attempts'])==2
-        cli('decide',rid,wait['goal']['decisions'][0]['id'],'approve','--key','approve')
-        row=cli('wait',rid,'20');assert row['goal']['verified'] and not row['goal']['accepted']
-        assert len(row['attempts'])==3 and row['state']=='ready'
-        assert cli('submit',file,'--key','cli-demo')['id']==rid and len(cli('list'))==1
-        assert not run('git','status','--porcelain').stdout
-        print('PASS: standalone CLI L2, decision, verified synthetic 1/2/1 delivery, no implicit human acceptance')
+    with demo(exe) as (state, _repo, run):
+        req = {
+            "project": "demo",
+            "commander": "manual",
+            "goal": TITLE,
+            "source": "cli",
+            "policy": {"autonomy": "L2"},
+            "tasks": [
+                {"id": n, "goal": n, "action": n, "write": [f]}
+                for n, f in [
+                    ("normalize", "intervals.py"),
+                    ("serialize", "serialize.py"),
+                ]
+            ],
+        }
+        file = state / "request.json"
+        file.write_text(json.dumps(req))
+
+        def cli(*args):
+            return json.loads(run(exe, *args).stdout)
+
+        rid = cli("submit", file, "--key", "cli-demo")["id"]
+        wait = cli("wait", rid, "20")
+        assert wait["state"] == "waiting", wait["state"]
+        assert len(wait["attempts"]) == 2
+        cli(
+            "decide",
+            rid,
+            wait["goal"]["decisions"][0]["id"],
+            "approve",
+            "--key",
+            "approve",
+        )
+        row = cli("wait", rid, "20")
+        assert row["goal"]["verified"] and not row["goal"]["accepted"]
+        assert len(row["attempts"]) == 3 and row["state"] == "ready"
+        assert (
+            cli("submit", file, "--key", "cli-demo")["id"] == rid
+            and len(cli("list")) == 1
+        )
+        assert not run("git", "status", "--porcelain").stdout
+        print(
+            "PASS: standalone CLI L2, decision, verified synthetic 1/2/1 delivery, no implicit human acceptance"
+        )
 
 
-if __name__=='__main__':
-    exe=binary(sys.argv[1] if len(sys.argv)>1 else None)
-    check_install(exe);check_cli(exe);check_client(exe,False);check_client(exe,True)
+if __name__ == "__main__":
+    exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
+    check_install(exe)
+    check_cli(exe)
+    check_client(exe, False)
+    check_client(exe, True)

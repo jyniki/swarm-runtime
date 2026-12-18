@@ -21,7 +21,7 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 ## 受限工作台
 
-各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；每个实例固定一个项目、基线和客户端。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
+各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
 
 - `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
 - `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。
@@ -88,6 +88,10 @@ Go 节点 `binary` 填 `swarmctl` 的绝对路径，使用自身 `config.json`�
 
 ## 运行边界
 
-每个 Run 当前一个 Git 仓库。协调器可并发管理多个项目；跨仓原子交付、共享 Jcode daemon 会话池、无人值守主控容灾、平台原生双向插件不包含在本版本内。当前 `project list` 只枚举显式注册，软链和 roots 按名解析。上下文来自 Git 树、根指令、任务和证据；未接入自动 TeamAI 分享或 HiFox 外发。总控依赖本机 CLI 的认证和运行策略。使用可信代码和配置；需要恶意代码级隔离时应另配受限账户或沙箱。
+每个 Run 当前一个 Git 仓库。协调器可并发管理多个项目；跨仓原子交付、共享 Jcode daemon 会话池、无人值守主控容灾、平台原生双向插件不包含在本版本内。当前 `project list` 只枚举显式注册，`project discover` 列出配置根的一级目录及软链，同名异根返回诊断，不申请权限。上下文来自 Git 树、根指令、任务和证据；未接入自动 TeamAI 分享或 HiFox 外发。总控依赖本机 CLI 的认证和运行策略。使用可信代码和配置；需要恶意代码级隔离时应另配受限账户或沙箱。
 
 服务停止前暂停并等待当前步骤交回结果。仅在空目录初始化，停服后保留完整状态，恢复须使用同版程序。不要用同一个 SQLite 文件做跨主机共享。不再使用时退出服务、撤销自行登记的自启和 MCP，先保存需保留的成果，再按 Run 处置工作区。
+
+## 目标上下文
+
+提交 `context` 时提供序列化 JSON 字符串 `{"text":"约束","attachments":[{"name":"示例.md","text":"内容"}]}`，编码后合计最多 16 KiB。只传选定文本，不传路径。附件名可用中文和空格，不允许路径、隐藏文件、控制字符、权限描述符或同名附件。内容随请求存入私有实例并提供给总控作为资料，受限快照不回显附件；不由服务端据此打开文件。
