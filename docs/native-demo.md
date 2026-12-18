@@ -39,7 +39,7 @@
 
 ## 本机已绑定的稳定入口（2026-12-18）
 
-`swarm bot` 的专属 `swarm-demo` 使用 `~/.local/share/swarm-demo/swarm-demo-mcp`。无需运行临时启动器或重复添加。按 `ROADMAP.md` 第 5 节在独立聊天完成现场验收。此入口按需调用独立服务，默认不连接日常实例，不需要守护进程常驻。`python3 -B integrations/orca/test_bridge.py` 在临时安装中验证工具清单、跨进程去重、异会话拒绝及每条请求只产生一条响应。新机器先 `make build`，再用 `python3 integrations/orca/install_demo.py` 创建私有目录。安装器拒绝覆盖已有安装，不操作 Orca。只在用户明确选定的测试 Bot 中配置工具。
+`swarm bot` 的专属 `swarm-demo` 使用 `~/.local/share/swarm-demo/swarm-demo-mcp`。无需运行临时启动器或重复添加。按 [Runtime 计划](runtime-roadmap.md)第 5 节在独立聊天完成现场验收。此入口按需调用独立服务，默认不连接日常实例，不需要守护进程常驻。`python3 -B integrations/orca/test_bridge.py` 在临时安装中验证工具清单、跨进程去重、异会话拒绝及每条请求只产生一条响应。新机器先 `make build`，再用 `python3 integrations/orca/install_demo.py` 创建私有目录。安装器拒绝覆盖已有安装，不操作 Orca。只在用户明确选定的测试 Bot 中配置工具。
 
 ## 同一隔离协调器联调（分支构建）
 
@@ -63,4 +63,4 @@ python3 -B examples/swarm-demo/pilot.py
 
 ## 复验与下一批工作
 
-`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟。下批按 `ROADMAP.md` 第 2、5 节执行自然语言冷启动、可信会话与单端独立验收；跨端接续另测。
+`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟。下批按 [Runtime 计划](runtime-roadmap.md)第 2、5 节执行自然语言冷启动、可信会话与单端独立验收；跨端接续另测。

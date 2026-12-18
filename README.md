@@ -2,11 +2,11 @@
 
 独立于工作台的本地协调服务。一个 Run 固定一个 Git 仓库、一份基线和一个有效总控。Codex 或 Claude Code 通过结构化决策驱动任务图，Jcode 在独立工作区内执行；Magpie 根据任务选择推理资源。交付的是可审查的 Git Worktree 与证据，不会自动合入业务分支。
 
-**工作台目标**：Orca Bot、T3 Code、Multica Agent 或 [Swarm Studio](docs/studio.md) 任选其一。结果返回发起端，跨端关联可选。Studio 目前是[离线交互原型](docs/studio.html)，实际支持范围见 [ROADMAP](ROADMAP.md)。
+**工作台目标**：Orca Bot、T3 Code、Multica Agent 或 [Swarm Studio](docs/studio.md) 任选其一。结果返回发起端，跨端关联可选。Studio 目前是[离线交互原型](docs/studio.html)，详见[双产品总计划](ROADMAP.md)、[Runtime 开发计划](docs/runtime-roadmap.md)和 [Studio 开发计划](docs/studio-roadmap.md)。
 
 ### 策略与运行记录
 
-Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。当前计划见 [ROADMAP](ROADMAP.md)，实现边界和待处理问题见[架构审查](docs/architecture-review.md)。
+Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。实现边界和待处理问题见[架构审查](docs/architecture-review.md)。
 
 ## 安装与实例
 
