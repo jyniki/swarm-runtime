@@ -6,18 +6,20 @@
 
 ## 复验
 
-在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
+在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
 
 ```sh
 make build
 python3 -B integrations/benchmark.py --replay-only
 python3 -B integrations/test_model_chain.py bin/swarmctl
 python3 -B integrations/test_model_chain.py bin/swarmctl --studio-dir ../swarm-studio
+python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 ```
 
 - `benchmark.py` 通过实际隔离 Magpie，回放两个组、每组四种模拟判档。它不启动 Agent。
-- `test_model_chain.py` 的 CLI 与 Studio 两次独立执行相同目标。Studio 使用 Swift 产品桥的 `BridgeTests`，不操纵用户桌面。两次都调用真实 Codex 和 Jcode 可执行文件；模拟的 Jev、Astra 和 Flash 在本机返回固定结果。两项写入要在模拟上游同时到达才能继续，隔离工作树集成后重新跑检查并复算补丁哈希。Studio 还要单独确认验收。
-- 2026-12-19 本机开发构建、Magpie `0.1.6649`：两端各 1 Run、2 成功 Worker、1 次集成。每端 4 次模拟分类、6 次生成；同一 Worker 的工具续轮未重复判档。观测到总控两轮 `low` / `xhigh`，两个 Worker 分别 `max` / `low`；两端交付 SHA-256 均为 `595a15d8716c0be22ad8b3c87147acb4f26b30b1048a06e2322496849271f90a`。仅证明宿主程序、协议、隔离、映射、回执和交付路径；不计为真实模型 SW-024，不证明正式网关可用。
+- `test_model_chain.py` 的 CLI、Studio 和 T3 分别独立执行相同目标。Studio 使用 Swift 产品桥的 `BridgeTests`，不操纵用户桌面。三次都调用真实 Codex 和 Jcode 可执行文件；模拟的 Jev、Astra 和 Flash 在本机返回固定结果。两项写入要在模拟上游同时到达才能继续，隔离工作树集成后重新跑检查并复算补丁哈希。Studio 还要单独确认验收。
+- `--t3` 实测 T3 v0.1.16、Python `websocket-client` 1.9.2。使用独立目录、仅回环的原生 T3 服务，不启动浏览器。临时配对码限编排读写、有效期 1 分钟。在临时线程用通用 ACP `--project demo --allow-runs` 发起 `/new 区间规范化与序列化`；核实原生单次授权前无 Run，授权后回传两个 Worker 的启动事件。首轮和原线程 `/status` 都必须返回同一 Run 的 `ready`、Worktree 和交付哈希，查询前后尝试记录不变。此项不代表桌面 GUI 交互已验证。
+- 2026-12-19 本机开发构建、Magpie `0.1.6649`：三次各 1 Run、2 成功 Worker、1 次集成。每端 4 次模拟分类、6 次生成；同一 Worker 的工具续轮未重复判档。观测到总控两轮 `low` / `xhigh`，两个 Worker 分别 `max` / `low`；三次交付 SHA-256 均为 `595a15d8716c0be22ad8b3c87147acb4f26b30b1048a06e2322496849271f90a`。仅证明宿主程序、协议、隔离、映射、回执和交付路径；不计为真实模型 SW-024，不证明正式网关可用。
 
 ## 观测边界
 

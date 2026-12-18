@@ -217,11 +217,11 @@ def submit(ctl, env, root, studio_dir):
         )["id"]
 
 
-def verify(ctl, cmd, root, rid, check, studio_dir, calls):
+def verify(ctl, cmd, root, rid, check, entry, calls):
     run = ctl("wait", rid, "120")
     assert run["state"] == "ready" and run["request"]["checks"] == ["verify"]
     assert run["goal"]["autonomy"] == "L3" and run["goal"]["verified"]
-    assert run["goal"].get("accepted", False) == bool(studio_dir)
+    assert run["goal"].get("accepted", False) == (entry == "Studio bridge")
     assert run["request"]["commander"] == "codex"
     assert len(ctl("list")) == 1
     assert [a["kind"] for a in run["attempts"]] == ["plan", "worker", "worker", "integration", "review"]
@@ -258,7 +258,7 @@ def verify(ctl, cmd, root, rid, check, studio_dir, calls):
             dict(
                 status="PASS",
                 models="synthetic",
-                entry="Studio bridge" if studio_dir else "CLI",
+                entry=entry,
                 gateway=check["routing"]["magpie_cli_version"],
                 runs=1,
                 workers=2,
@@ -272,7 +272,9 @@ def verify(ctl, cmd, root, rid, check, studio_dir, calls):
     )
 
 
-def exercise(exe, studio_dir):
+def exercise(exe, studio_dir=None, t3=False, *, multica=None):
+    if sum(map(bool, (studio_dir, t3, multica))) > 1:
+        raise ValueError("Each test must use exactly one entry point")
     with (
         tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server,
@@ -335,7 +337,7 @@ def exercise(exe, studio_dir):
             timeout_seconds=50,
         )
         cf.write_text(json.dumps(cfg))
-        if studio_dir:
+        if studio_dir or multica:
             cmd(exe, "studio", "grant", "demo", "--control")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -343,8 +345,18 @@ def exercise(exe, studio_dir):
                 check = ctl("route-check")
                 assert check["route_available"]
                 with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
-                    rid = submit(ctl, env, root, studio_dir)
-                    verify(ctl, cmd, root, rid, check, studio_dir, server.records)
+                    if multica:
+                        entry = "Multica Profile"
+                        rid = multica(ctl, env, root)
+                    elif t3:
+                        from model_chain_t3 import submit_t3
+
+                        entry = "T3 ACP"
+                        rid = submit_t3(exe, ctl, env, root)
+                    else:
+                        entry = "Studio bridge" if studio_dir else "CLI"
+                        rid = submit(ctl, env, root, studio_dir)
+                    verify(ctl, cmd, root, rid, check, entry, server.records)
         finally:
             server.shutdown()
 
@@ -352,12 +364,16 @@ def exercise(exe, studio_dir):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
-    parser.add_argument(
+    entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
+    entry.add_argument(
         "--studio-dir", type=Path, help="Run the Swift Studio BridgeTests instead of CLI submission"
     )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
     exercise(
-        args.binary.resolve(strict=True), args.studio_dir.resolve(strict=True) if args.studio_dir else None
+        args.binary.resolve(strict=True),
+        args.studio_dir.resolve(strict=True) if args.studio_dir else None,
+        args.t3,
     )
