@@ -1,0 +1,116 @@
+"""Current protocol, install safety and independent CLI/Studio delivery on synthetic Git only."""
+import hashlib
+import http.client
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from fixture import binary, fixture_env
+from studio_demo import demo, TITLE
+
+
+def snapshot(root):
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+            for p in root.rglob('*')}
+
+
+def check_install(exe):
+    with tempfile.TemporaryDirectory(prefix='swarm-install-') as tmp:
+        root = Path(tmp).resolve()
+        for case in ('nonempty','version','db','evidence','missing','schema'):
+            d=root/case
+            def run(*args):
+                return subprocess.run([exe,*args],env=fixture_env(root,d,8741),cwd=root,timeout=5,capture_output=True)
+            if case=='nonempty':
+                d.mkdir();(d/'sentinel').write_text('existing data')
+            else:
+                assert run('init').returncode==0
+                if case=='version':
+                    p=d/'config.json';c=json.loads(p.read_text());c.pop('format');p.write_text(json.dumps(c))
+                elif case=='missing':(d/'state.db').unlink()
+                else:
+                    # Corrupt copies of fresh synthetic fixtures only. Never open user databases.
+                    import sqlite3
+                    with sqlite3.connect(d/'state.db') as db:
+                        if case=='db':db.execute('PRAGMA user_version=1')
+                        if case=='evidence':db.execute("UPDATE installation SET evidence='invalid'")
+                        if case=='schema':db.execute('DROP TABLE commands')
+                    db.close()
+            before=snapshot(d)
+            assert run('init').returncode!=0
+            if case!='nonempty':assert run('serve').returncode!=0
+            assert before==snapshot(d),case
+    print('PASS: nonempty init, missing format/state, schema, state and evidence mismatch refused without writes')
+
+
+def check_client(exe,control):
+    with demo(exe,control) as (state,repo,run):
+        settings=json.loads((state/'studio.json').read_text());addr=settings['address']
+        headers={'Authorization':'Bearer '+settings['token'],'X-Swarm-Protocol':settings['protocol'],
+                 'X-Swarm-Instance':settings['instance'],'Content-Type':'application/json'}
+        def api(path,body=None,key=None,expect=200,extra=None):
+            conn=http.client.HTTPConnection(addr,timeout=15)
+            try:
+                h=dict(headers)
+                if key:h['Idempotency-Key']=key
+                h.update(extra or {})
+                conn.request('GET' if body is None else 'POST','/v1/'+path,json.dumps(body) if body is not None else None,h)
+                res=conn.getresponse();data=res.read();assert res.status==expect,(path,res.status,data[:120]);return json.loads(data)
+            finally:conn.close()
+        caps=api('health')['capabilities'];assert ('submit' in caps)==control
+        base=api('projects')[0]['base'];assert api('runs')==[]
+        q=dict(project='demo',goal=TITLE,base=base,policy={'autonomy':'L3'})
+        api('runs',q,'wrong-instance',409,{'X-Swarm-Instance':'missing'})
+        api('runs',q,'wrong-contract',409,{'X-Swarm-Protocol':'swarm/1'})
+        api('runs',q,'browser',401,{'Origin':'https://example.invalid'})
+        for change in (dict(project='secret'),dict(base='a'*40),dict(commander='manual'),dict(checks=['verify']),dict(mode='remote')):
+            api('runs',{**q,**change},'denied',403)
+        assert api('runs')==[]
+        if not control:
+            api('runs',q,'readonly',403);assert api('runs')==[]
+            print('PASS: scoped read-only, identity, origin and dispatch refusal');return
+        rid=api('runs',q,'studio-case')['id']
+        assert api('receipts/studio-case')['id']==rid
+        assert api('runs',q,'studio-case')['id']==rid
+        api('runs',{**q,'acceptance':'different'},'studio-case',409)
+        def cli(*args):return json.loads(run(exe,*args).stdout)
+        row=cli('wait',rid,'20');assert row['state']=='ready' and row['goal']['verified']
+        path='runs/'+rid;view=api(path)
+        assert 'path' not in view and 'origin' not in view and 'accept' in view['allowed_actions']
+        assert len(api('runs'))==1 and len(view['attempts'])==3
+        workers=[a for a in view['attempts'] if a['kind']=='worker' and a['status']=='done']
+        assert len(workers)==2 and max(a['started'] for a in workers)<min(a['ended'] for a in workers)
+        rev=view['revision'];api(path+'/delivery?revision=0',expect=409)
+        result=api(path+'/delivery?revision='+str(rev)); assert result['hash']==view['goal']['delivery_hash']
+        assert sorted(f['path'] for f in result['files'])==['intervals.py','serialize.py']
+        approve=dict(op='accept',epoch=view['epoch'],revision=rev,value=result['hash'])
+        api(path+'/commands',{**approve,'value':'wrong'},'bad-hash',409)
+        assert api(path+'/commands',approve,'approve')['goal']['accepted']
+        assert api(path+'/commands',approve,'approve')['goal']['accepted']
+        assert not run('git','status','--porcelain').stdout
+        (Path(result['worktree'])/'intervals.py').write_text('changed')
+        api(path+'/delivery?revision='+str(rev),expect=409)
+        print('PASS: scoped synthetic delivery 1/2/1, receipt replay, conflicting intent, stale hash and changed worktree')
+
+
+def check_cli(exe):
+    with demo(exe) as (state,repo,run):
+        req=dict(project='demo',commander='manual',goal=TITLE,source='cli',policy={'autonomy':'L2'},
+                 tasks=[dict(id=n,goal=n,action=n,write=[f]) for n,f in [('normalize','intervals.py'),('serialize','serialize.py')]])
+        file=state/'request.json';file.write_text(json.dumps(req))
+        def cli(*args):return json.loads(run(exe,*args).stdout)
+        rid=cli('submit',file,'--key','cli-demo')['id']
+        wait=cli('wait',rid,'20');assert wait['state']=='waiting',wait['state']
+        assert len(wait['attempts'])==2
+        cli('decide',rid,wait['goal']['decisions'][0]['id'],'approve','--key','approve')
+        row=cli('wait',rid,'20');assert row['goal']['verified'] and not row['goal']['accepted']
+        assert len(row['attempts'])==3 and row['state']=='ready'
+        assert cli('submit',file,'--key','cli-demo')['id']==rid and len(cli('list'))==1
+        assert not run('git','status','--porcelain').stdout
+        print('PASS: standalone CLI L2, decision, verified synthetic 1/2/1 delivery, no implicit human acceptance')
+
+
+if __name__=='__main__':
+    exe=binary(sys.argv[1] if len(sys.argv)>1 else None)
+    check_install(exe);check_cli(exe);check_client(exe,False);check_client(exe,True)
