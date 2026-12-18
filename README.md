@@ -14,7 +14,7 @@ Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途�
 
 在源码根目录先运行 `make build`。`python3 -B integrations/smoke.py` 在临时仓库和数据库中验证 CLI、HTTP、SSE、MCP、重启与去重，结束后清理。`python3 -B integrations/load.py` 测试 2/4/8/16/32 路固定命令写入。两者默认都用本仓库的 `bin/swarmctl`，可传第一个位置参数指定其他构建。脚本使用临时 HOME 和独立 Git 环境。
 
-`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。用 `make release-check PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=/new/directory` 检查升级和离线恢复，需要已缓存的 Go 依赖及支持 Demo、尚无 `session_history` 的旧构建。干净仓库从固定提交导出源码；工作区有改动或使用无 `.git` 的源码包时，只做本地预检，`local-check.json` 标为 `preflight_only=true`。详见[可靠性与回退](docs/reliability.md)。
+`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。用 `make release-check PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=/new/directory` 检查升级和离线恢复，需要已缓存的 Go 依赖及支持 Demo、尚无 `session_history` 的旧构建。干净仓库从固定提交导出源码；工作区有改动或使用无 `.git` 的源码包时，只做本地预检，`local-check.json` 标为 `preflight_only=true`。详见[可靠性与回退](docs/reliability.md)及[运行包与 Demo 配套包](docs/release.md)。
 
 ### 使用真实模型的可选验收
 
@@ -27,6 +27,7 @@ Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途�
 ```sh
 swarmctl project add myrepo "$PWD"
 swarmctl project resolve myrepo
+swarmctl project current
 swarmctl route-check
 swarmd
 ```
@@ -43,7 +44,7 @@ swarmctl wait RUN_ID 900
 swarmctl artifacts RUN_ID
 ```
 
-从已关联的 Git 目录或子目录启动时，可省略 `--project`。配置改动在下次启动生效。关闭 CLI 不影响 `swarmd`；前台 `swarmd` 本身不能关闭。需要无人值守时参见 `deploy/`。运行中的操作在服务停止时会被中止，运行记录保留，重启后先检查状态。
+从已关联的 Git 目录或子目录启动时，可省略 `--project`。先用 `swarmctl project current` 只读核对项目别名、真实根、来源摘要与 HEAD。优先使用显式注册；否则在配置根的第一层匹配目录或软链，软链可与目标目录不同名。存在多个匹配别名时明确指定 `--project`；配置读取失败时停止自动发现。配置改动在下次启动生效。关闭 CLI 不影响 `swarmd`；前台 `swarmd` 本身不能关闭。需要无人值守时参见 `deploy/`。运行中的操作在服务停止时会被中止，运行记录保留，重启后先检查状态。
 
 ## 交付、验证和证据
 
