@@ -43,27 +43,53 @@ def main():
     ):
         raise SystemExit("wrong agent or nonlocal instance")
     text = sys.stdin.read(2**20 + 1)
-    match = re.search(r"^Your assigned issue ID is: ([a-f0-9-]{36})$", text, re.M)
-    if len(text) > 2**20 or not match:
+    matches = re.findall(
+        r"^Your assigned issue ID is: ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$",
+        text, re.M,
+    )
+    if len(text) > 2**20 or len(matches) != 1:
         raise SystemExit("missing issue binding")
-    issue = match.group(1)
+    issue = matches[0]
     if os.environ.get("MULTICA_SERVER_URL", "").rstrip("/") != cfg["server"]:
         raise SystemExit("server mismatch")
-    info = json.loads(
-        subprocess.check_output(
-            [cfg["multica"], "issue", "get", issue, "--output", "json"],
-            timeout=7,
-            text=True,
+    if not os.environ.get("MULTICA_TOKEN"):
+        raise SystemExit("missing Multica task token")
+
+    def mc(*cmd):
+        return json.loads(
+            subprocess.check_output(
+                [cfg["multica"], "issue", *cmd, "--output", "json"],
+                timeout=7,
+                text=True,
+            )
         )
-    )
-    info = info.get("issue", info)
-    if (
-        info.get("id") != issue
-        or info.get("title") != "SWARM_DEMO_CHECK"
-        or info.get("workspace_id") != workspace
-        or info.get("project_id") != cfg["project"]
-    ):
-        raise SystemExit("wrong demo issue")
+
+    def check_binding():
+        info = mc("get", issue)
+        info = info.get("issue", info)
+        if (
+            info.get("id") != issue
+            or info.get("title") != "SWARM_DEMO_CHECK"
+            or info.get("workspace_id") != workspace
+            or info.get("project_id") != cfg["project"]
+            or info.get("assignee_type") != "agent"
+            or info.get("assignee_id") != agent
+        ):
+            raise SystemExit("wrong demo issue")
+        # The prompt is untrusted: verify this daemon task belongs to the issue.
+        active = mc("runs", issue, "--active")
+        for item in active:
+            if (
+                item.get("id") == task
+                and item.get("agent_id") == agent
+                and item.get("workspace_id") == workspace
+                and item.get("issue_id") == issue
+                and item.get("status") == "running"
+            ):
+                return item
+        raise SystemExit("not an active assigned task")
+
+    dispatch = check_binding()
     sid = (
         "ses_"
         + hashlib.sha256((workspace + ":" + agent + ":" + issue).encode()).hexdigest()[
@@ -93,12 +119,14 @@ def main():
         "SWARM_ADDR": cfg["addr"],
     }
 
-    stopped=False
+    stopped = False
+
     def interrupt(*_):
         nonlocal stopped
-        stopped=True
-    signal.signal(signal.SIGTERM,interrupt)
-    signal.signal(signal.SIGINT,interrupt)
+        stopped = True
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
 
     def view(op, *args):
         return json.loads(
@@ -120,20 +148,49 @@ def main():
         )
 
     emit("step_start")
-    if stopped: raise SystemExit('cancelled before submission')
+    if dispatch.get("trigger_comment_id"):
+        # Neither a receipt nor an arbitrary comment is a dispatch command.
+        emit("text", text="SWARM_IGNORED comment-triggered task")
+        emit("step_finish", reason="stop")
+        return
+    if stopped:
+        raise SystemExit("cancelled before submission")
     r = view("start")
-    target=r["run_id"]
+    target = r["run_id"]
     for _ in range(120):
+        if r["run_id"] != target:
+            raise SystemExit("Swarm binding changed")
         if stopped:
-            if r['state'] in ('running','queued'):
-                view('cancel',target)
-            raise SystemExit('interrupted')
+            if r["state"] in ("running", "queued"):
+                view("cancel", target)
+            raise SystemExit("interrupted")
         if r["verified"] or r["state"] in ("blocked", "cancelled", "paused"):
             break
         time.sleep(0.15)
         r = view("status")
-    if not r["verified"]:
+    if not r["verified"] or stopped or r["run_id"] != target:
         raise SystemExit("Swarm check incomplete")
+    if cfg.get("write_receipts") is True:
+        if check_binding().get("trigger_comment_id") or stopped:
+            raise SystemExit("task no longer eligible for receipt")
+        # A fresh Multica retry has a different task ID. Scope the server's
+        # idempotency key to the logical Swarm result, not the delivery.
+        receipt = (
+            f"[swarm-demo:v1] run={target} revision={r['revision']} "
+            f"verified=true state={r['state']}"
+        )
+        key = hashlib.sha256(f"{sid}:{receipt}".encode()).hexdigest()
+        saved = mc(
+            "comment", "add", issue, "--idempotency-key", key, "--content", receipt
+        )
+        if (
+            saved.get("issue_id") != issue
+            or saved.get("author_type") != "agent"
+            or saved.get("author_id") != agent
+            or not saved.get("source_task_id")
+            or saved.get("content") != receipt
+        ):
+            raise SystemExit("invalid receipt from Multica")
     emit(
         "text",
         text="SWARM_OK run="

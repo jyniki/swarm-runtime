@@ -359,9 +359,27 @@ with (
                 server=url,
                 agent=aid,
                 project=pid,
+                write_receipts=True,
             )
         )
     )
+
+    def receipt(issue, run_id, original_task):
+        comments = mc("issue", "comment", "list", issue, "--full")
+        posted = [
+            c for c in comments if c["content"].startswith("[swarm-demo:v1]")
+        ]
+        assert len(posted) == 1, ("unexpected receipt count", len(posted))
+        row = posted[0]
+        assert row["issue_id"] == issue and row["source_task_id"] == original_task
+        assert row["author_type"] == "agent" and row["author_id"] == aid
+        revision = json.loads(ctlrun("inspect", run_id))["revision"]
+        assert row["content"] == (
+            f"[swarm-demo:v1] run={run_id} revision={revision} "
+            "verified=true state=awaiting_review"
+        )
+        return row["id"]
+
     issue = mc(
         "issue",
         "create",
@@ -402,6 +420,7 @@ with (
         "Missing Swarm receipt in Multica result"
     )
     first = runs[0]["id"]
+    first_receipt = receipt(iid, rs[0]["id"], first)
     dup = mc("issue", "rerun-task", first, "--fresh")
     say("rerun requested")
     for _ in range(30):
@@ -412,8 +431,30 @@ with (
         time.sleep(0.5)
     assert done and rs[0]["id"] in str(done[0]["result"])
     assert len(json.loads(ctlrun("list"))) == 1
+    assert receipt(iid, rs[0]["id"], first) == first_receipt
+    assert len(rows) == 2
+    say("PASS: one native agent receipt across two Multica tasks, no self-dispatch")
     say("PASS: real local Multica profile, assigned issue + fresh rerun; same Swarm ID")
     rid = rs[0]["id"]
+
+    # A mention can schedule a new host task. It must not be interpreted as
+    # permission to dispatch again, even when the text resembles a command.
+    trigger = mc(
+        "issue", "comment", "add", iid, "--content",
+        f"[@Swarm Demo](mention://agent/{aid}) SWARM_DEMO_CHECK",
+    )
+    for _ in range(50):
+        rows = mc("issue", "runs", iid)
+        matched = [x for x in rows if x.get("trigger_comment_id") == trigger["id"]]
+        if matched and matched[0]["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.25)
+    assert len(matched) == 1 and matched[0]["status"] == "completed"
+    assert "SWARM_IGNORED" in str(matched[0]["result"])
+    assert receipt(iid, rid, first) == first_receipt
+    assert len(json.loads(ctlrun("list"))) == 1
+    assert len(json.loads(ctlrun("inspect", rid))["attempts"]) == 2
+    say("PASS: synthetic mention scheduled a host task only, no Swarm dispatch or new receipt")
     tenv = dict(senv, PATH=os.environ["PATH"], T3CODE_HOME=str(d / "t3"))
     t3 = shutil.which("t3")
     t3dir = d / "t3"
@@ -521,6 +562,7 @@ with (
             if items and items[0]['status'] in ('failed','completed'):break
             time.sleep(.25)
         assert items[0]['status']=='completed' and rid in str(items[0]['result']),items[0]['status']
+        receipt(ii, rid, items[0]["id"])
         assert len(json.loads(ctlrun('inspect',rid))['attempts'])==2
         say('PASS: origin',turn,'explicit attachment; one worker and one integration')
     assert len(json.loads(ctlrun('list')))==3
@@ -542,4 +584,9 @@ with (
         time.sleep(.15)
     assert interrupted['state']=='cancelled',interrupted['state']
     assert len(interrupted['attempts'])==1
+    assert not any(
+        c["content"].startswith("[swarm-demo:v1]")
+        for c in mc("issue", "comment", "list", ci, "--full")
+    )
+    assert len(mc("issue", "runs", iid)) == 3
     say('PASS: Multica issue cancel stopped only the target Swarm run')
