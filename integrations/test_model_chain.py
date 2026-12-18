@@ -272,8 +272,8 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     )
 
 
-def exercise(exe, studio_dir=None, t3=False, *, multica=None):
-    if sum(map(bool, (studio_dir, t3, multica))) > 1:
+def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
+    if sum(map(bool, (studio_dir, t3, multica, orca))) > 1:
         raise ValueError("Each test must use exactly one entry point")
     with (
         tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
@@ -337,7 +337,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None):
             timeout_seconds=50,
         )
         cf.write_text(json.dumps(cfg))
-        if studio_dir or multica:
+        if studio_dir or multica or orca:
             cmd(exe, "studio", "grant", "demo", "--control")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -348,6 +348,10 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None):
                     if multica:
                         entry = "Multica Profile"
                         rid = multica(ctl, env, root)
+                    elif orca:
+                        from model_chain_orca import submit_orca
+                        entry = "Orca MCP (simulated identity)"
+                        rid = submit_orca(exe, ctl, env, root)
                     elif t3:
                         from model_chain_t3 import submit_t3
 
@@ -365,6 +369,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
     entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
     entry.add_argument(
         "--studio-dir", type=Path, help="Run the Swift Studio BridgeTests instead of CLI submission"
@@ -376,4 +381,5 @@ if __name__ == "__main__":
         args.binary.resolve(strict=True),
         args.studio_dir.resolve(strict=True) if args.studio_dir else None,
         args.t3,
+        orca=args.orca,
     )
