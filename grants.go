@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Grant is server-side. The client descriptor never contains an administrator token.
+type Grant struct {
+	Client  string `json:"client"`
+	Project string `json:"project"`
+	Root    string `json:"root"`
+	Base    string `json:"base"`
+	Origin  string `json:"origin"`
+	Digest  string `json:"digest"`
+	Control bool   `json:"control"`
+}
+
+func grantClient(ctx context.Context, client string, args []string) error {
+	if len(args) < 2 || len(args) > 3 || args[0] != "grant" || (len(args) == 3 && args[2] != "--control") {
+		return errors.New("expected grant PROJECT [--control]")
+	}
+	if _, err := config(); err != nil {
+		return err
+	}
+	unlock, err := lockFile(ctx, filepath.Join(home(), "init.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	c, err := config()
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(home(), client+".json")
+	project := args[1]
+	if c.grant(client, project) != nil {
+		return errors.New("refusing to replace a project grant")
+	}
+	root, err := resolve(ctx, c, project)
+	if err != nil {
+		return err
+	}
+	base, err := verifyBase(ctx, root, "")
+	if err != nil {
+		return err
+	}
+	var existing *Grant
+	for i := range c.Grants {
+		if c.Grants[i].Client == client {
+			existing = &c.Grants[i]
+			break
+		}
+	}
+	var desc struct{ Client, Protocol, Address, Instance, Token string }
+	if existing != nil {
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			return errors.New("client descriptor missing or not private")
+		}
+		b, err := os.ReadFile(file)
+		if err != nil || decode(b, &desc) != nil || desc.Protocol != Protocol || desc.Client != client || desc.Instance != c.Instance || desc.Address != address() || digest([]byte(desc.Token)) != existing.Digest {
+			return errors.New("client descriptor mismatch")
+		}
+	} else {
+		desc.Token = uid() + uid()
+		descriptor := object{"client": client, "protocol": Protocol, "address": address(), "instance": c.Instance, "token": desc.Token}
+		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(jsonBytes(descriptor))
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			os.Remove(file)
+			return errors.New("cannot save client descriptor")
+		}
+	}
+	c.Grants = append(c.Grants, Grant{Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Digest: digest([]byte(desc.Token)), Control: len(args) == 3})
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err == nil {
+		err = atomicFile(filepath.Join(home(), "config.json"), b)
+	}
+	if err != nil {
+		if existing == nil {
+			os.Remove(file)
+		}
+		return err
+	}
+	fmt.Println("restart swarmd to activate", file)
+	return nil
+}
+func (s *Grant) valid(ctx context.Context, c Config) bool {
+	root, e := resolve(ctx, c, s.Project)
+	if e != nil || root != s.Root {
+		return false
+	}
+	base, e := verifyBase(ctx, root, "")
+	return e == nil && base == s.Base && origin(ctx, root) == s.Origin
+}
+func (s *Grant) matches(r *Run) bool {
+	return r != nil && r.Request.Source == s.Client && r.Request.Project == s.Project && r.Request.Base == s.Base && r.Path == s.Root && r.Origin == s.Origin
+}
+func (s *Grant) key(k string) string { return "scoped:" + s.Digest + ":" + k }
+func (s *Grant) caps() []string {
+	caps := []string{"projects", "runs", "events", "delivery"}
+	if s.Control {
+		caps = append(caps, "submit", "context")
+		if s.Client == "studio" {
+			caps = append(caps, "commands")
+		}
+	}
+	return caps
+}
+func (s *Grant) actions(r *Run) []string {
+	out := []string{}
+	if s.Client != "studio" || !s.Control || r.Goal == nil || r.CancelRequested {
+		return out
+	}
+	if one(r.State, "queued", "running") {
+		out = append(out, "pause")
+	}
+	if r.State == "paused" {
+		out = append(out, "resume")
+	}
+	if one(r.State, "running", "queued", "waiting", "paused", "blocked", "ready") {
+		if r.State != "ready" {
+			out = append(out, "cancel")
+		}
+		uncertain := false
+		for _, a := range r.Attempts {
+			if a.Status == "unknown" {
+				uncertain = true
+			}
+		}
+		if uncertain {
+			return []string{}
+		}
+		if r.Request.Commander == "codex" && !r.Goal.Accepted {
+			out = append(out, "message")
+		}
+		for _, d := range r.Goal.Decisions {
+			expiry, e := time.Parse(time.RFC3339Nano, d.Expires)
+			if e == nil && time.Now().Before(expiry) && d.Status == "pending" && d.Revision == r.Revision && one(r.State, "running", "queued", "waiting") {
+				out = append(out, "decide")
+				break
+			}
+		}
+		if r.State == "ready" && r.Goal.Endpoint == "worktree" && r.Goal.Verified && !r.Goal.Accepted && r.Goal.DeliveryHash != "" {
+			out = append(out, "accept")
+		}
+	}
+	return out
+}
+
+func (c Config) grant(client, project string) *Grant {
+	for i := range c.Grants {
+		s := &c.Grants[i]
+		if s.Client == client && s.Project == project {
+			return s
+		}
+	}
+	return nil
+}
+func (c Config) validateGrants() error {
+	seen := map[[2]string]bool{}
+	owners := map[string]string{}
+	tokens := map[string]string{}
+	for _, g := range c.Grants {
+		pair := [2]string{g.Client, g.Project}
+		_, e := hex.DecodeString(g.Digest)
+		if !one(g.Client, "orca", "studio", "multica") || !safeID.MatchString(g.Project) || !hashRE.MatchString(g.Base) || len(g.Digest) != 64 || e != nil || !filepath.IsAbs(g.Root) || seen[pair] || (owners[g.Digest] != "" && owners[g.Digest] != g.Client) || (tokens[g.Client] != "" && tokens[g.Client] != g.Digest) {
+			return errors.New("invalid or conflicting project grant")
+		}
+		seen[pair] = true
+		owners[g.Digest] = g.Client
+		tokens[g.Client] = g.Digest
+	}
+	return nil
+}

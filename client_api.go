@@ -1,0 +1,185 @@
+package main
+
+import (
+	"net/http"
+	"strconv"
+)
+
+func scopedSnapshot(s *Grant, snap runSnapshot) object {
+	r := snap.Run
+	attempts := []object{}
+	for _, a := range r.Attempts {
+		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}})
+	}
+	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": r.Requests, "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+}
+func (en *Engine) clientAPI(grants []*Grant) http.Handler {
+	principal := grants[0]
+	for _, g := range grants {
+		if g.Control {
+			principal = g
+			break
+		}
+	}
+	m := http.NewServeMux()
+	deny := func(w http.ResponseWriter) { reply(w, 403, object{"error": "project or action unavailable"}) }
+	conflict := func(w http.ResponseWriter) { reply(w, 409, object{"error": "state, revision or request conflict"}) }
+	snapshot := func(w http.ResponseWriter, q *http.Request, id string) (runSnapshot, *Grant, bool) {
+		r, e := en.store.snapshot(id)
+		if e == nil {
+			g := en.c.grant(principal.Client, r.Request.Project)
+			if g != nil && g.matches(r.Run) && g.valid(q.Context(), en.c) {
+				return r, g, true
+			}
+		}
+		deny(w)
+		return runSnapshot{}, nil, false
+	}
+	respond := func(w http.ResponseWriter, q *http.Request, id string) {
+		if r, g, ok := snapshot(w, q, id); ok {
+			reply(w, 200, scopedSnapshot(g, r))
+		}
+	}
+	m.HandleFunc("GET /v1/projects", func(w http.ResponseWriter, q *http.Request) {
+		out := []object{}
+		for _, g := range grants {
+			if g.valid(q.Context(), en.c) {
+				out = append(out, object{"id": g.Project, "base": g.Base, "control": g.Control})
+			}
+		}
+		reply(w, 200, out)
+	})
+	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
+		valid := []Grant{}
+		for _, g := range grants {
+			if g.valid(q.Context(), en.c) {
+				valid = append(valid, *g)
+			}
+		}
+		rows, e := en.store.visibleRuns(valid)
+		if e != nil {
+			conflict(w)
+			return
+		}
+		reply(w, 200, rows)
+	})
+	m.HandleFunc("GET /v1/runs/{id}", func(w http.ResponseWriter, q *http.Request) { respond(w, q, q.PathValue("id")) })
+	m.HandleFunc("GET /v1/runs/{id}/events", func(w http.ResponseWriter, q *http.Request) {
+		if _, s, ok := snapshot(w, q, q.PathValue("id")); ok {
+			en.eventsPage(w, q, s)
+		}
+	})
+	m.HandleFunc("GET /v1/runs/{id}/delivery", func(w http.ResponseWriter, q *http.Request) {
+		r, _, ok := snapshot(w, q, q.PathValue("id"))
+		if !ok {
+			return
+		}
+		if q.URL.Query().Get("revision") != strconv.Itoa(r.Revision) {
+			conflict(w)
+			return
+		}
+		if r.Goal == nil || !r.Goal.Verified || r.Goal.Endpoint != "worktree" || !r.checksMatch(en.c) || r.validateAcceptance() != nil {
+			conflict(w)
+			return
+		}
+		view, e := deliveryView(q.Context(), r.Run, q)
+		if e != nil {
+			conflict(w)
+			return
+		}
+		reply(w, 200, view)
+	})
+	if principal.Control {
+		m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
+			id, e := en.store.receiptID(principal.key(q.PathValue("key")))
+			if e != nil {
+				reply(w, 404, object{"error": "receipt not confirmed"})
+				return
+			}
+			respond(w, q, id)
+		})
+		m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
+			var req Request
+			if readBody(w, q, &req) != nil {
+				deny(w)
+				return
+			}
+			s := en.c.grant(principal.Client, req.Project)
+			if s == nil || !s.Control || !s.valid(q.Context(), en.c) || req.Base != s.Base || req.Commander != "" || req.Mode != "" || len(req.Checks)+len(req.Tasks) != 0 || req.Source != "" || req.Reference != "" || validateContext(req.Context) != nil {
+				deny(w)
+				return
+			}
+			req.Source = s.Client
+			if s.Client == "multica" {
+				req.Reference = digest([]byte(q.Header.Get("Idempotency-Key")))
+			}
+			req.Commander = "codex"
+			req.Mode = "local"
+			if req.Policy == nil {
+				req.Policy = &GoalPolicy{}
+			}
+			if req.Policy.GoalID != "" {
+				deny(w)
+				return
+			}
+			if en.c.StudioDemo {
+				if req.Project != "demo" || req.Goal != "区间规范化与序列化" || req.Policy.Autonomy == "L0" {
+					deny(w)
+					return
+				}
+				req.Commander = "manual"
+				req.Tasks = []Task{{ID: "normalize", Goal: "区间规范化", Action: "normalize", Write: []string{"intervals.py"}}, {ID: "serialize", Goal: "区间序列化", Action: "serialize", Write: []string{"serialize.py"}}}
+			}
+			r, e := en.create(q.Context(), req, s.key(q.Header.Get("Idempotency-Key")))
+			if e != nil {
+				conflict(w)
+				return
+			}
+			respond(w, q, r.ID)
+		})
+		m.HandleFunc("POST /v1/runs/{id}/commands", func(w http.ResponseWriter, q *http.Request) {
+			snap, s, ok := snapshot(w, q, q.PathValue("id"))
+			if !ok {
+				return
+			}
+			var cmd Command
+			if !s.Control || readBody(w, q, &cmd) != nil || cmd.Source != "" || cmd.Reference != "" || cmd.Epoch < 1 || cmd.Revision < 1 || !one(cmd.Op, "decide", "message", "accept", "pause", "resume", "cancel") {
+				deny(w)
+				return
+			}
+			key := s.key(q.Header.Get("Idempotency-Key"))
+			if _, err := en.store.receiptID(key); err != nil {
+				if !one(cmd.Op, s.actions(snap.Run)...) {
+					deny(w)
+					return
+				}
+				if cmd.Op == "message" && cmd.Task != "" && (snap.Goal == nil || cmd.Task != snap.Goal.DeliveryHash || verifyDelivery(q.Context(), snap.Run) != nil) {
+					conflict(w)
+					return
+				}
+			}
+			r, e := en.commandContext(q.Context(), snap.ID, cmd, key)
+			if e != nil {
+				conflict(w)
+				return
+			}
+			respond(w, q, r.ID)
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == "GET" && q.URL.Path == "/v1/health" {
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo})
+			return
+		}
+		if q.Method == "POST" && principal.Client != "studio" && q.URL.Path != "/v1/runs" {
+			deny(w)
+			return
+		}
+		if q.Method == "POST" && (!principal.Control || !safeID.MatchString(q.Header.Get("Idempotency-Key"))) {
+			deny(w)
+			return
+		}
+
+		m.ServeHTTP(w, q)
+	})
+}

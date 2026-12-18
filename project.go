@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -79,6 +80,9 @@ func currentProject(ctx context.Context, c Config, dir string) (string, string, 
 func project(ctx context.Context, c Config, args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "discover" && len(args) == 1 {
+		return discoverProjects(ctx, c)
 	}
 	if args[0] == "list" {
 		printJSON(c.Projects)
@@ -214,4 +218,60 @@ func checkProject(ctx context.Context, c Config, r *Run) error {
 	}
 	_, e = verifyBase(ctx, root, r.Request.Base)
 	return e
+}
+
+// Only inspect immediate entries of explicitly configured roots. Discovery does
+// not register projects or grant access, even for an unambiguous match.
+func discoverProjects(ctx context.Context, c Config) error {
+	names := map[string]bool{}
+	for name := range c.Projects {
+		names[name] = true
+	}
+	for _, raw := range c.Roots {
+		root := expand(raw)
+		if !filepath.IsAbs(root) {
+			return errors.New("expected absolute projects root")
+		}
+		entries, e := os.ReadDir(root)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		for _, entry := range entries {
+			if (entry.IsDir() || entry.Type()&os.ModeSymlink != 0) && safeID.MatchString(entry.Name()) {
+				names[entry.Name()] = true
+			}
+		}
+	}
+	ids := make([]string, 0, len(names))
+	for name := range names {
+		ids = append(ids, name)
+	}
+	sort.Strings(ids)
+	rows := []object{}
+	for _, name := range ids {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		_, registered := c.Projects[name]
+		row := object{"project": name, "registered": registered}
+		root, e := resolve(ctx, c, name)
+		if e == nil {
+			var base string
+			base, e = verifyBase(ctx, root, "")
+			if e == nil {
+				row["root"] = root
+				row["head"] = base
+				row["origin"] = origin(ctx, root)
+			}
+		}
+		if e != nil {
+			row["diagnostic"] = e.Error()
+		}
+		rows = append(rows, row)
+	}
+	printJSON(rows)
+	return nil
 }

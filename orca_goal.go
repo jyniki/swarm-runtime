@@ -107,15 +107,16 @@ func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string)
 		return nil, err
 	}
 	c, err := config()
-	if err != nil || c.Studio == nil || c.Studio.Client != "orca" || c.Studio.Project != o.project || !c.Studio.valid(ctx, c) {
+	grant := c.grant("orca", o.project)
+	if err != nil || grant == nil || !grant.valid(ctx, c) {
 		return nil, errors.New("pinned project grant required")
 	}
 	var r Run
 	if name == "goal_start" {
-		if !c.Studio.Control || c.StudioDemo {
+		if !grant.Control || c.StudioDemo {
 			return nil, errors.New("control grant required")
 		}
-		req := Request{Goal: args["goal"], Project: o.project, Mode: "local", Base: c.Studio.Base, Source: "orca", Reference: ref, Policy: &GoalPolicy{Autonomy: "L3"}}
+		req := Request{Goal: args["goal"], Project: o.project, Mode: "local", Base: grant.Base, Source: "orca", Reference: ref, Policy: &GoalPolicy{Autonomy: "L3"}}
 		b, e := call(ctx, "runs", req, "orca:"+ref+":"+args["key"])
 		if e != nil || json.Unmarshal(b, &r) != nil {
 			return nil, errors.New("goal not confirmed; check status before retry")
@@ -131,7 +132,7 @@ func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string)
 			return nil, errors.New("run unavailable")
 		}
 	}
-	if !c.Studio.matches(&r) || r.Request.Source != "orca" || r.Request.Reference != ref || r.Goal == nil {
+	if !grant.matches(&r) || r.Request.Source != "orca" || r.Request.Reference != ref || r.Goal == nil {
 		return nil, errors.New("chat binding mismatch")
 	}
 	view := object{"id": r.ID, "state": r.State, "phase": r.Phase, "revision": r.Revision, "attempts": len(r.Attempts), "verified": r.Goal.Verified, "repairs": r.Goal.Repairs}

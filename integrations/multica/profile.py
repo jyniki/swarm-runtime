@@ -54,7 +54,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
             or not {"projects", "runs", "delivery", "submit"} <= caps):
         raise SystemExit("unexpected runtime instance or capabilities")
     project = {"id": approval["project"], "base": approval["base"]}
-    if call("projects") != [project] or not approval.get("scope"):
+    if dict(project, control=True) not in call("projects") or not approval.get("scope"):
         raise SystemExit("unapproved project, scope or baseline")
     body = dict(project=project["id"], base=project["base"], goal=approval["title"],
                 acceptance=approval["acceptance"],

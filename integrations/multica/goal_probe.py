@@ -9,11 +9,11 @@ from fixture import git_env
 from test_model_chain import exercise
 
 
-def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent):
+def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None):
     def submit(ctl, env, root):
         # No invocation of ctl can start a run here. The only writer is
         # the installed profile in Multica's own daemon and assigned task.
-        title = "区间规范化与序列化"
+        title = ("Two independent parallel tasks: intervals.py normalize(pairs) sorts integer intervals, rejects start>=end with ValueError and merges touching/overlaps as tuples; serialize.py serialize(pairs) joins a:b pairs with commas. Only these files, no imports." if live_output else "区间规范化与序列化")
         issue = mc("issue", "create", "--title", title, "--project", project, "--status", "todo")["id"]
         base = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=root / "demo", env=git_env(), text=True
@@ -22,7 +22,7 @@ def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent):
             title=title, project="demo", base=base,
             scope=["intervals.py", "serialize.py"], protected=["verify.py"],
             acceptance="verify.py",
-            budget=dict(max_requests=16, max_attempts=8, max_seconds=120, max_repairs=1),
+            budget=dict(max_requests=16, max_attempts=5 if live_output else 8, max_seconds=120, max_repairs=1),
         )
         config = dict(
             workspace=workspace, project=project, agent=agent, server=url, multica=multica,
@@ -75,4 +75,8 @@ def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent):
         print("PASS: native assignment + fresh rerun, one verified hash receipt, unchanged attempts", flush=True)
         return rid
 
-    exercise(exe, multica=submit)
+    if live_output:
+        from live import exercise as run_live
+        run_live(exe,live_output,entry="multica",multica=submit)
+    else:
+        exercise(exe, multica=submit)

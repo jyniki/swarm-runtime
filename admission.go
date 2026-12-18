@@ -88,6 +88,9 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 	if !one(q.Mode, "local", "remote", "hybrid", "auto") || !one(q.Commander, "codex", "manual") || q.Goal == "" || len(q.Goal) > 20000 {
 		return nil, errors.New("invalid goal, mode or commander")
 	}
+	if err := validateContext(q.Context); err != nil {
+		return nil, err
+	}
 	if q.Commander == "manual" && len(q.Tasks) == 0 {
 		return nil, errors.New("manual commander requires explicit tasks")
 	}
@@ -129,7 +132,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 		}
 		source = origin(probe, path)
 		if strings.HasPrefix(key, "scoped:") || strings.HasPrefix(key, "orca:") {
-			grant := en.c.Studio
+			grant := en.c.grant(q.Source, q.Project)
 			if grant == nil || grant.Client != q.Source || !grant.Control || grant.Project != q.Project || grant.Base != q.Base || grant.Root != path || grant.Origin != source {
 				return errors.New("project grant changed during admission")
 			}

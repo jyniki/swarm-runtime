@@ -49,7 +49,21 @@ def check_install(exe):
 
 
 def check_client(exe,control):
-    with demo(exe,control) as (state,repo,run):
+    def configure(state,repo,run):
+        root=state.parent
+        other=root/'other'
+        run('git','clone','--quiet','--no-local',repo,other)
+        folder=root/'links';folder.mkdir();(folder/'viewer').symlink_to(other)
+        config=state/'config.json';cfg=json.loads(config.read_text());cfg['roots']=[str(folder)];config.write_text(json.dumps(cfg))
+        found=json.loads(run(exe,'project','discover').stdout)
+        assert [(r['project'],r['registered']) for r in found]==[('demo',True),('viewer',False)]
+        d=state/'studio.json';saved=d.read_bytes();d.chmod(0o644)
+        assert run(exe,'studio','grant','viewer',check=False).returncode!=0
+        d.chmod(0o600);run(exe,'studio','grant','viewer')
+        assert run(exe,'studio','grant','viewer','--control',check=False).returncode!=0
+        run(exe,'multica','grant','demo','--control')
+        assert d.read_bytes()==saved
+    with demo(exe,control,configure=configure) as (state,repo,run):
         settings=json.loads((state/'studio.json').read_text());addr=settings['address']
         headers={'Authorization':'Bearer '+settings['token'],'X-Swarm-Protocol':settings['protocol'],
                  'X-Swarm-Instance':settings['instance'],'Content-Type':'application/json'}
@@ -63,18 +77,25 @@ def check_client(exe,control):
                 res=conn.getresponse();data=res.read();assert res.status==expect,(path,res.status,data[:120]);return json.loads(data)
             finally:conn.close()
         caps=api('health')['capabilities'];assert ('submit' in caps)==control
-        base=api('projects')[0]['base'];assert api('runs')==[]
-        q=dict(project='demo',goal=TITLE,base=base,policy={'autonomy':'L3'})
+        if control: assert 'context' in caps
+        projects=api('projects');base=projects[0]['base'];assert api('runs')==[]
+        assert [(r['id'],r['control']) for r in projects]==[('demo',control),('viewer',False)]
+        link=state.parent/'links/viewer';link.unlink();link.symlink_to(repo)
+        assert api('projects')==projects[:1]
+        q=dict(project='demo',goal=TITLE,base=base,context=json.dumps({'text':'scope','attachments':[{'name':'说明 文档.txt','text':'synthetic'}]}),policy={'autonomy':'L3'})
         api('runs',q,'wrong-instance',409,{'X-Swarm-Instance':'missing'})
         api('runs',q,'wrong-contract',409,{'X-Swarm-Protocol':'swarm/1'})
         api('runs',q,'browser',401,{'Origin':'https://example.invalid'})
-        for change in (dict(project='secret'),dict(base='a'*40),dict(commander='manual'),dict(checks=['verify']),dict(mode='remote')):
+        for change in (dict(project='viewer'),dict(context=json.dumps({'attachments':[{'name':'../evil.txt','text':'no'}]})),dict(project='secret'),dict(base='a'*40),dict(commander='manual'),dict(checks=['verify']),dict(mode='remote')):
             api('runs',{**q,**change},'denied',403)
         assert api('runs')==[]
         if not control:
             api('runs',q,'readonly',403);assert api('runs')==[]
             print('PASS: scoped read-only, identity, origin and dispatch refusal');return
         rid=api('runs',q,'studio-case')['id']
+        other=json.loads((state/'multica.json').read_text());other_auth={'Authorization':'Bearer '+other['token']}
+        assert api('runs',extra=other_auth)==[]
+        api('runs/'+rid,expect=403,extra=other_auth);api('receipts/studio-case',expect=404,extra=other_auth)
         assert api('receipts/studio-case')['id']==rid
         assert api('runs',q,'studio-case')['id']==rid
         api('runs',{**q,'acceptance':'different'},'studio-case',409)
@@ -95,6 +116,9 @@ def check_client(exe,control):
         assert not run('git','status','--porcelain').stdout
         (Path(result['worktree'])/'intervals.py').write_text('changed')
         api(path+'/delivery?revision='+str(rev),expect=409)
+        run('git','-c','user.name=Demo','-c','user.email=demo@example.invalid','commit','--allow-empty','-qm','new base')
+        assert api('projects')==[] and api('runs')==[]
+        api(path,expect=403);api(path+'/events',expect=403);api('receipts/studio-case',expect=403)
         print('PASS: scoped synthetic delivery 1/2/1, receipt replay, conflicting intent, stale hash and changed worktree')
 
 

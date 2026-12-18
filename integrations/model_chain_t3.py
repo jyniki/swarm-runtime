@@ -37,7 +37,7 @@ def host(t3, base, env, repo, tcp):
                 child.wait(timeout=5)
 
 
-def submit_t3(exe, ctl, env, root):
+def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples/swarm-demo"))
     from t3_controls import connect, until
 
@@ -156,9 +156,16 @@ def submit_t3(exe, ctl, env, root):
                         }
                     )
                 )
-                response = json.loads(ws.recv())
+                for _ in range(20):
+                    response = json.loads(ws.recv())
+                    if response.get("_tag") == "Ping":
+                        ws.send(json.dumps({"_tag":"Pong"}))
+                        continue
+                    if response.get("_tag") == "Pong":
+                        continue
+                    break
                 if response.get("requestId") != str(seq) or response["exit"]["_tag"] != "Success":
-                    raise RuntimeError("T3 RPC failed: " + name)
+                    raise RuntimeError(f"T3 RPC failed: {name} ({response.get('_tag')}, seq={seq}, id={response.get('requestId')})")
                 return response["exit"]["value"]
 
             def dispatch(op, **params):
@@ -183,7 +190,7 @@ def submit_t3(exe, ctl, env, root):
             assert target["runtimeMode"] == "approval-required" and target["providerInstanceId"] == provider
             dispatch(
                 "message.dispatch",
-                text="/new 区间规范化与序列化",
+                text="/new " + goal,
                 attachments=[],
                 messageId=str(uuid.uuid4()),
                 createdBy="user",
@@ -211,11 +218,11 @@ def submit_t3(exe, ctl, env, root):
             first = "".join(
                 m["text"] for m in projection["messages"] if m["role"] == "assistant" and m["threadId"] == tid
             )
-            assert "attempt.started intervals" in first and "attempt.started serialize" in first
+            assert first.count("attempt.started") >= 2
             (run,) = ctl("list")
             row = ctl("inspect", run["id"])
             assert row["request"]["source"] == "t3" and row["request"]["reference"].startswith("t3fixture:")
-            assert row["request"]["goal"] == "区间规范化与序列化"
+            assert row["request"]["goal"] == goal
             reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
             for text in (first, reply):
                 assert run["id"] in text and "state=ready" in text

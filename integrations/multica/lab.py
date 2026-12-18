@@ -9,9 +9,10 @@ S = B.parents[1]
 sys.path.insert(0, str(B.parent))
 from fixture import git_env
 
-goal_lab = sys.argv[2:] == ["--goal"]
+live_output = Path(sys.argv[3]).resolve() if len(sys.argv)==4 and sys.argv[2]=="--live-goal" else None
+goal_lab = sys.argv[2:] == ["--goal"] or live_output is not None
 if len(sys.argv) != 2 and not goal_lab:
-    raise SystemExit("Pass an isolated checkout of multica v0.16.1 [--goal]")
+    raise SystemExit("Pass an isolated checkout of multica v0.16.1 [--goal | --live-goal NEW_DIR]")
 mcroot = Path(sys.argv[1]).resolve()
 if (
     subprocess.check_output(
@@ -372,7 +373,7 @@ if os.getenv("MULTICA_TASK_ID"):
     say("agent ready")
     if goal_lab:
         from goal_probe import exercise_multica
-        exercise_multica(C, d, mc, M, url, wid, pid, aid)
+        exercise_multica(C, d, mc, M, url, wid, pid, aid, live_output)
         raise SystemExit(0)
     (d / "adapter.json").write_text(
         json.dumps(

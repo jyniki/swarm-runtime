@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"swarm/internal/plan"
 )
@@ -84,7 +85,7 @@ func decode(b []byte, x any) error {
 type Config struct {
 	Format        string              `json:"format"`
 	Instance      string              `json:"instance"`
-	Studio        *Grant              `json:"client_grant,omitempty"`
+	Grants        []Grant             `json:"client_grants,omitempty"`
 	StudioDemo    bool                `json:"studio_demo,omitempty"`
 	DemoSessions  bool                `json:"demo_sessions,omitempty"`
 	DefaultChecks map[string][]string `json:"project_checks,omitempty"`
@@ -136,8 +137,8 @@ func config() (Config, error) {
 	if c.Format != Protocol || !validInstance(c.Instance) {
 		return c, errors.New("configuration requires swarm/2 format and instance; use an empty directory")
 	}
-	if s := c.Studio; s != nil && (!one(s.Client, "orca", "studio", "multica") || !safeID.MatchString(s.Project) || !hashRE.MatchString(s.Base) || len(s.Digest) != 64 || !filepath.IsAbs(s.Root)) {
-		return c, errors.New("invalid client grant")
+	if err := c.validateGrants(); err != nil {
+		return c, err
 	}
 	if err := validateState(c.Instance); err != nil {
 		return c, err
@@ -181,6 +182,35 @@ func one(s string, opts ...string) bool {
 }
 
 type Task = plan.Task
+
+type GoalContext struct {
+	Text        string `json:"text"`
+	Attachments []struct {
+		Name string `json:"name"`
+		Text string `json:"text"`
+	} `json:"attachments,omitempty"`
+}
+
+func validateContext(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > 16<<10 {
+		return errors.New("context exceeds 16 KiB")
+	}
+	var c GoalContext
+	if err := decode([]byte(raw), &c); err != nil || len(c.Text) > 16<<10 {
+		return errors.New("invalid goal context")
+	}
+	seen := map[string]bool{}
+	for _, a := range c.Attachments {
+		if a.Name == "" || len(a.Name) > 255 || strings.HasPrefix(a.Name, ".") || strings.ContainsAny(a.Name, `/\`) || strings.IndexFunc(a.Name, unicode.IsControl) >= 0 || seen[a.Name] || strings.ContainsRune(a.Text, '\x00') || one(strings.ToLower(a.Name), "studio.json", "multica.json", "orca.json") {
+			return errors.New("invalid context attachment")
+		}
+		seen[a.Name] = true
+	}
+	return nil
+}
 
 type Request struct {
 	Policy     *GoalPolicy `json:"policy,omitempty"`

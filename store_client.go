@@ -5,20 +5,24 @@ func (s *Store) receiptID(key string) (string, error) {
 	e := s.db.QueryRow("SELECT run FROM commands WHERE key=?", key).Scan(&id)
 	return id, e
 }
-func (s *Store) visibleRuns(g *Grant) ([]map[string]string, error) {
+func (s *Store) visibleRuns(grants []Grant) ([]map[string]string, error) {
 	rows, err := s.db.Query(`WITH records AS (SELECT id,state,updated,CAST(body AS TEXT) AS data FROM runs)
- SELECT id,state,updated,json_extract(data,'$.request.goal') FROM records WHERE json_extract(data,'$.request.project')=? AND json_extract(data,'$.request.base')=? AND json_extract(data,'$.path')=? AND json_extract(data,'$.origin')=? ORDER BY updated DESC LIMIT 500`, g.Project, g.Base, g.Root, g.Origin)
+ SELECT records.id,state,updated,json_extract(data,'$.request.goal'),json_extract(data,'$.request.project') FROM records
+ JOIN json_each(?) g ON json_extract(data,'$.request.project')=json_extract(g.value,'$.project')
+ AND json_extract(data,'$.request.source')=json_extract(g.value,'$.client')
+ AND json_extract(data,'$.request.base')=json_extract(g.value,'$.base')
+ AND json_extract(data,'$.path')=json_extract(g.value,'$.root') AND json_extract(data,'$.origin')=json_extract(g.value,'$.origin') ORDER BY updated DESC,records.id LIMIT 500`, string(jsonBytes(grants)))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []map[string]string{}
 	for rows.Next() {
-		var id, state, updated, goal string
-		if err = rows.Scan(&id, &state, &updated, &goal); err != nil {
+		var id, state, updated, goal, project string
+		if err = rows.Scan(&id, &state, &updated, &goal, &project); err != nil {
 			return nil, err
 		}
-		out = append(out, map[string]string{"id": id, "project": g.Project, "goal": goal, "state": state, "updated": updated})
+		out = append(out, map[string]string{"id": id, "project": project, "goal": goal, "state": state, "updated": updated})
 	}
 	return out, rows.Err()
 }

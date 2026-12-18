@@ -116,13 +116,31 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, r)
 	})
 	m.HandleFunc("GET /v1/runs/{id}/events", en.stream)
-	studio := en.studioAPI()
+	scopes := map[string][]*Grant{}
+	for i := range en.c.Grants {
+		g := &en.c.Grants[i]
+		if g.Client != "orca" {
+			scopes[g.Digest] = append(scopes[g.Digest], g)
+		}
+	}
+	clients := map[string]http.Handler{}
+	for d, grants := range scopes {
+		clients[d] = en.clientAPI(grants)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		auth := q.Header.Get("Authorization")
 		admin := token != "" && subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+token)) == 1
-		scoped := en.c.Studio != nil && strings.HasPrefix(auth, "Bearer ") && subtle.ConstantTimeCompare([]byte(digest([]byte(strings.TrimPrefix(auth, "Bearer ")))), []byte(en.c.Studio.Digest)) == 1
-		if len(q.Header.Values("Origin")) != 0 || len(q.Header.Values("Authorization")) != 1 || (!admin && !scoped) {
+		var scoped http.Handler
+		if strings.HasPrefix(auth, "Bearer ") {
+			d := digest([]byte(strings.TrimPrefix(auth, "Bearer ")))
+			for id, h := range clients {
+				if subtle.ConstantTimeCompare([]byte(d), []byte(id)) == 1 {
+					scoped = h
+				}
+			}
+		}
+		if len(q.Header.Values("Origin")) != 0 || len(q.Header.Values("Authorization")) != 1 || (!admin && scoped == nil) {
 			reply(w, 401, object{"error": "unauthorized"})
 			return
 		}
@@ -134,8 +152,8 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, errors.New("ambiguous key"))
 			return
 		}
-		if scoped {
-			studio.ServeHTTP(w, q)
+		if scoped != nil {
+			scoped.ServeHTTP(w, q)
 			return
 		}
 		m.ServeHTTP(w, q)
@@ -183,8 +201,8 @@ func eventCursor(q *http.Request) (int64, error) {
 	}
 }
 
-func (en *Engine) stream(w http.ResponseWriter, q *http.Request) { en.eventsPage(w, q, false) }
-func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped bool) {
+func (en *Engine) stream(w http.ResponseWriter, q *http.Request) { en.eventsPage(w, q, nil) }
+func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped *Grant) {
 	id := q.PathValue("id")
 	seq, err := eventCursor(q)
 	if err != nil {
@@ -208,8 +226,8 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped bool
 		if e != nil {
 			return
 		}
-		if scoped {
-			if len(ev) > 0 && !en.c.Studio.valid(q.Context(), en.c) {
+		if scoped != nil {
+			if len(ev) > 0 && !scoped.valid(q.Context(), en.c) {
 				return
 			}
 			for i := range ev {
