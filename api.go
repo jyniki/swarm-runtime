@@ -51,7 +51,7 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, e)
 			return
 		}
-		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "studio:") {
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "scoped:") {
 			reject(w, errors.New("reserved key prefix"))
 			return
 		}
@@ -104,7 +104,7 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, e)
 			return
 		}
-		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "studio:") {
+		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "scoped:") {
 			reject(w, errors.New("reserved key prefix"))
 			return
 		}

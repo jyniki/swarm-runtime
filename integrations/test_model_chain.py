@@ -338,7 +338,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False):
         )
         cf.write_text(json.dumps(cfg))
         if studio_dir or multica or orca:
-            cmd(exe, "studio", "grant", "demo", "--control")
+            cmd(exe, "multica" if multica else "orca" if orca else "studio", "grant", "demo", "--control")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with service(["magpie", "serve"], env, root, env["MAGPIE_ADDR"]):

@@ -128,9 +128,9 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 			return err
 		}
 		source = origin(probe, path)
-		if q.Source == "studio" || (q.Source == "orca" && strings.HasPrefix(key, "orca:")) {
+		if strings.HasPrefix(key, "scoped:") || strings.HasPrefix(key, "orca:") {
 			grant := en.c.Studio
-			if grant == nil || !grant.Control || grant.Project != q.Project || grant.Base != q.Base || grant.Root != path || grant.Origin != source {
+			if grant == nil || grant.Client != q.Source || !grant.Control || grant.Project != q.Project || grant.Base != q.Base || grant.Root != path || grant.Origin != source {
 				return errors.New("project grant changed during admission")
 			}
 		}

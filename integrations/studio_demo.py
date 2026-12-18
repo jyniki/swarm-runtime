@@ -38,12 +38,12 @@ print('3 checks passed')
 '''
 
 @contextmanager
-def demo(exe, control=True, live=False):
+def demo(exe, control=True):
     with tempfile.TemporaryDirectory(prefix='swarm-studio-') as tmp:
         root=Path(tmp).resolve(); repo=root/'demo'; repo.mkdir(); state=root/'state'
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
-        env=fixture_env(root,state,port,live=live)
+        env=fixture_env(root,state,port)
         def run(*args, check=True):
             return subprocess.run(args,cwd=repo,env=env,text=True,capture_output=True,check=check,timeout=35)
         run('git','init','-q');(repo/'verify.py').write_text(VERIFY)
@@ -51,10 +51,9 @@ def demo(exe, control=True, live=False):
         run(exe,'init','--project',repo)
         path=state/'config.json';cfg=json.loads(path.read_text())
         actions={}
-        if not live:
-            # Both independent workers must enter the barrier before either may finish.
-            for name, other, file in [('normalize','serialize','intervals.py'),('serialize','normalize','serialize.py')]:
-                code=f'''from pathlib import Path
+        # Both independent workers must enter the barrier before either may finish.
+        for name, other, file in [('normalize','serialize','intervals.py'),('serialize','normalize','serialize.py')]:
+            code=f'''from pathlib import Path
 import time
 Path({str(root/name)!r}).touch()
 for i in range(400):
@@ -62,8 +61,8 @@ for i in range(400):
     time.sleep(.02)
 else: raise RuntimeError('workers not parallel')
 Path({file!r}).write_text({PROGRAMS[file]!r})'''
-                actions[name]=[sys.executable,'-B','-c',code]
-        cfg.update(studio_demo=not live,roots=[],worktrees=str(root/'trees'),workspace='git',actions=actions,
+            actions[name]=[sys.executable,'-B','-c',code]
+        cfg.update(studio_demo=True,roots=[],worktrees=str(root/'trees'),workspace='git',actions=actions,
                    checks={'verify':[sys.executable,'-B','verify.py']},project_checks={'demo':['verify']},require_checks=True,
                    parallel=2,write_slots=2,max_inference_requests=16,max_run_seconds=300)
         path.write_text(json.dumps(cfg))

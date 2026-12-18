@@ -15,6 +15,7 @@ import (
 
 // Grant is server-side. The client descriptor never contains an administrator token.
 type Grant struct {
+	Client  string `json:"client"`
 	Project string `json:"project"`
 	Root    string `json:"root"`
 	Base    string `json:"base"`
@@ -23,9 +24,12 @@ type Grant struct {
 	Control bool   `json:"control"`
 }
 
-func grantStudio(ctx context.Context, args []string) error {
+func grantClient(ctx context.Context, client string, args []string) error {
 	if len(args) < 2 || len(args) > 3 || args[0] != "grant" || (len(args) == 3 && args[2] != "--control") {
-		return errors.New("studio grant PROJECT [--control]")
+		return errors.New("expected grant PROJECT [--control]")
+	}
+	if _, err := config(); err != nil {
+		return err
 	}
 	unlock, err := lockFile(ctx, filepath.Join(home(), "init.lock"))
 	if err != nil {
@@ -36,7 +40,7 @@ func grantStudio(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(home(), "studio.json")
+	file := filepath.Join(home(), client+".json")
 	if _, e := os.Lstat(file); !os.IsNotExist(e) || c.Studio != nil {
 		return errors.New("refusing to replace a client grant")
 	}
@@ -50,8 +54,8 @@ func grantStudio(ctx context.Context, args []string) error {
 		return err
 	}
 	token := uid() + uid()
-	c.Studio = &Grant{project, root, base, origin(ctx, root), digest([]byte(token)), len(args) == 3}
-	descriptor := object{"protocol": Protocol, "address": address(), "instance": c.Instance, "token": token}
+	c.Studio = &Grant{Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Digest: digest([]byte(token)), Control: len(args) == 3}
+	descriptor := object{"client": client, "protocol": Protocol, "address": address(), "instance": c.Instance, "token": token}
 	if err = atomicFile(file, jsonBytes(descriptor)); err != nil {
 		return err
 	}
@@ -77,17 +81,20 @@ func (s *Grant) valid(ctx context.Context, c Config) bool {
 func (s *Grant) matches(r *Run) bool {
 	return r != nil && r.Request.Project == s.Project && r.Request.Base == s.Base && r.Path == s.Root && r.Origin == s.Origin
 }
-func (s *Grant) key(k string) string { return "studio:" + s.Digest + ":" + k }
+func (s *Grant) key(k string) string { return "scoped:" + s.Digest + ":" + k }
 func (s *Grant) caps() []string {
 	caps := []string{"projects", "runs", "events", "delivery"}
 	if s.Control {
-		caps = append(caps, "submit", "commands")
+		caps = append(caps, "submit")
+		if s.Client == "studio" {
+			caps = append(caps, "commands")
+		}
 	}
 	return caps
 }
 func (s *Grant) actions(r *Run) []string {
 	out := []string{}
-	if !s.Control || r.Goal == nil || r.CancelRequested {
+	if s.Client != "studio" || !s.Control || r.Goal == nil || r.CancelRequested {
 		return out
 	}
 	if one(r.State, "queued", "running") {
@@ -203,7 +210,10 @@ func (en *Engine) studioAPI() http.Handler {
 				deny(w)
 				return
 			}
-			req.Source = "studio"
+			req.Source = s.Client
+			if s.Client == "multica" {
+				req.Reference = digest([]byte(q.Header.Get("Idempotency-Key")))
+			}
 			req.Commander = "codex"
 			req.Mode = "local"
 			if req.Policy == nil {
@@ -258,12 +268,16 @@ func (en *Engine) studioAPI() http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if s == nil {
+		if s == nil || s.Client == "orca" {
 			deny(w)
 			return
 		}
 		if q.Method == "GET" && q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "capabilities": s.caps(), "demo": en.c.StudioDemo})
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": s.Client, "capabilities": s.caps(), "demo": en.c.StudioDemo})
+			return
+		}
+		if q.Method == "POST" && s.Client != "studio" && q.URL.Path != "/v1/runs" {
+			deny(w)
 			return
 		}
 		if q.Method == "POST" && (!s.Control || !safeID.MatchString(q.Header.Get("Idempotency-Key"))) {

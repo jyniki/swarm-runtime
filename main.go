@@ -22,7 +22,7 @@ import (
 const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
   swarmctl orca-mcp --bot UUID --project NAME [--allow-runs]
-  swarmctl studio grant PROJECT [--control]
+  swarmctl studio|orca|multica grant PROJECT [--control]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME]
@@ -197,8 +197,8 @@ func runCLI(ctx context.Context, args []string) error {
 	if op == "acp" {
 		return acp(ctx, args)
 	}
-	if op == "studio" {
-		return grantStudio(ctx, args)
+	if one(op, "studio", "multica", "orca") {
+		return grantClient(ctx, op, args)
 	}
 	if op == "init" {
 		return initConfig(args)

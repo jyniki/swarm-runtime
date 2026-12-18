@@ -84,7 +84,7 @@ func decode(b []byte, x any) error {
 type Config struct {
 	Format        string              `json:"format"`
 	Instance      string              `json:"instance"`
-	Studio        *Grant              `json:"studio,omitempty"`
+	Studio        *Grant              `json:"client_grant,omitempty"`
 	StudioDemo    bool                `json:"studio_demo,omitempty"`
 	DemoSessions  bool                `json:"demo_sessions,omitempty"`
 	DefaultChecks map[string][]string `json:"project_checks,omitempty"`
@@ -135,6 +135,9 @@ func config() (Config, error) {
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
 		return c, errors.New("configuration requires swarm/2 format and instance; use an empty directory")
+	}
+	if s := c.Studio; s != nil && (!one(s.Client, "orca", "studio", "multica") || !safeID.MatchString(s.Project) || !hashRE.MatchString(s.Base) || len(s.Digest) != 64 || !filepath.IsAbs(s.Root)) {
+		return c, errors.New("invalid client grant")
 	}
 	if err := validateState(c.Instance); err != nil {
 		return c, err

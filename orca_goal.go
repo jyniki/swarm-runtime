@@ -107,7 +107,7 @@ func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string)
 		return nil, err
 	}
 	c, err := config()
-	if err != nil || c.Studio == nil || c.Studio.Project != o.project || !c.Studio.valid(ctx, c) {
+	if err != nil || c.Studio == nil || c.Studio.Client != "orca" || c.Studio.Project != o.project || !c.Studio.valid(ctx, c) {
 		return nil, errors.New("pinned project grant required")
 	}
 	var r Run

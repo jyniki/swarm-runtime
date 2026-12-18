@@ -10,6 +10,8 @@ from fixture import git_env
 
 DEMO = (
     'docs/release.md',
+    'integrations/studio_demo.py',
+    'integrations/fixture.py',
     'docs/multica.md',
     'examples/swarm-demo/ORCA-BOT.md',
     'examples/swarm-demo/app/intervals.py',
@@ -88,6 +90,8 @@ def package(root, info, binaries):
         if run(bin_dir/command, 'version') != info['version']:
             raise ValueError(f'Unexpected version from {command}')
     subprocess.run([sys.executable, '-B', src/'integrations/smoke.py', bin_dir/'swarmctl'],
+                   cwd=root, env=env, check=True)
+    subprocess.run([sys.executable, '-B', src/'integrations/test_contract.py', bin_dir/'swarmctl'],
                    cwd=root, env=env, check=True)
     launcher = run(sys.executable, '-B', adapter_dir/'orca/install_demo.py',
                    '--root', root/'pilot', '--bin', bin_dir/'swarmctl')

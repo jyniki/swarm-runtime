@@ -18,7 +18,7 @@ def snapshot(root):
 def check_install(exe):
     with tempfile.TemporaryDirectory(prefix='swarm-install-') as tmp:
         root = Path(tmp).resolve()
-        for case in ('nonempty','version','db','evidence','missing','schema'):
+        for case in ('nonempty','version','db','evidence','missing','schema','single','unexpected'):
             d=root/case
             def run(*args):
                 return subprocess.run([exe,*args],env=fixture_env(root,d,8741),cwd=root,timeout=5,capture_output=True)
@@ -26,8 +26,12 @@ def check_install(exe):
                 d.mkdir();(d/'sentinel').write_text('existing data')
             else:
                 assert run('init').returncode==0
-                if case=='version':
-                    p=d/'config.json';c=json.loads(p.read_text());c.pop('format');p.write_text(json.dumps(c))
+                if case in ('version','single','unexpected'):
+                    p=d/'config.json';c=json.loads(p.read_text())
+                    if case=='version':c.pop('format')
+                    if case=='single':c.pop('worker_group')
+                    if case=='unexpected':c['group']='unsupported'
+                    p.write_text(json.dumps(c))
                 elif case=='missing':(d/'state.db').unlink()
                 else:
                     # Corrupt copies of fresh synthetic fixtures only. Never open user databases.

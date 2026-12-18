@@ -26,7 +26,7 @@ def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent):
         )
         config = dict(
             workspace=workspace, project=project, agent=agent, server=url, multica=multica,
-            runtime_grant=str(pathlib.Path(env["SWARM_HOME"]) / "studio.json"),
+            runtime_grant=str(pathlib.Path(env["SWARM_HOME"]) / "multica.json"),
             goals={issue: approval}, write_receipts=True,
         )
         (sandbox / "adapter.json").write_text(json.dumps(config))
@@ -55,6 +55,7 @@ def exercise_multica(exe, sandbox, mc, multica, url, workspace, project, agent):
         assert len(runs) == 1
         rid = runs[0]["id"]
         run = ctl("inspect", rid)
+        assert run["request"]["source"] == "multica"
         assert run["request"]["goal"] == title and run["request"]["base"] == base
         assert run["goal"]["verified"] and not run["goal"]["accepted"]
         receipt = (f"[swarm-goal:v2] run={rid} revision={run['revision']} "
