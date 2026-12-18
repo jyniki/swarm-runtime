@@ -205,6 +205,9 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		if !r.checksMatch(en.c) || r.Goal == nil || r.State != "ready" || !r.Goal.Verified || r.Goal.Accepted || cmd.Value == "" || cmd.Value != r.Goal.DeliveryHash {
 			return errors.New("unverified or outdated delivery")
 		}
+		if e := r.validateAcceptance(); e != nil {
+			return e
+		}
 		if err := checkProject(ctx, en.c, r); err != nil {
 			return err
 		}

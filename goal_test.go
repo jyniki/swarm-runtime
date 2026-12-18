@@ -279,3 +279,24 @@ func TestGoalCheckPolicyDrift(t *testing.T) {
 		t.Fatal("resumed under changed checks")
 	}
 }
+
+func TestGoalWorkerRetryPreservesSiblingAndRejectsStaleEvidence(t *testing.T) {
+	c, q := goalDemo(t)
+	c.Actions["flaky"] = []string{"sh", "-c", `if ! test -f "$1"; then touch "$1"; exit 3; fi; printf first > a`, "test", filepath.Join(home(), "worker-once")}
+	q.Tasks[0].Action = "flaky"
+	en := start(t, c)
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	r = waitFor(t, en, r.ID, "ready")
+	counts := map[string]int{}
+	for _, a := range r.Attempts {
+		counts[a.Task]++
+	}
+	if counts["b"] != 1 || counts["a"] != 2 || counts["@integration"] != 1 || r.Goal.Repairs != 1 || r.Revision != 1 {
+		t.Fatal("retry did not preserve independent work", counts)
+	}
+	r.Goal.Evidence[0].Hash = digest([]byte("stale"))
+	if err = r.validateAcceptance(); err == nil {
+		t.Fatal("accepted stale evidence")
+	}
+}
