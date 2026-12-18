@@ -3,6 +3,7 @@
 import json
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 from install_demo import install
 
@@ -51,3 +52,56 @@ with tempfile.TemporaryDirectory() as tmp:
         fail_closed()
         marker.unlink();marker.symlink_to(root/'state/config.json');fail_closed()
         print('PASS: unreachable shared coordinator, malformed port and symlink never start a standalone run')
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)/'native'
+    launcher = install(root, Path(__file__).resolve().parents[2]/'bin/swarmctl')
+    host = root/'orca-fixture'
+    host.write_text("""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+assert sys.argv[1] == 'bot' and sys.argv[3:] == ['--environment', 'local', '--json']
+print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
+""")
+    host.chmod(0o700)
+    bot, a, b = (str(uuid.uuid4()) for _ in range(3))
+    def context(*ids, owner=bot, closed=False):
+        rows = [dict(self=True, id=i, closed=closed, title='same title') for i in ids]
+        rows.append(dict(self=False, id=a, closed=False, home=True))
+        (root/'chats.json').write_text(json.dumps(dict(ok=True, result=dict(bot='demo',chats=rows))))
+        (root/'list.json').write_text(json.dumps(dict(ok=True, result=dict(bots=[dict(id=owner,name='demo')]))))
+
+    with subprocess.Popen([launcher, '--native-bot', bot, '--orca-cli', host],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        def native(method, **params):
+            proc.stdin.write(json.dumps(dict(jsonrpc='2.0', id=1, method=method, params=params))+'\n')
+            proc.stdin.flush()
+            return json.loads(proc.stdout.readline())['result']
+
+        def tool(name, **args):
+            return native('tools/call', name=name, arguments=args)
+
+        try:
+            assert 'Orca' in native('initialize')['instructions']
+            for t in native('tools/list')['tools']:
+                assert 'conversation' not in t['inputSchema']['properties']
+                assert not t['inputSchema']['required']
+            context(a)
+            assert tool('demo_start',conversation=b)['isError']
+            first = json.loads(tool('demo_start')['content'][0]['text'])
+            context(b)
+            assert tool('demo_status')['isError']
+            second = json.loads(tool('demo_start')['content'][0]['text'])
+            assert first['verified'] and second['verified'] and first['run_id'] != second['run_id']
+            for ids, kw in [((),{}), ((a,b),{}), ((a,),dict(closed=True)), ((a,),dict(owner=b))]:
+                context(*ids, **kw)
+                for op in ('demo_start','demo_status'):
+                    assert tool(op)['isError']
+            context(a)
+            assert json.loads(tool('demo_start')['content'][0]['text'])['run_id']==first['run_id']
+            assert len(list((root/'state/runs').iterdir()))==2
+            print('PASS: simulated Orca self chat switched on one stdio connection; no stale, closed, ambiguous or wrong-bot binding')
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=10)

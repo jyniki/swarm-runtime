@@ -96,7 +96,7 @@ func serveMCP(ctx context.Context, scope *demoMCP) error {
 			}
 			info := object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "swarm", "version": Version}}
 			if scope != nil {
-				info["instructions"] = demoInstructions
+				info["instructions"] = scope.instructions()
 			}
 			res["result"] = info
 		case "ping":

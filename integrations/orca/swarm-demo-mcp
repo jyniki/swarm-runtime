@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Orca stdio bridge for an isolated Swarm pilot. No user checkout or shared daemon."""
+"""Orca stdio bridge for an isolated Swarm pilot."""
+import argparse
 import fcntl
 import json
 import os
@@ -9,7 +10,15 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
+
+parser = argparse.ArgumentParser(allow_abbrev=False)
+parser.add_argument('--native-bot', type=uuid.UUID, help='Pin the local Orca bot UUID; require current chat')
+parser.add_argument('--orca-cli', type=Path, default=Path('/usr/local/bin/orca'))
+options = parser.parse_args()
+if not options.orca_cli.is_absolute():
+    parser.error('expected an absolute Orca CLI path')
 
 os.umask(0o077)
 root = Path(__file__).resolve().parent
@@ -23,8 +32,30 @@ def cli(*args, data=None):
     return subprocess.run([ctl,*args], env=env, cwd=repo, input=data, capture_output=True,
                           text=True, timeout=35, check=True).stdout
 
+def current_chat():
+    # Keep Orca's own context only in its CLI. Never forward chat text or
+    # Orca's environment to Swarm, and never guess from title or recency.
+    def read(action):
+        p = subprocess.run([options.orca_cli, 'bot', action, '--environment', 'local', '--json'],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+        out = json.loads(p.stdout)
+        if out['ok'] is not True:
+            raise ValueError('missing bot context')
+        return out['result']
+    host = read('chats')
+    chat, = [c for c in host['chats'] if c.get('self') is True]
+    if chat['closed'] is not False or not host['bot']:
+        raise ValueError('inactive chat')
+    bot, = [b for b in read('list')['bots'] if b['name'] == host['bot']]
+    if uuid.UUID(bot['id']) != options.native_bot:
+        raise ValueError('unexpected bot')
+    return str(uuid.UUID(chat['id']))
+
 def forward(text):
-    return cli('demo-mcp','orca','local-swarm-bot',data=text.rstrip('\r\n')+'\n')
+    args = ['demo-mcp','orca','local-swarm-bot']
+    if options.native_bot:
+        args = ['demo-mcp','orca','orca-'+str(options.native_bot),'--host-chat']
+    return cli(*args,data=text.rstrip('\r\n')+'\n')
 
 def shared_addr():
     # Only the test coordinator in this installation may opt in. No URL,
@@ -43,9 +74,16 @@ def shared_addr():
         return '127.0.0.1:'+port
 
 def handle(text):
+    env.pop('SWARM_DEMO_HOST_CHAT', None)
     req = json.loads(text)
     if req.get('method')!='tools/call':
         return forward(text)
+    if options.native_bot:
+        try:
+            env['SWARM_DEMO_HOST_CHAT'] = current_chat()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+            # Let the scoped CLI return a tool error without starting a runtime.
+            return forward(text)
     with (root/'call.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         shared=shared_addr()

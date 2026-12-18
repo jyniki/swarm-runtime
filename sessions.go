@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -229,14 +230,28 @@ func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
 
 // Scoped clients can only submit the built-in test or read their session.
 // Cross-workbench attach/cancel require an explicit local operator command.
-type demoMCP struct{ source, environment string }
+type demoMCP struct {
+	source, environment string
+	hostBound           bool
+}
 
-const demoInstructions = "Swarm Demo 仅支持合成测试。用户问进度、状态、结果或验收时，先发现并调用 demo_status；仅明确要求启动时使用 demo_start。沿用本聊天的 conversation，未知时请先确认代号。查询失败不能用启动替代。"
+func (d demoMCP) instructions() string {
+	const base = "Swarm Demo 仅支持合成测试。用户问进度、状态、结果或验收时，先发现并调用 demo_status；仅明确要求启动时使用 demo_start。查询失败不能用启动替代。"
+	if d.hostBound {
+		return base + "当前聊天由 Orca 宿主绑定，无需提供代号；无法识别时停止。"
+	}
+	return base + "沿用本聊天的 conversation，未知时请先确认代号。"
+}
 
 func (d demoMCP) tools() []object {
 	conversation := object{"type": "string", "minLength": 1, "maxLength": 512, "description": "本聊天的稳定代号，同一聊天续用，不能用标题猜测。"}
 	schema := func(props object) object {
-		return object{"type": "object", "properties": props, "required": []string{"conversation"}, "additionalProperties": false}
+		required := []string{"conversation"}
+		if d.hostBound {
+			delete(props, "conversation")
+			required = []string{}
+		}
+		return object{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 	}
 	return []object{
 		{"name": "demo_start", "title": "启动 Swarm Demo", "description": "Start the fixed offline test or reuse its Run. 仅在明确要求启动或重复提交时调用；查询进度请用 demo_status。", "annotations": object{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}, "inputSchema": schema(object{"conversation": conversation})},
@@ -248,6 +263,15 @@ func (d demoMCP) tool(ctx context.Context, name string, a map[string]string) ([]
 		return nil, errors.New("tool not available in demo scope")
 	}
 	s := SessionRequest{Source: d.source, Environment: d.environment, Conversation: a["conversation"], Op: strings.TrimPrefix(name, "demo_")}
+	if d.hostBound {
+		if _, override := a["conversation"]; override {
+			return nil, errors.New("host controls the conversation")
+		}
+		s.Conversation = os.Getenv("SWARM_DEMO_HOST_CHAT")
+		if !safeID.MatchString(s.Conversation) {
+			return nil, errors.New("no current Orca chat; cannot bind automatically")
+		}
+	}
 	for k, v := range a {
 		if k == "after" && name == "demo_status" {
 			n, e := strconv.ParseInt(v, 10, 64)
@@ -268,8 +292,11 @@ func demoCLI(ctx context.Context, args []string) error {
 	if len(args) < 3 {
 		return errors.New("demo-session SOURCE ENVIRONMENT CONVERSATION OP [RUN_ID|CURSOR] or demo-mcp SOURCE ENVIRONMENT")
 	}
-	if args[0] == "demo-mcp" && len(args) == 3 && one(args[1], "orca", "multica") && safeID.MatchString(args[2]) {
-		return serveMCP(ctx, &demoMCP{args[1], args[2]})
+	if args[0] == "demo-mcp" && one(args[1], "orca", "multica") && safeID.MatchString(args[2]) {
+		bound := len(args) == 4 && args[1] == "orca" && args[3] == "--host-chat"
+		if len(args) == 3 || bound {
+			return serveMCP(ctx, &demoMCP{source: args[1], environment: args[2], hostBound: bound})
+		}
 	}
 	if args[0] != "demo-session" || len(args) < 5 || len(args) > 7 {
 		return errors.New("invalid demo command")
