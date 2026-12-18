@@ -1,0 +1,363 @@
+"""Run actual Codex + Jcode + Magpie, with all model traffic confined to synthetic loopback endpoints."""
+
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from benchmark import command, env_for, service
+from route_fixture import MODELS
+
+WORK = {
+    "intervals": """def normalize(data):
+    out = []
+    for a, b in sorted(data):
+        if a >= b:
+            raise ValueError('empty')
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
+""",
+    "serialize": """def serialize(data):
+    return ','.join(f'{a}:{b}' for a, b in data)
+""",
+}
+CHECK = """from intervals import normalize
+from serialize import serialize
+assert normalize([]) == []
+assert serialize([]) == ''
+assert serialize(normalize([(5, 8), (2, 3), (1, 2), (6, 9)])) == '1:3,5:9'
+print('verified')
+"""
+
+
+class Upstream(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        model = req["model"]
+        text = json.dumps(req.get("messages", req.get("input")))
+        call = dict(
+            model=model,
+            path=self.path,
+            effort=req.get("reasoning_effort", req.get("reasoning", {}).get("effort")),
+        )
+        self.server.records.append(call)
+        rid = "demo-" + uuid.uuid4().hex
+        if model == "jev-latest":
+            # Deterministic classifier: each independent task uses a different difficulty.
+            content = "4" if "intervals-task" in text else "1"
+            call["classification"] = content
+        elif model == "gpt-6.3-astra":
+            review = "Review the actual integrated patch" in text
+            tasks = (
+                []
+                if review
+                else [
+                    dict(
+                        id=name,
+                        goal=name + "-task",
+                        acceptance="verified",
+                        write=[name + ".py"],
+                        depends=[],
+                        node="auto",
+                        action="jcode",
+                    )
+                    for name in WORK
+                ]
+            )
+            content = json.dumps(
+                dict(
+                    accepted=True,
+                    reason="checks passed" if review else "independent tasks",
+                    tasks=tasks,
+                    selections={},
+                )
+            )
+            call["phase"] = "review" if review else "plan"
+        elif model == "deepseek-flash":
+            name = next(n for n in WORK if n + "-task" in text)
+            done = any(m["role"] == "tool" for m in req["messages"])
+            call.update(task=name, done=done)
+            if not done:
+                self.server.barrier.wait(timeout=15)
+            content = "done"
+        else:
+            self.send_error(403)
+            return
+        self.send_response(200)
+        if req.get("stream"):
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if self.path == "/v1/responses":
+                item = dict(
+                    type="message",
+                    role="assistant",
+                    id="msg-" + rid,
+                    status="completed",
+                    content=[dict(type="output_text", text=content, annotations=[])],
+                )
+                response = dict(
+                    id=rid,
+                    model=model,
+                    object="response",
+                    status="in_progress",
+                    created_at=int(time.time()),
+                    output=[],
+                )
+                for i, (kind, data) in enumerate(
+                    [
+                        ("response.created", dict(response=response)),
+                        ("response.output_item.added", dict(output_index=0, item={**item, "content": []})),
+                        (
+                            "response.output_text.delta",
+                            dict(item_id=item["id"], output_index=0, content_index=0, delta=content),
+                        ),
+                        ("response.output_item.done", dict(output_index=0, item=item)),
+                        (
+                            "response.completed",
+                            dict(response={**response, "output": [item], "status": "completed"}),
+                        ),
+                    ]
+                ):
+                    self.wfile.write(
+                        (
+                            "event: "
+                            + kind
+                            + "\ndata: "
+                            + json.dumps(dict(type=kind, sequence_number=i, **data))
+                            + "\n\n"
+                        ).encode()
+                    )
+                return
+            delta = {"role": "assistant", "content": content}
+            if model == "deepseek-flash" and not done:
+                args = json.dumps(dict(file_path=name + ".py", content=WORK[name], intent="implement task"))
+                delta = {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_" + name,
+                            "type": "function",
+                            "function": {"name": "write", "arguments": args},
+                        }
+                    ],
+                }
+            for d, reason in [(delta, None), ({}, "tool_calls" if delta.get("tool_calls") else "stop")]:
+                chunk = dict(
+                    id=rid,
+                    model=model,
+                    created=int(time.time()),
+                    object="chat.completion.chunk",
+                    choices=[dict(index=0, delta=d, finish_reason=reason)],
+                )
+                self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            chunk = dict(
+                id=rid,
+                object="chat.completion",
+                model=model,
+                created=int(time.time()),
+                choices=[
+                    dict(index=0, message=dict(role="assistant", content=content), finish_reason="stop")
+                ],
+            )
+            self.wfile.write(json.dumps(chunk).encode())
+
+
+def submit(ctl, env, root, studio_dir):
+    if studio_dir:
+        swift_env = dict(
+            PATH=os.environ["PATH"],
+            SWARM_HOME=env["SWARM_HOME"],
+            STUDIO_TEST_ADDRESS=env["SWARM_ADDR"],
+            STUDIO_TEST_MODE="modelchain",
+            HOME=str(root),
+            LANG="en_US.UTF-8",
+        )
+        for key in ("TMPDIR", "USER", "DEVELOPER_DIR", "SDKROOT"):
+            if key in os.environ:
+                swift_env[key] = os.environ[key]
+        subprocess.run(
+            ["swift", "test", "--filter", "BridgeTests"],
+            cwd=studio_dir,
+            env=swift_env,
+            check=True,
+            timeout=160,
+        )
+        return ctl("list")[0]["id"]
+    else:
+        return ctl(
+            "run",
+            "--project",
+            "demo",
+            "--mode",
+            "local",
+            "--checks",
+            "verify",
+            "--key",
+            "synthetic",
+            "区间规范化与序列化",
+        )["id"]
+
+
+def verify(ctl, cmd, root, rid, check, studio_dir, calls):
+    run = ctl("wait", rid, "120")
+    assert run["state"] == "ready" and run["request"]["checks"] == ["verify"]
+    assert run["goal"]["autonomy"] == "L3" and run["goal"]["verified"]
+    assert run["goal"].get("accepted", False) == bool(studio_dir)
+    assert run["request"]["commander"] == "codex"
+    assert len(ctl("list")) == 1
+    assert [a["kind"] for a in run["attempts"]] == ["plan", "worker", "worker", "integration", "review"]
+    assert all(a["status"] == "done" for a in run["attempts"])
+    assert not cmd("git", "status", "--porcelain")
+    work = Path(run["delivery"])
+    assert work.is_relative_to(root / "trees")
+    assert cmd(sys.executable, "-B", work / "verify.py").strip() == "verified"
+    patch = cmd(
+        "git", "-C", work, "diff", "--cached", "--binary", "--no-renames", "--full-index", "HEAD", "--"
+    )
+    assert hashlib.sha256(patch.encode()).hexdigest() == run["goal"]["delivery_hash"]
+    report = ctl("evidence", rid)
+    assert report["configured_checks_passed"] and len(report["calls"]) == 6
+    for row in report["calls"]:
+        assert row["policy_fingerprint"] == check["routing"]["policy_fingerprint"]
+        assert row["sent_model"] == MODELS[row["requested_model"]]
+        assert row["served_model"] == row["sent_model"].split("/")[1]
+        assert row["http_status"] == 200 and row["sent_effort"] != "unknown"
+        assert row["effective_effort"] == "unknown" and row["reported_usd"] is None
+    classify = [r for r in calls if r["model"] == "jev-latest"]
+    assert len(classify) == 4, classify
+    controller = [r for r in calls if r["model"] == "gpt-6.3-astra"]
+    assert [r["phase"] for r in controller] == ["plan", "review"]
+    assert [r["effort"] for r in controller] == ["low", "xhigh"]
+    for name, level in [("intervals", "max"), ("serialize", "low")]:
+        worker = [(r["done"], r["effort"]) for r in calls if r.get("task") == name]
+        assert worker == [(False, level), (True, level)], worker
+    assert sorted(r["sent_effort"] for r in report["calls"]) == sorted(
+        r["effort"] for r in calls if r["model"] != "jev-latest"
+    )
+    print(
+        json.dumps(
+            dict(
+                status="PASS",
+                models="synthetic",
+                entry="Studio bridge" if studio_dir else "CLI",
+                gateway=check["routing"]["magpie_cli_version"],
+                runs=1,
+                workers=2,
+                integrations=1,
+                turns=len(classify),
+                generation_requests=len(report["calls"]),
+                delivery_hash=run["goal"]["delivery_hash"],
+                observed=calls,
+            )
+        )
+    )
+
+
+def exercise(exe, studio_dir):
+    with (
+        tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server,
+    ):
+        root = Path(tmp).resolve()
+        env = env_for(root)
+        repo = root / "demo"
+        repo.mkdir()
+        server.records = []
+        server.barrier = threading.Barrier(2)
+
+        def cmd(*args):
+            return command(list(args), env, repo, timeout=140)
+
+        def ctl(*args):
+            return json.loads(cmd(exe, *args))
+
+        def mag(*args):
+            return cmd("magpie", *args)
+
+        if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
+            raise RuntimeError("Magpie isolation check failed")
+        for name, model in [
+            ("deepseek", "deepseek-flash"),
+            ("openai", "gpt-6.3-astra"),
+            ("jevgo", "jev-latest"),
+        ]:
+            mag(
+                "provider",
+                "add",
+                name,
+                f"url=http://127.0.0.1:{server.server_port}/v1",
+                f"responses=http://127.0.0.1:{server.server_port}/v1",
+                "key=synthetic-" + name,
+                "list=off",
+                "models=" + model,
+            )
+        for group, model in MODELS.items():
+            name = group.split("/")[1]
+            mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
+            mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
+        cmd("git", "init", "-q")
+        (repo / "verify.py").write_text(CHECK)
+        cmd("git", "add", "verify.py")
+        cmd(
+            "git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"
+        )
+        cmd(exe, "init", "--project", repo)
+        cf = root / "state/config.json"
+        cfg = json.loads(cf.read_text())
+        cfg.update(
+            magpie="http://" + env["MAGPIE_ADDR"] + "/v1",
+            workspace="git",
+            worktrees=str(root / "trees"),
+            jcode_tools="write",
+            checks={"verify": [sys.executable, "-B", "verify.py"]},
+            project_checks={"demo": ["verify"]},
+            require_checks=True,
+            max_inference_requests=16,
+            timeout_seconds=50,
+        )
+        cf.write_text(json.dumps(cfg))
+        if studio_dir:
+            cmd(exe, "studio", "grant", "demo", "--control")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with service(["magpie", "serve"], env, root, env["MAGPIE_ADDR"]):
+                check = ctl("route-check")
+                assert check["route_available"]
+                with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
+                    rid = submit(ctl, env, root, studio_dir)
+                    verify(ctl, cmd, root, rid, check, studio_dir, server.records)
+        finally:
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
+    parser.add_argument(
+        "--studio-dir", type=Path, help="Run the Swift Studio BridgeTests instead of CLI submission"
+    )
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Python assertions required")
+    exercise(
+        args.binary.resolve(strict=True), args.studio_dir.resolve(strict=True) if args.studio_dir else None
+    )
