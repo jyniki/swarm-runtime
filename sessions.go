@@ -231,10 +231,16 @@ func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
 // Cross-workbench attach/cancel require an explicit local operator command.
 type demoMCP struct{ source, environment string }
 
+const demoInstructions = "Swarm Demo 仅支持合成测试。用户问进度、状态、结果或验收时，先发现并调用 demo_status；仅明确要求启动时使用 demo_start。沿用本聊天的 conversation，未知时请先确认代号。查询失败不能用启动替代。"
+
 func (d demoMCP) tools() []object {
+	conversation := object{"type": "string", "minLength": 1, "maxLength": 512, "description": "本聊天的稳定代号，同一聊天续用，不能用标题猜测。"}
+	schema := func(props object) object {
+		return object{"type": "object", "properties": props, "required": []string{"conversation"}, "additionalProperties": false}
+	}
 	return []object{
-		{"name": "demo_start", "description": "Start the fixed offline interval test once in this demo chat, or return its existing run. Use the same conversation ID for all turns.", "inputSchema": object{"type": "object", "properties": object{"conversation": object{"type": "string", "minLength": 1}}, "required": []string{"conversation"}, "additionalProperties": false}},
-		{"name": "demo_status", "description": "Check the current demo run. Pass the previous cursor as a decimal string in after to resume events.", "inputSchema": object{"type": "object", "properties": object{"conversation": object{"type": "string", "minLength": 1}, "after": object{"type": "string"}}, "required": []string{"conversation"}, "additionalProperties": false}},
+		{"name": "demo_start", "title": "启动 Swarm Demo", "description": "Start the fixed offline test or reuse its Run. 仅在明确要求启动或重复提交时调用；查询进度请用 demo_status。", "annotations": object{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}, "inputSchema": schema(object{"conversation": conversation})},
+		{"name": "demo_status", "title": "查看 Swarm Demo 进度与验收结果", "description": "Check progress, status and verification of this conversation. 查看进度、状态、Run ID、测试结果、是否完成。只读，不创建任务。查不到绑定时直接报告。", "annotations": object{"readOnlyHint": true, "openWorldHint": false}, "inputSchema": schema(object{"conversation": conversation, "after": object{"type": "string", "pattern": "^[0-9]+$", "description": "可选；上次 cursor 的十进制字符串。首次查询可省略。"}})},
 	}
 }
 func (d demoMCP) tool(ctx context.Context, name string, a map[string]string) ([]byte, error) {

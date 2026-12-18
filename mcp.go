@@ -94,7 +94,11 @@ func serveMCP(ctx context.Context, scope *demoMCP) error {
 			if !one(version, "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") {
 				version = "2025-06-18"
 			}
-			res["result"] = object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "swarm", "version": Version}}
+			info := object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "swarm", "version": Version}}
+			if scope != nil {
+				info["instructions"] = demoInstructions
+			}
+			res["result"] = info
 		case "ping":
 			res["result"] = object{}
 		case "tools/list":

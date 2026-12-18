@@ -17,8 +17,15 @@ def rpc(method,**params):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'pilot'
     launcher=install(root,Path(__file__).resolve().parents[2]/'bin/swarmctl')
-    assert rpc('initialize',protocolVersion='2025-06-18')['serverInfo']['name']=='swarm'
-    assert {x['name'] for x in rpc('tools/list')['tools']}=={'demo_start','demo_status'}
+    init=rpc('initialize',protocolVersion='2025-06-18')
+    assert init['serverInfo']['name']=='swarm' and 'demo_status' in init['instructions']
+    tools={x['name']:x for x in rpc('tools/list')['tools']}
+    assert tools.keys()=={'demo_start','demo_status'}
+    assert tools['demo_status']['annotations']['readOnlyHint'] is True
+    assert tools['demo_start']['annotations']['readOnlyHint'] is False
+    assert '进度' in tools['demo_status']['description']
+    assert rpc('tools/call',name='demo_status',arguments={'conversation':'alpha'})['isError']
+    assert not list((root/'state'/'runs').glob('*'))
     assert rpc('tools/call',name='swarm_run',arguments={'project':'blocked'})['isError']
     ids=set()
     for name in ['demo_start','demo_status','demo_start']:
