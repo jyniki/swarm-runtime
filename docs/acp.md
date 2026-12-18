@@ -35,7 +35,7 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 
 - `swarm acp --demo` 仅适用于隔离的 `demo_sessions=true` 实例，须只登记 `demo`，不配置扫描根和远端。只允许预定义的合成任务。测试服务会自动提供此环境。
 - `swarm acp --project NAME --allow-runs` 是显式授权模式。仅用于受信任的本地 `swarmd`，项目必须已在同一配置显式注册，`demo_sessions` 关闭，cwd 与注册 Git 根匹配。裸 `acp` 启动失败。此模式创建 local Run，可能将上下文发送给已配置的模型，执行已配置的本地 Worker 与项目检查。新建、追加、恢复执行需要宿主回应 `session/request_permission` 中的一次性允许；缺失、拒绝、取消、超时或错误均不派工。这个授权不代替仓库审批、团队权限和系统隔离。要求逐次人工确认时应明确配置 T3 的 `approval-required`，不能假定 CLI 新建线程默认会询问。拒绝路径使用真实宿主，允许后的恢复路径使用模拟回执。
-- 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，`commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。部署参考 `examples/swarm-demo/test_t3.py`。旧版临时 Python ACP 脚本仅作历史参考。
+- 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，`commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。部署参考 `examples/swarm-demo/test_t3.py`。旧版临时 Python ACP 脚本已移除，使用 Go 入口。
 - T3 可能在启动探测时以外部目录执行 `session/new`。这仅返回探测用模型目录，无法发起任务或读取历史。仅支持文本输入，拒绝图片、附件等未声明输入。T3 的首轮宿主包装和工具提示独立剥离；不从工具上下文扫描 Demo 命令。
 
 ## 操作语义
@@ -55,8 +55,17 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 
 会话文件保存在 `SWARM_HOME/acp/` 下，按环境、项目名、真实目录和运行模式分开，单个会话用跨进程锁防止双写。文件包含消息、Run ID、事件游标和待核对请求；不得公开或提交。`session/load` 在回应前重播已有用户和助手消息、计划与工具进度；外部离线期间新增的状态待下一次 `/status` 拉取。ACP 客户端以 300ms 间隔查询游标，按实际事件生成 `session/update`，不透传原始补丁和命令日志。通用模式以 `sessionUpdate=plan`、`tool_call` 和 `tool_call_update` 表示任务计划和尝试进度，Demo 只报告固定验证计划与验收结果。
 
+## 回执和进度续读
+
+- 变更已获回执，但后续查询失败：使用返回的 Run ID 和 `/status` 续查。不要重发目标。只有变更回执本身未知时才用 `/recover`。
+- 通用 ACP 读取运行快照的 `event_cursor`，分页追到这个序号。快照之后产生的事件留到下一轮查询；中途读失败保留上次已保存的游标。旧服务未提供此字段时，按每页最多 256 条续读，读到新事件后再刷新计划，无法保证旧服务的状态与事件来自同一时点。Demo 从隔离会话的 `status` 续读。
+- 尝试恢复时可能只有 `recovered` 事件。ACP 根据当前尝试状态补齐已展示工具的结束通知，重复查询不会重复通知。
+- 通用 MCP 的 `swarm_events` 保持数组返回格式。第一次传 `{"id":"RUN_ID"}`；后续将上一页最后一条 `seq` 作为十进制字符串，例如 `{"id":"RUN_ID","after":"256"}`，读到空数组为止。游标必须来自同一 Run；不同 Run 的事件可以交错，不能用行数推算下一页。
+
 ## 已验证与尚未验证
 
 已在真实隔离 T3 服务中完成上述首轮、续聊和重启验证。`TestACPCancelAndReplay` 用真实协调器和长任务验证 `session/cancel` 可以在运行中抵达，Run 进入 cancelled，重启协议会话后恢复消息，并拒绝跨环境恢复。`TestACPDisconnectOnlyDetaches` 验证断线后后台仍可交付。`TestACPDemoMultipleRuns` 验证多 Run、历史与切换。`TestACPTrustedRecoveryContract` 用模拟 HTTP 验证拒绝权限后零请求、回执丢失后拒绝新操作、恢复时复用原键。
+
+`TestACPAndMCPDemoEventPages` 通过真实协调器验证 257 条新增事件在 ACP 和 MCP 中完整续读。`TestACPConfirmedMutationAndSnapshotBoundary` 用可控 HTTP 响应复现提交成功后首读 503、两页间出现新事件，以及恢复后补发工具终态；全程只提交一次。
 
 未验证真实 T3 权限弹窗、付费模型请求、含多模态附件的会话、跨主机共享 ACP 历史或任意生产工作区。ACP 的本地目录和关联 ID 校验不提供操作系统级租户隔离。

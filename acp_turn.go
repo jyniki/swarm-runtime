@@ -24,8 +24,10 @@ func (s *acpService) say(r *acpRecord, text string) error {
 type acpView struct {
 	SessionView
 
-	Summary string   `json:"summary,omitempty"`
-	Updates []object `json:"-"`
+	Summary  string     `json:"summary,omitempty"`
+	Updates  []object   `json:"-"`
+	Plan     object     `json:"-"`
+	Attempts []*Attempt `json:"-"`
 }
 
 func (s *acpService) demoCall(ctx context.Context, r *acpRecord, op, key, value string) (acpView, error) {
@@ -48,65 +50,6 @@ func (s *acpService) demoCall(ctx context.Context, r *acpRecord, op, key, value 
 		e = json.Unmarshal(b, &v)
 	}
 	return v, e
-}
-func (s *acpService) trustedSnapshot(ctx context.Context, r *acpRecord) (Run, error) {
-	old, e := current(ctx, r.RunID)
-	if e != nil {
-		return Run{}, e
-	}
-	if old.Request.Source != "t3" || old.Request.Reference != s.environment+":"+r.ID || old.Request.Project != s.project || old.Path != s.root || old.ID != r.RunID {
-		return Run{}, errors.New("ACP binding mismatch")
-	}
-	return old, nil
-}
-func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error) {
-	if s.demo {
-		return s.demoCall(ctx, r, "status", "", "")
-	}
-	if r.RunID == "" {
-		return acpView{}, errors.New("no active run")
-	}
-	row, e := s.trustedSnapshot(ctx, r)
-	if e != nil {
-		return acpView{}, e
-	}
-	v := acpView{SessionView: SessionView{ID: row.ID, State: row.State, Phase: row.Phase, Revision: row.Revision, Cursor: r.Cursor}, Summary: trim(row.Summary, 4000)}
-	if row.State == "blocked" {
-		v.Summary = trim(row.Reason, 500)
-	}
-	b, e := call(ctx, fmt.Sprintf("runs/%s/events?after=%d", row.ID, r.Cursor), nil, "")
-	if e != nil {
-		return v, e
-	}
-	var events []struct {
-		Seq  int64
-		Type string
-		Data json.RawMessage
-	}
-	if e = json.Unmarshal(b, &events); e != nil {
-		return v, e
-	}
-	for _, ev := range events {
-		if ev.Seq <= v.Cursor {
-			continue
-		}
-		v.Cursor = ev.Seq
-		label := ev.Type
-		if strings.HasPrefix(ev.Type, "attempt.") {
-			var a Attempt
-			if json.Unmarshal(ev.Data, &a) == nil && a.Task != "" {
-				label += " " + a.Task + " @ " + a.Node
-				if u := acpAttemptUpdate(a, ev.Type); u != nil {
-					v.Updates = append(v.Updates, u)
-				}
-			}
-		}
-		v.Events = append(v.Events, fmt.Sprintf("%d:%s", ev.Seq, label))
-	}
-	if len(row.Tasks) > 0 && len(v.Events) > 0 {
-		v.Updates = append(v.Updates, acpTaskUpdates(row))
-	}
-	return v, nil
 }
 func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) {
 	p := r.Pending
@@ -139,7 +82,7 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 		if row.Request.Project != s.project || row.Path != s.root || row.Request.Source != "t3" || row.Request.Reference != s.environment+":"+r.ID {
 			return v, errors.New("runtime response does not match ACP origin")
 		}
-		v.ID = row.ID
+		v.ID, v.State = row.ID, row.State
 	}
 	if !acpID.MatchString(v.ID) {
 		return v, errors.New("malformed run receipt")
@@ -151,9 +94,6 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 	r.Pending = nil
 	if e := s.save(r); e != nil {
 		return v, e
-	}
-	if !s.demo {
-		return s.snapshot(ctx, r)
 	}
 	return v, nil
 }
@@ -242,26 +182,32 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 		}
 		return "end_turn", s.say(r, string(jsonBytes(v.History)))
 	}
-	var v acpView
-	if p.Op == "status" {
-		v, e = s.snapshot(parent, r)
-	} else {
+	if p.Op != "status" {
 		// Journal before crossing the process boundary. A lost response is
 		// recoverable by replaying the *same* request, never by resubmission.
 		r.Pending = p
 		if e = s.save(r); e != nil {
 			return "", e
 		}
-		v, e = s.submit(parent, r)
+		_, e = s.submit(parent, r)
 		if e != nil && strings.HasPrefix(e.Error(), "HTTP 409:") {
 			r.Pending = nil
 			if err := s.save(r); err != nil {
 				return "", err
 			}
 		}
+		if e != nil {
+			return "", e
+		}
 	}
+	// The receipt and its Run ID are durable before any follow-up reads.
+	// Losing a progress query is not a reason to retry a confirmed mutation.
+	v, e := s.snapshot(parent, r)
 	if e != nil {
-		return "", e
+		if p.Op == "status" {
+			return "", e
+		}
+		return "end_turn", s.progressUnavailable(r)
 	}
 	if e = s.say(r, fmt.Sprintf("Swarm run=%s", v.ID)); e != nil {
 		return "", e
@@ -318,8 +264,12 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 		case <-tick.C:
 			v, e = s.snapshot(parent, r)
 			if e != nil {
-				return "", e
+				return "end_turn", s.progressUnavailable(r)
 			}
 		}
 	}
+}
+
+func (s *acpService) progressUnavailable(r *acpRecord) error {
+	return s.say(r, fmt.Sprintf("Swarm run=%s confirmed. Progress unavailable. Use /status; do not resubmit.", r.RunID))
 }

@@ -220,6 +220,9 @@ type acpRecord struct {
 	Cursor  int64       `json:"cursor"`
 	History []object    `json:"history"`
 	Pending *acpPending `json:"pending,omitempty"`
+	// Derived from History so pre-upgrade transcripts need no migration.
+	toolStatus map[string]string
+	planDigest string
 }
 type acpPending struct {
 	Key      string `json:"key"`

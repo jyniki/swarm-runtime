@@ -25,7 +25,12 @@ func toolList() []object {
 				props[k] = object{"type": "string"}
 			}
 		}
-		list = append(list, object{"name": "swarm_" + name, "description": "Swarm " + name + ". Use stable key per mutating request; reuse on retries. Use inspect for run state.", "inputSchema": object{"type": "object", "properties": props, "required": req, "additionalProperties": false}})
+		description := "Swarm " + name + ". Use stable key per mutating request; reuse on retries. Use inspect for run state."
+		if name == "events" {
+			props["after"] = object{"type": "string", "pattern": "^[0-9]+$"}
+			description = "Read one page of Swarm events. Pass the last seq as a decimal string in after for the same Run until the page is empty."
+		}
+		list = append(list, object{"name": "swarm_" + name, "description": description, "inputSchema": object{"type": "object", "properties": props, "required": req, "additionalProperties": false}})
 	}
 	return list
 }
@@ -51,7 +56,16 @@ func tool(ctx context.Context, name string, a map[string]string) ([]byte, error)
 		return call(ctx, "runs", Request{Goal: a["goal"], Project: a["project"], Acceptance: a["acceptance"], Base: a["base"], Mode: a["mode"], Commander: a["commander"], Source: a["source"], Reference: a["ref"]}, a["key"])
 	case "inspect":
 		return call(ctx, "runs/"+id, nil, "")
-	case "artifacts", "events":
+	case "events":
+		path := "runs/" + id + "/events"
+		if raw, ok := a["after"]; ok {
+			if _, err := parseCursor(raw); err != nil {
+				return nil, err
+			}
+			path += "?after=" + raw
+		}
+		return call(ctx, path, nil, "")
+	case "artifacts":
 		return call(ctx, "runs/"+id+"/"+op, nil, "")
 	}
 	cmd := Command{Op: op, Value: a["value"], Source: a["source"], Reference: a["ref"]}
