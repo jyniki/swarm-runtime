@@ -4,15 +4,21 @@
 
 ### 策略与运行记录
 
-本分支只增加证据读取，不修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。当前计划见 [ROADMAP](ROADMAP.md)。
+Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。当前计划见 [ROADMAP](ROADMAP.md)，实现边界和待处理问题见[架构审查](docs/architecture-review.md)。
 
-## 当前这台 Mac
+## 安装与实例
 
-已安装 `~/.local/bin/swarmctl` 及同目录 `swarmd`、`swarm-mcp` 两个入口。配置在 `~/.local/share/swarm/config.json`；首装带有本地隔离路由，未注册真实项目、未启用系统自启。`swarmctl doctor` 看基础环境；`swarmctl route-check` 会启动并销毁临时策略网关，检查实际配置的路由。主网关没有 `swarm-auto` 时，前者的 `route_available` 可能为 false，以后者为准。
+`make install` 默认在 `~/.local/bin` 生成 `swarmctl` 及 `swarm`、`swarmd`、`swarm-mcp` 入口，首次初始化后的配置默认在 `~/.local/share/swarm/config.json`。用 `swarmctl version` 核对当前命令；源码分支和已安装的版本可能不同。`swarmctl doctor` 看基础环境；`swarmctl route-check` 会启动并销毁临时策略网关，检查实际配置的路由。主网关没有 `swarm-auto` 时，前者的 `route_available` 可能为 false，以后者为准。
 
 ### 不使用模型的验收
 
-在源码目录执行 `python3 integrations/smoke.py`。它创建临时仓库和数据库，跑完 CLI、HTTP、SSE、MCP、重启与去重后清理，不访问你的项目。`python3 integrations/load.py` 测试 2/4/8/16/32 路固定命令写入。`python3 integrations/live.py --execute --transfer` 使用真实账号与模型，在合成仓库中验证 Codex 规划、Jcode 写入、Claude Code 接管和集成检查，保留独立测试目录和 Git 工作区。涉及实际模型用量。
+在源码根目录先运行 `make build`。`python3 -B integrations/smoke.py` 在临时仓库和数据库中验证 CLI、HTTP、SSE、MCP、重启与去重，结束后清理。`python3 -B integrations/load.py` 测试 2/4/8/16/32 路固定命令写入。两者默认都用本仓库的 `bin/swarmctl`，可传第一个位置参数指定其他构建。脚本使用临时 HOME 和独立 Git 环境。
+
+`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。用 `make release-check PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=/new/directory` 检查升级和离线恢复，需要已缓存的 Go 依赖及支持 Demo、尚无 `session_history` 的旧构建。干净仓库从固定提交导出源码；工作区有改动或使用无 `.git` 的源码包时，只做本地预检，`local-check.json` 标为 `preflight_only=true`。详见[可靠性与回退](docs/reliability.md)。
+
+### 使用真实模型的可选验收
+
+`python3 -B integrations/live.py --execute --transfer` 使用已有模型账号，在合成仓库中验证 Codex 规划、Jcode 写入、Claude Code 接管和集成检查，保留独立测试目录和 Git 工作区。会产生实际模型用量，默认使用本仓库的 `bin/swarmctl`，可用 `--bin` 指定其他构建。
 
 ### 用自己的仓库执行
 
