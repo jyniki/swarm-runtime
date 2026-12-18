@@ -8,7 +8,6 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -103,30 +102,37 @@ func (s *Store) replay(key, hash string) (*Run, error) {
 	}
 	return s.get(id)
 }
-func (s *Store) save(r *Run, kind string, data any, key, fp, source, ref string) error {
+
+type sessionBinding struct{ op, event string }
+
+type change struct {
+	key, fingerprint string
+	source, ref      string
+	binding          *sessionBinding
+}
+
+func (s *Store) save(r *Run, kind string, data any, c change) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
 	r.Updated = now()
-	if key != "" {
-		if _, e = tx.Exec("INSERT INTO commands VALUES(?,?,?)", key, fp, r.ID); e != nil {
+	if c.key != "" {
+		if _, e = tx.Exec("INSERT INTO commands VALUES(?,?,?)", c.key, c.fingerprint, r.ID); e != nil {
 			return e
 		}
 	}
-	if source != "" && ref != "" {
+	source, ref := c.source, c.ref
+	if binding := c.binding; binding != nil {
+		if !one(binding.op, "start", "new") || source == "" || ref == "" || (binding.op == "new") != (binding.event != "") {
+			return errors.New("invalid creation binding")
+		}
+		if e = bindTx(tx, ref, source, r.ID, binding.op, binding.event); e != nil {
+			return e
+		}
+	} else if source != "" && ref != "" {
 		if _, e = tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, r.ID); e != nil {
-			return e
-		}
-	}
-	if strings.HasPrefix(key, "session:start:") || strings.HasPrefix(key, "session:new:") {
-		op, event := "start", ""
-		if strings.HasPrefix(key, "session:new:") {
-			op = "new"
-			event = strings.TrimPrefix(key, "session:new:"+ref+":")
-		}
-		if e = bindTx(tx, ref, source, r.ID, op, event); e != nil {
 			return e
 		}
 	}
@@ -138,7 +144,7 @@ func (s *Store) save(r *Run, kind string, data any, key, fp, source, ref string)
 	}
 	return tx.Commit()
 }
-func (s *Store) record(r *Run, k string, d any) error { return s.save(r, k, d, "", "", "", "") }
+func (s *Store) record(r *Run, k string, d any) error { return s.save(r, k, d, change{}) }
 
 // Sequence numbers are global. A different run's cursor can silently hide
 // events, even if it is below this run's current high-water mark.
@@ -175,4 +181,38 @@ func (s *Store) events(id string, after int64) ([]Event, error) {
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// Read both values in one SQLite snapshot so a client can drain a finite
+// event range without advancing its cursor past the state it rendered.
+type runSnapshot struct {
+	*Run
+	EventCursor int64 `json:"event_cursor"`
+}
+
+func (s *Store) snapshot(id string) (runSnapshot, error) {
+	var b []byte
+	var row runSnapshot
+	err := s.db.QueryRow(`SELECT body, COALESCE((SELECT MAX(seq) FROM events WHERE run=runs.id),0) FROM runs WHERE id=?`, id).Scan(&b, &row.EventCursor)
+	if err != nil {
+		return row, err
+	}
+	err = json.Unmarshal(b, &row.Run)
+	return row, err
+}
+func (s *Store) listRuns(source, ref string) ([]map[string]string, error) {
+	rows, e := s.db.Query(`SELECT id,state,updated,json_extract(CAST(body AS TEXT),'$.request.project'),json_extract(CAST(body AS TEXT),'$.request.goal') FROM runs WHERE ( ?='' OR id IN (SELECT run FROM links WHERE source=? AND ref=?)) ORDER BY updated DESC LIMIT 500`, source, source, ref)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	list := []map[string]string{}
+	for rows.Next() {
+		var id, state, ts, project, goal string
+		if err := rows.Scan(&id, &state, &ts, &project, &goal); err != nil {
+			return nil, err
+		}
+		list = append(list, map[string]string{"id": id, "state": state, "updated": ts, "project": project, "goal": goal})
+	}
+	return list, rows.Err()
 }

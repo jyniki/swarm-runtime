@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"swarm/internal/plan"
 )
 
 type Decision struct {
@@ -36,7 +38,7 @@ func commander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error
 		return ret, e
 	}
 	rules, _ := g(ctx, r.Path, "show", r.Request.Base+":AGENTS.md")
-	op := map[string]string{"plan": "Return a topologically valid plan for this goal. Use independent tasks when safe. Only Jcode actions, node auto. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Do not modify files yourself.", "review": "Review the actual integrated patch, verification evidence, constraints and goal. Accept only if all acceptance criteria were met. Return an empty tasks array.", "handoff": "Check if the new commander can resume using the following handoff and preserve the goal, limits and permissions. Do not change the plan. Set accepted true only if it can.", "selection": "Choose exactly one successful implementation per candidate group. Return selections as a JSON object mapping group to task id. No other action."}[a.Kind]
+	op := map[string]string{"plan": "Return a topologically valid plan for this goal. Use independent tasks when safe. Only Jcode actions, node auto. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Do not modify files yourself.", "review": "Review the actual integrated patch, verification evidence, constraints and goal. Accept only if all acceptance criteria were met. Return an empty tasks array.", "handoff": "Check if the new commander can resume using the following handoff and preserve the goal, limits and permissions. Do not change the plan. Set accepted true only if it can.", "selection": "Choose exactly one successful implementation per candidate group. Return selections as a JSON object mapping group to task id. Set accepted true only when all choices are valid. No other action."}[a.Kind]
 	snapshot := map[string]any{"run": r, "tree": trim(files, 30000), "guidance": trim(rules, 10000), "remaining_worker_requests": c.MaxRequests - countRequests(r.ID)}
 	var patches []string
 	for _, x := range r.Attempts {
@@ -119,12 +121,10 @@ Return only JSON, no markdown. Format {"accepted":true,"reason":"brief decision 
 		}
 	}
 	if a.Kind == "selection" {
-		ret.Text = string(jsonBytes(d.Selections))
-		for _, t := range r.Tasks {
-			if t.Candidate != "" && r.task(d.Selections[t.Candidate]).Candidate != t.Candidate {
-				return ret, errors.New("missing valid candidate choice")
-			}
+		if e = plan.ValidateSelection(r.Tasks, d.Selections, d.Accepted); e != nil {
+			return ret, e
 		}
+		ret.Text = string(jsonBytes(d.Selections))
 	}
 	return ret, nil
 }

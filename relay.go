@@ -53,17 +53,17 @@ func countRequests(id string) int {
 	}
 	return n
 }
-func reserve(ctx context.Context, id string, max int) error {
+func reserve(ctx context.Context, id string, max, count int) error {
 	unlock, e := lockFile(ctx, filepath.Join(runDir(id), "requests.lock"))
 	if e != nil {
 		return e
 	}
 	defer unlock()
 	n := countRequests(id)
-	if n >= max {
+	if count <= 0 || n < 0 || count > max-n {
 		return errors.New("model request budget exhausted")
 	}
-	return atomicFile(filepath.Join(runDir(id), "requests"), []byte(strconv.Itoa(n+1)))
+	return atomicFile(filepath.Join(runDir(id), "requests"), []byte(strconv.Itoa(n+count)))
 }
 
 type Relay struct {
@@ -119,12 +119,22 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 			http.Error(w, "unapproved model", 400)
 			return
 		}
-		if e = reserve(ctx, r.ID, c.MaxRequests); e != nil {
+		if e = reserve(ctx, r.ID, c.MaxRequests, 1); e != nil {
 			http.Error(w, "budget exhausted", 403)
 			return
 		}
 		row := Route{PolicyFingerprint: policyFingerprint(c), Model: req.Model, Requested: req.Effort, Sent: "unknown", Target: "unknown", Served: "unknown"}
-		defer func() { p.mu.Lock(); defer p.mu.Unlock(); p.rows = append(p.rows, row) }()
+		// A client can finish its turn on [DONE] before the upstream sends
+		// EOF. Publish metadata before forwarding the corresponding bytes.
+		p.mu.Lock()
+		index := len(p.rows)
+		p.rows = append(p.rows, row)
+		p.mu.Unlock()
+		publish := func() {
+			p.mu.Lock()
+			p.rows[index] = row
+			p.mu.Unlock()
+		}
 		up, e := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+"/chat/completions", bytes.NewReader(body))
 		if e != nil {
 			http.Error(w, "invalid gateway", 502)
@@ -148,6 +158,7 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 		defer res.Body.Close()
 		row.Status = res.StatusCode
 		row.Request = res.Header.Get("X-Request-Id")
+		publish()
 		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
 		w.WriteHeader(res.StatusCode)
 		if res.StatusCode != 200 {
@@ -166,6 +177,7 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 					}
 				}
 				if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &o) == nil {
+					before := row
 					if o.ID != "" {
 						row.Response = o.ID
 					}
@@ -174,6 +186,9 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 					}
 					if o.Usage.Tokens > 0 {
 						row.Tokens = o.Usage.Tokens
+					}
+					if row != before {
+						publish()
 					}
 				}
 				if _, e = w.Write(line); e != nil {

@@ -62,25 +62,15 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, r)
 	})
 	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
-		rows, e := en.store.db.Query(`SELECT id,state,updated,json_extract(CAST(body AS TEXT),'$.request.project'),json_extract(CAST(body AS TEXT),'$.request.goal') FROM runs WHERE ( ?='' OR id IN (SELECT run FROM links WHERE source=? AND ref=?)) ORDER BY updated DESC LIMIT 500`, q.URL.Query().Get("source"), q.URL.Query().Get("source"), q.URL.Query().Get("ref"))
+		list, e := en.store.listRuns(q.URL.Query().Get("source"), q.URL.Query().Get("ref"))
 		if e != nil {
 			reject(w, e)
 			return
 		}
-		defer rows.Close()
-		list := []map[string]string{}
-		for rows.Next() {
-			var id, state, ts, project, goal string
-			if e = rows.Scan(&id, &state, &ts, &project, &goal); e != nil {
-				reject(w, e)
-				return
-			}
-			list = append(list, map[string]string{"id": id, "state": state, "updated": ts, "project": project, "goal": goal})
-		}
 		reply(w, 200, list)
 	})
 	m.HandleFunc("GET /v1/runs/{id}", func(w http.ResponseWriter, q *http.Request) {
-		r, e := en.store.get(q.PathValue("id"))
+		r, e := en.store.snapshot(q.PathValue("id"))
 		if e != nil {
 			reject(w, e)
 			return

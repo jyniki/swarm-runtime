@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -67,24 +66,23 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	en.mu.Lock()
 	defer en.mu.Unlock()
 	ref := s.ref()
-	var id string
-	e := en.store.db.QueryRow(`SELECT run FROM sessions WHERE ref=?`, ref).Scan(&id)
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return view, e
+	id, err := en.store.sessionRun(ref)
+	if err != nil {
+		return view, err
 	}
 	if s.Event != "" {
-		var op, previous string
-		err := en.store.db.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, s.Event).Scan(&op, &previous)
-		if err == nil {
+		op, previous, err := en.store.sessionAction(ref, s.Event)
+		if err != nil {
+			return view, err
+		}
+		if previous != "" {
 			if op != s.Op || s.Op == "use" && previous != s.Run {
 				return view, errors.New("event replay with changed action")
 			}
 			// A delayed duplicate must not overwrite the currently selected run.
 			id = previous
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return view, err
 		} else if s.Op == "use" {
-			if e = en.store.bindSession(ref, s.Source, s.Run, "use", s.Event); e != nil {
+			if e := en.store.bindSession(ref, s.Source, s.Run, "use", s.Event); e != nil {
 				return view, e
 			}
 			id = s.Run
@@ -100,16 +98,15 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 				key = "session:new:" + ref + ":" + s.Event
 			}
 			q := Request{Project: "demo", Goal: "Verify synthetic interval union", Commander: "manual", Mode: "local", Source: s.Source, Reference: ref, Tasks: []Task{{ID: "verify", Action: "verify", Goal: "Check against integer oracle"}}, Checks: []string{"verify"}}
-			r, err := en.createLocked(ctx, q, key)
+			r, err := en.createLocked(ctx, q, key, &sessionBinding{op: s.Op, event: s.Event})
 			if err != nil {
 				return view, err
 			}
 			id = r.ID
 			// Restore a pre-upgrade pending binding after a crash.
 			if s.Op == "start" {
-				var known string
-				err = en.store.db.QueryRow("SELECT run FROM sessions WHERE ref=?", ref).Scan(&known)
-				if errors.Is(err, sql.ErrNoRows) {
+				known, err := en.store.sessionRun(ref)
+				if err == nil && known == "" {
 					err = en.store.bindSession(ref, s.Source, id, "start", "")
 				}
 				if err != nil {
@@ -118,9 +115,8 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 			}
 		case "attach":
 			id = s.Run
-			var original string
-			err := en.store.db.QueryRow(`SELECT run FROM commands WHERE key=?`, "session:start:"+ref).Scan(&original)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			original, err := en.store.commandRun("session:start:" + ref)
+			if err != nil {
 				return view, err
 			}
 			if original != "" && original != id {
@@ -161,20 +157,8 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	}
 	view = SessionView{ID: id, State: r.State, Phase: r.Phase, Revision: r.Revision, Cursor: s.After, Events: []string{}}
 	if s.Op == "history" {
-		rows, err := en.store.db.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
+		view.History, err = en.store.sessionHistory(ref)
 		if err != nil {
-			return view, err
-		}
-		for rows.Next() {
-			var h string
-			if err = rows.Scan(&h); err != nil {
-				rows.Close()
-				return view, err
-			}
-			view.History = append(view.History, h)
-		}
-		rows.Close()
-		if err = rows.Err(); err != nil {
 			return view, err
 		}
 	}
@@ -192,45 +176,6 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 }
 func isDemoRun(r *Run) bool {
 	return r != nil && r.Request.Project == "demo" && r.Request.Commander == "manual" && r.Request.Mode == "local" && len(r.Tasks) == 1 && r.Tasks[0].Action == "verify" && r.Tasks[0].ID == "verify" && len(r.Tasks[0].Write) == 0 && one("verify", r.Request.Checks...)
-}
-func (s *Store) bindSession(ref, source, id, op, event string) error {
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if e = bindTx(tx, ref, source, id, op, event); e != nil {
-		return e
-	}
-	return tx.Commit()
-}
-func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
-	if op == "use" {
-		var owned string
-		if err := tx.QueryRow("SELECT run FROM session_history WHERE ref=? AND run=?", ref, id).Scan(&owned); err != nil {
-			return errors.New("run not associated with this session")
-		}
-	}
-	query := "INSERT INTO sessions(ref,run) VALUES(?,?)"
-	if one(op, "new", "use") {
-		query += " ON CONFLICT(ref) DO UPDATE SET run=excluded.run"
-	}
-	if _, e := tx.Exec(query, ref, id); e != nil {
-		return e
-	}
-	if _, e := tx.Exec("INSERT OR IGNORE INTO session_history(ref,run) VALUES(?,?)", ref, id); e != nil {
-		return e
-	}
-	if event != "" {
-		if _, e := tx.Exec("INSERT INTO session_actions VALUES(?,?,?,?)", ref, event, op, id); e != nil {
-			return e
-		}
-	}
-	if _, e := tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, id); e != nil {
-		return e
-	}
-	_, e := tx.Exec("INSERT INTO events(run,time,type,data) VALUES(?,?,?,?)", id, now(), "session.bound", jsonBytes(object{"source": source, "op": op}))
-	return e
 }
 
 // Scoped clients can only submit the built-in test or read their session.

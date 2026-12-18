@@ -12,12 +12,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 const Version = "1.1.0-rc.1"
 const MaxPayload = 4 << 20
 
-var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
+var safeID = regexp.MustCompile(plan.IDPattern)
 var hashRE = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
 func uid() string {
@@ -170,16 +172,8 @@ func one(s string, opts ...string) bool {
 	return false
 }
 
-type Task struct {
-	ID         string   `json:"id"`
-	Goal       string   `json:"goal"`
-	Depends    []string `json:"depends"`
-	Write      []string `json:"write"`
-	Node       string   `json:"node"`
-	Action     string   `json:"action"`
-	Acceptance string   `json:"acceptance"`
-	Candidate  string   `json:"candidate,omitempty"`
-}
+type Task = plan.Task
+
 type Request struct {
 	Project    string   `json:"project"`
 	Goal       string   `json:"goal"`
@@ -293,47 +287,15 @@ func (r *Run) task(id string) Task {
 	}
 	return Task{}
 }
-func pathOK(p string) bool {
-	return p != "" && p != "." && !strings.HasPrefix(p, "-") && !strings.HasPrefix(p, "../") && p != ".." && !filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\x00\n\r\\") && !strings.Contains("/"+strings.ToLower(p)+"/", "/.git/")
-}
-func within(p string, roots []string) bool {
-	for _, r := range roots {
-		if p == r || strings.HasPrefix(p, r+"/") {
-			return true
-		}
-	}
-	return false
-}
-func overlap(a, b []string) bool {
-	for _, v := range a {
-		if within(v, b) {
-			return true
-		}
-	}
-	for _, v := range b {
-		if within(v, a) {
-			return true
-		}
-	}
-	return false
-}
+
+// Eligibility depends on this coordinator's action and node registrations.
 func validatePlan(c Config, req Request, ts []Task, generated bool) error {
-	if len(ts) == 0 || len(ts) > c.MaxTasks {
-		return errors.New("empty or oversized plan")
+	if err := plan.Validate(ts, c.MaxTasks); err != nil {
+		return err
 	}
-	ids := map[string]Task{}
 	for _, t := range ts {
-		if !safeID.MatchString(t.ID) || t.Goal == "" || ids[t.ID].ID != "" || len(t.Goal) > 24000 || t.Candidate != "" && !safeID.MatchString(t.Candidate) {
-			return fmt.Errorf("invalid or duplicate task %q", t.ID)
-		}
-		ids[t.ID] = t
 		if !one(t.Action, "", "jcode") && (generated || len(c.Actions[t.Action]) == 0) {
 			return fmt.Errorf("action not allowed: %q", t.Action)
-		}
-		for _, p := range t.Write {
-			if !pathOK(p) {
-				return fmt.Errorf("unsafe scope %q", p)
-			}
 		}
 		if !one(t.Node, "", "auto", "local") {
 			n, ok := c.Nodes[t.Node]
@@ -343,32 +305,6 @@ func validatePlan(c Config, req Request, ts []Task, generated bool) error {
 		}
 		if req.Mode == "remote" && t.Node == "local" {
 			return errors.New("remote-only job cannot force local node")
-		}
-	}
-	visiting, done := map[string]bool{}, map[string]bool{}
-	var visit func(string) error
-	visit = func(k string) error {
-		if done[k] {
-			return nil
-		}
-		if visiting[k] || ids[k].ID == "" {
-			return fmt.Errorf("unknown dependency or cycle at %q", k)
-		}
-		visiting[k] = true
-		for _, d := range ids[k].Depends {
-			if ids[d].Candidate != "" {
-				return errors.New("candidates must be leaves")
-			}
-			if e := visit(d); e != nil {
-				return e
-			}
-		}
-		done[k] = true
-		return nil
-	}
-	for k := range ids {
-		if e := visit(k); e != nil {
-			return e
 		}
 	}
 	return nil

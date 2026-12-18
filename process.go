@@ -14,18 +14,23 @@ import (
 )
 
 type capped struct {
-	bytes.Buffer
+	// Embedding bytes.Buffer would promote ReadFrom and bypass Write when
+	// os/exec copies from the child's pipes with io.Copy.
+	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
 
+func (o *capped) Bytes() []byte  { return o.buf.Bytes() }
+func (o *capped) String() string { return o.buf.String() }
+
 func (o *capped) Write(p []byte) (int, error) {
 	n := len(p)
-	if n > o.limit-o.Len() {
+	if n > o.limit-o.buf.Len() {
 		o.overflow = true
-		p = p[:o.limit-o.Len()]
+		p = p[:o.limit-o.buf.Len()]
 	}
-	o.Buffer.Write(p)
+	o.buf.Write(p)
 	return n, nil
 }
 func baseEnv() []string {

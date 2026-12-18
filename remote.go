@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 // The coordinator sends only the approved step, never a checkout, credential or binary.
@@ -41,10 +43,8 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	}
 	if one(t.Action, "", "jcode") {
 		job.Requests = 4
-		for range job.Requests {
-			if e := reserve(ctx, r.ID, c.MaxRequests); e != nil {
-				return Result{}, e
-			}
+		if e := reserve(ctx, r.ID, c.MaxRequests, job.Requests); e != nil {
+			return Result{}, e
 		}
 	}
 	raw := jsonBytes(job)
@@ -73,6 +73,9 @@ func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error)
 			return Result{}, fmt.Errorf("%w: %s", uncertain, out.Error)
 		}
 		return out.Result, errors.New(out.Error)
+	}
+	if !out.Result.Passed {
+		return Result{}, fmt.Errorf("%w: missing pass evidence", uncertain)
 	}
 	return out.Result, nil
 }
@@ -129,14 +132,14 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 			return Result{}, e
 		}
 		a := &Attempt{ID: j.ID, Node: "local"}
-		r := &Run{ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: append(j.Instructions, j.Previous...)}
+		r := &Run{ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
 		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 			return Result{}, e
 		}
 		c.MaxRequests = min(c.MaxRequests, j.Requests)
 		jobCtx, cancel := context.WithTimeout(ctx, time.Duration(min(c.Timeout, j.Timeout))*time.Second)
 		defer cancel()
-		v, err := runWorker(jobCtx, c, r, t, a)
+		v, err := runLocalWorker(jobCtx, c, r, t, a, j.Previous)
 		if err == nil && len(t.Write) > 0 {
 			err = publishCandidate(jobCtx, c, r, a, &v)
 		}
@@ -190,7 +193,7 @@ func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Re
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
 	if len(t.Write) == 0 {
-		if res.GitRef != "" || res.Hash != "" {
+		if res.GitRef != "" || res.Commit != "" || res.Hash != "" || len(res.Files) > 0 {
 			return errors.New("unexpected output for read task")
 		}
 		return nil
@@ -223,7 +226,7 @@ func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Resu
 		if f == "" {
 			continue
 		}
-		if !pathOK(f) || !within(f, t.Write) {
+		if !plan.ValidPath(f) || !plan.Within(f, t.Write) {
 			return errors.New("remote candidate outside scope")
 		}
 		res.Files = append(res.Files, f)

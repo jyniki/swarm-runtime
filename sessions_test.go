@@ -46,6 +46,15 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 	end, err := en.session(ctx, s)
 	must(t, err)
 	handler := en.api("test")
+	request := httptest.NewRequest("GET", "/v1/runs/"+a.ID, nil)
+	request.Header.Set("Authorization", "Bearer test")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var snap runSnapshot
+	must(t, json.Unmarshal(response.Body.Bytes(), &snap))
+	if snap.Run == nil || snap.EventCursor != end.Cursor || snap.ID != a.ID || snap.State != end.State {
+		t.Fatal("inconsistent snapshot", snap)
+	}
 	get := func(query string, code int, headers ...string) []Event {
 		t.Helper()
 		q := httptest.NewRequest("GET", "/v1/runs/"+a.ID+"/events"+query, nil)

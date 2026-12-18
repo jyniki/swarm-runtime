@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 const heartbeatPeriod = 3 * time.Second
@@ -127,7 +129,7 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 				return saved, errors.New("invalid patch path")
 			}
 			for _, p := range res.Files {
-				if !pathOK(p) || !within(p, scope) {
+				if !plan.ValidPath(p) || !plan.Within(p, scope) {
 					return saved, errors.New("recovered patch outside allowed scope")
 				}
 			}
@@ -177,10 +179,8 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 		if err = decode([]byte(res.Text), &chosen); err != nil {
 			return saved, err
 		}
-		for _, t := range r.Tasks {
-			if t.Candidate != "" && r.task(chosen[t.Candidate]).Candidate != t.Candidate {
-				return saved, errors.New("invalid selection receipt")
-			}
+		if err = plan.ValidateSelection(r.Tasks, chosen, res.Passed); err != nil {
+			return saved, err
 		}
 	case "handoff":
 		if !r.CancelRequested && !one(r.Pending, "codex", "claude-code") {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 func must(t *testing.T, e error) {
@@ -145,7 +147,7 @@ func TestScopesChecksAndCycles(t *testing.T) {
 		t.Fatal("cycle accepted")
 	}
 	for _, bad := range []string{"../escape", "/etc", ".git/config", "x/../y", ".", "file\n"} {
-		if pathOK(bad) {
+		if plan.ValidPath(bad) {
 			t.Fatal(bad)
 		}
 	}
@@ -248,6 +250,20 @@ func TestAPIAuth(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+func TestRemoteCapacity(t *testing.T) {
+	c := defaults()
+	c.Nodes["a"] = Node{Projects: []string{"sample"}, Slots: 1}
+	c.Nodes["b"] = Node{Projects: []string{"sample"}, Slots: 3}
+	en := Engine{c: c, live: map[string]slot{"1": {node: "a"}, "2": {node: "b"}, "3": {node: "b"}, "4": {node: "local"}}}
+	for _, mode := range []string{"remote", "hybrid", "auto"} {
+		node, err := en.node(&Run{Request: Request{Mode: mode, Project: "sample"}}, Task{})
+		must(t, err)
+		if node != "b" {
+			t.Fatalf("%s selected %s while only remote b has a free slot", mode, node)
+		}
+	}
+}
+
 func TestGateHandoff(t *testing.T) {
 	c, _ := fixture(t)
 	en, e := engine(c)

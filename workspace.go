@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 func origin(ctx context.Context, repo string) string {
@@ -144,6 +146,28 @@ func applyInputs(ctx context.Context, r *Run, t Task, dir string, all bool) erro
 	}
 	return nil
 }
+
+// Git scans sibling worktree metadata while registering and removing a
+// checkout. Serialize only those mutations, including across node processes
+// sharing this runtime. Workers use their own indexes and run concurrently.
+func changeWorktrees(ctx context.Context, repo string, args ...string) error {
+	common, err := g(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	common, err = filepath.EvalSymlinks(common)
+	if err != nil {
+		return err
+	}
+	unlock, err := lockFile(ctx, filepath.Join(home(), "worktrees-"+digest([]byte(common))+".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = g(ctx, repo, append([]string{"worktree"}, args...)...)
+	return err
+}
+
 func worktree(ctx context.Context, c Config, r *Run, a *Attempt) (string, error) {
 	target := filepath.Join(expand(c.Worktrees), "swarm-"+a.ID, r.Request.Project)
 	if !filepath.IsAbs(target) {
@@ -152,13 +176,13 @@ func worktree(ctx context.Context, c Config, r *Run, a *Attempt) (string, error)
 	if e := os.MkdirAll(filepath.Dir(target), 0700); e != nil {
 		return "", e
 	}
-	_, e := g(ctx, r.Path, "worktree", "add", "--detach", target, r.Request.Base)
+	e := changeWorktrees(ctx, r.Path, "add", "--detach", target, r.Request.Base)
 	return target, e
 }
 func removeWT(r *Run, path string) error {
 	clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, e := g(clean, r.Path, "worktree", "remove", "--force", path)
+	e := changeWorktrees(clean, r.Path, "remove", "--force", path)
 	if e == nil {
 		_ = os.Remove(filepath.Dir(path))
 	}
@@ -264,7 +288,7 @@ func diff(ctx context.Context, path, tree string, allowed []string) (Result, []b
 		if p == "" {
 			continue
 		}
-		if !pathOK(p) || !within(p, allowed) {
+		if !plan.ValidPath(p) || !plan.Within(p, allowed) {
 			return res, nil, fmt.Errorf("write outside task scope: %q", p)
 		}
 		res.Files = append(res.Files, p)

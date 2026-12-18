@@ -23,8 +23,14 @@ import (
 // persisted account, default provider or on-disk session is reused across Runs.
 var sharedJcode = struct {
 	sync.Mutex
-	active map[string]*jPool
-}{active: make(map[string]*jPool)}
+	active   map[string]*jPool
+	starting map[string]*poolStartup
+}{active: make(map[string]*jPool), starting: make(map[string]*poolStartup)}
+
+type poolStartup struct {
+	ready chan struct{}
+	err   error
+}
 
 type jPool struct {
 	dir, socket, key string
@@ -37,19 +43,46 @@ type jPool struct {
 }
 
 func acquireJcode(ctx context.Context, runID string, c Config) (*jPool, error) {
-	sharedJcode.Lock()
-	defer sharedJcode.Unlock()
-	if p := sharedJcode.active[runID]; p != nil {
-		p.refs++
-		return p, nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		sharedJcode.Lock()
+		if p := sharedJcode.active[runID]; p != nil {
+			p.refs++
+			sharedJcode.Unlock()
+			return p, nil
+		}
+		if pending := sharedJcode.starting[runID]; pending != nil {
+			sharedJcode.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-pending.ready:
+				if pending.err != nil && !errors.Is(pending.err, context.Canceled) && !errors.Is(pending.err, context.DeadlineExceeded) {
+					return nil, pending.err
+				}
+				// The initiating worker may already have left. Re-check the
+				// registry under lock before taking a reference.
+				continue
+			}
+		}
+		pending := &poolStartup{ready: make(chan struct{})}
+		sharedJcode.starting[runID] = pending
+		sharedJcode.Unlock()
+
+		p, err := startJcodePool(ctx, c)
+		sharedJcode.Lock()
+		delete(sharedJcode.starting, runID)
+		if err == nil {
+			p.refs = 1
+			sharedJcode.active[runID] = p
+		}
+		pending.err = err
+		close(pending.ready)
+		sharedJcode.Unlock()
+		return p, err
 	}
-	p, err := startJcodePool(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	sharedJcode.active[runID] = p
-	p.refs = 1
-	return p, nil
 }
 func (p *jPool) release(runID string) {
 	sharedJcode.Lock()

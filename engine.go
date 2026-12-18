@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"swarm/internal/plan"
 )
 
 type slot struct {
@@ -66,9 +68,9 @@ func (en *Engine) notify() {
 func (en *Engine) create(ctx context.Context, q Request, key string) (*Run, error) {
 	en.mu.Lock()
 	defer en.mu.Unlock()
-	return en.createLocked(ctx, q, key)
+	return en.createLocked(ctx, q, key, nil)
 }
-func (en *Engine) createLocked(ctx context.Context, q Request, key string) (*Run, error) {
+func (en *Engine) createLocked(ctx context.Context, q Request, key string, binding *sessionBinding) (*Run, error) {
 	fp := digest(jsonBytes(q))
 	if prior, e := en.store.replay(key, fp); prior != nil || e != nil {
 		return prior, e
@@ -118,7 +120,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string) (*Run
 	if e = os.MkdirAll(runDir(r.ID), 0700); e != nil {
 		return nil, e
 	}
-	e = en.store.save(r, "created", map[string]any{"base": q.Base, "source": q.Source}, key, fp, q.Source, q.Reference)
+	e = en.store.save(r, "created", map[string]any{"base": q.Base, "source": q.Source}, change{key: key, fingerprint: fp, source: q.Source, ref: q.Reference, binding: binding})
 	en.notify()
 	return r, e
 }
@@ -305,7 +307,7 @@ func (en *Engine) commandLocked(id string, cmd Command, key string) (*Run, error
 		cmd.Source = ""
 		cmd.Reference = ""
 	}
-	e = en.store.save(r, "command."+cmd.Op, cmd, key, fp, cmd.Source, cmd.Reference)
+	e = en.store.save(r, "command."+cmd.Op, cmd, change{key: key, fingerprint: fp, source: cmd.Source, ref: cmd.Reference})
 	if e == nil && cmd.Op == "cancel" {
 		for _, s := range en.live {
 			if s.run == id {
@@ -416,7 +418,7 @@ func (en *Engine) step(r *Run) error {
 				}
 			}
 			for _, other := range r.Tasks {
-				if x := r.latest(other.ID); x != nil && x.Status == "running" && overlap(t.Write, other.Write) && (t.Candidate == "" || t.Candidate != other.Candidate) {
+				if x := r.latest(other.ID); x != nil && x.Status == "running" && plan.Overlap(t.Write, other.Write) && (t.Candidate == "" || t.Candidate != other.Candidate) {
 					ready = false
 				}
 			}
@@ -494,10 +496,16 @@ func (en *Engine) node(r *Run, t Task) (string, error) {
 		return "local", nil
 	}
 	slices.SortStableFunc(hosts, func(a, b string) int { return load[a] - load[b] })
-	if load[hosts[0]] >= en.c.Nodes[hosts[0]].Slots && r.Request.Mode != "remote" {
-		return "local", nil
+	for _, host := range hosts {
+		if load[host] < en.c.Nodes[host].Slots {
+			return host, nil
+		}
 	}
-	return hosts[0], nil
+	if r.Request.Mode == "remote" {
+		// launch will defer until a remote slot opens.
+		return hosts[0], nil
+	}
+	return "local", nil
 }
 func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if len(en.live) >= en.c.Parallel {
