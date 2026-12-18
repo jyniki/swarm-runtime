@@ -22,3 +22,8 @@ func (s *Store) visibleRuns(g *Grant) ([]map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// A later status update of an earlier Run must not switch a chat's current goal.
+func (s *Store) latestOrca(ref string) (string, error) {
+	return optionalID(s.db.QueryRow(`SELECT run FROM links WHERE source='orca' AND ref=? ORDER BY rowid DESC LIMIT 1`, ref))
+}

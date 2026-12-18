@@ -112,6 +112,9 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 	}
 	v.State, v.Phase, v.Revision = row.State, row.Phase, row.Revision
 	v.Summary = trim(row.Summary, 4000)
+	if row.State == "ready" && row.Goal != nil && row.Goal.Verified && row.Goal.DeliveryHash != "" && row.Delivery != "" {
+		v.Summary += fmt.Sprintf("\ndelivery_hash=%s\nworktree=%s", row.Goal.DeliveryHash, row.Delivery)
+	}
 	if row.State == "blocked" {
 		v.Summary = trim(row.Reason, 500)
 	}

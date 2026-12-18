@@ -55,7 +55,7 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, errors.New("reserved key prefix"))
 			return
 		}
-		if req.Commander != "manual" && len(req.Tasks) == 0 && req.Policy == nil {
+		if req.Commander != "manual" && req.Policy == nil {
 			req.Policy = &GoalPolicy{}
 		}
 		r, e := en.create(q.Context(), req, q.Header.Get("Idempotency-Key"))
@@ -64,6 +64,14 @@ func (en *Engine) api(token string) http.Handler {
 			return
 		}
 		reply(w, 200, r)
+	})
+	m.HandleFunc("GET /v1/orca/{ref}", func(w http.ResponseWriter, q *http.Request) {
+		id, err := en.store.latestOrca(q.PathValue("ref"))
+		if err != nil || id == "" {
+			reply(w, 404, object{"error": "unbound"})
+			return
+		}
+		reply(w, 200, object{"id": id})
 	})
 	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		list, e := en.store.listRuns(q.URL.Query().Get("source"), q.URL.Query().Get("ref"))

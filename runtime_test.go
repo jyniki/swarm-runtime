@@ -274,22 +274,18 @@ func TestGateHandoff(t *testing.T) {
 	r, e := en.create(context.Background(), makeRun(task("a", "noop")), uid())
 	must(t, e)
 	cmd := Command{Op: "switch", Value: "claude-code", Epoch: 1, Revision: 1}
-	r, e = en.command(r.ID, cmd, "switch-1")
-	must(t, e)
-	cmd.Epoch = r.Epoch
-	dup, e := en.command(r.ID, cmd, "switch-1")
-	must(t, e)
-	if dup.Epoch != 2 {
-		t.Fatal("transfer repeated")
+	if _, e = en.command(r.ID, cmd, "switch-1"); e == nil {
+		t.Fatal("unapproved commander accepted")
 	}
-	late := &Attempt{Epoch: 1, Revision: 1, Kind: "review", Status: "done", Result: Result{Passed: true}}
-	applyReceipt(r, late)
-	if r.State != "switching" || late.Status != "superseded" {
+	after, e := en.store.get(r.ID)
+	must(t, e)
+	if after.Epoch != r.Epoch || after.State != r.State || after.Request.Commander != r.Request.Commander {
+		t.Fatal("rejected transfer changed state")
+	}
+	late := &Attempt{Epoch: 0, Revision: r.Revision, Kind: "review", Status: "done", Result: Result{Passed: true}}
+	applyReceipt(after, late)
+	if late.Status != "superseded" || after.State != r.State {
 		t.Fatal("stale approval")
-	}
-	applyReceipt(r, &Attempt{Kind: "handoff", Epoch: 2, Revision: 1, Status: "done", Result: Result{Passed: true}})
-	if r.Request.Commander != "claude-code" || r.State != "queued" {
-		t.Fatal("handoff not accepted")
 	}
 }
 func TestSSHReceiptAndCandidate(t *testing.T) {

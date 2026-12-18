@@ -158,17 +158,19 @@ def main():
             eventually((root/f'step{i}.started').exists)
             before = cli('inspect',rid)
             assert before['request']['commander']=='codex'
-            assert before['epoch']==i and before['phase']=='execute'
+            assert before['epoch']==1 and before['phase']=='execute'
             active = before['attempts'][-1]
             assert active['status']=='running' and active['task']==f'step{i}'
             for _ in range(2):
-                switch = cli('switch',rid,new,'--key',f'transfer-{i}')
-                assert switch['state']=='switching' and switch['epoch']==i+1
-                assert switch['attempts'][-1]['id']==active['id']
+                rejected = subprocess.run([ctl,'switch',rid,new,'--key',f'transfer-{i}'],env=env,cwd=src,capture_output=True,timeout=10)
+                assert rejected.returncode and b'unsupported goal command' in rejected.stderr
+                after=cli('inspect',rid)
+                assert after['state']=='running' and after['epoch']==1
+                assert after['attempts'][-1]['id']==active['id']
             client = http.client.HTTPConnection('127.0.0.1',port,timeout=4)
             try:
                 client.request('POST',f'/v1/runs/{rid}/commands',
-                               body=json.dumps(dict(op='cancel',epoch=i,revision=before['revision'])),
+                               body=json.dumps(dict(op='cancel',epoch=0,revision=before['revision'])),
                                headers={'X-Swarm-Protocol':'swarm/2','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
                                         'Authorization':'Bearer '+(state/'api.token').read_text().strip(),
                                         'Content-Type':'application/json','Idempotency-Key':f'stale-{i}'})
@@ -176,14 +178,14 @@ def main():
                 assert response.status==409 and b'stale' in response.read()
             finally:
                 client.close()
-            assert cli('inspect',rid)['state']=='switching'
+            assert cli('pause',rid)['state']=='pausing'
             (root/f'step{i}.release').touch()
             paused=cli('wait',rid,'15')
-            assert paused['state']=='paused' and 'unsupported commander' in paused['reason']
+            assert paused['state']=='paused'
             if i < 3: cli('resume',rid)
         assert paused['state']=='paused' and paused['request']['commander']=='codex'
-        assert paused['attempts'][-1]['status']=='superseded' and not paused.get('pending_commander')
-        assert paused['epoch']==4 and 'unsupported commander' in paused['reason'], paused.get('reason')
+        assert paused['attempts'][-1]['status']=='done' and not paused.get('pending_commander')
+        assert paused['epoch']==1
         p.kill()
         p.wait(timeout=6)
         start()
@@ -191,14 +193,14 @@ def main():
         cli('resume',rid)
         final=cli('wait',rid,'15')
         assert final['state']=='ready' and final['request']['commander']=='codex'
-        assert final['epoch']==4 and final['summary']=='codex review accepted'
+        assert final['epoch']==1 and final['summary']=='codex review accepted'
         assert [x['status'] for x in final['attempts'] if x['kind']=='worker']==['done']*3
         assert (root/'workers').read_text().splitlines()==['step1','step2','step3']
         assert (root/'decisions').read_text().splitlines()==[
-            'codex review 4']
+            'codex review 1']
         assert execute('git','status','--porcelain')==''
-        print('PASS: unapproved switch paused before launching Claude, simulated Codex relay, three stale commands rejected, '
-              'failed switch paused through restart, three workers executed once, checks and review passed')
+        print('PASS: unapproved switch refused before launching Claude, simulated Codex relay, three stale commands rejected, '
+              'explicit pause held through restart, three workers executed once, checks and review passed')
 
 
 if __name__=='__main__':

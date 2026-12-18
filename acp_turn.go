@@ -224,7 +224,7 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 			return "", e
 		}
 		passive := one(p.Op, "status", "pause", "use", "attach")
-		complete := one(v.State, "ready", "blocked", "cancelled", "paused", "awaiting_review", "choosing")
+		complete := one(v.State, "ready", "blocked", "cancelled", "paused", "awaiting_review", "choosing", "waiting")
 		if ctx.Err() != nil {
 			if parent.Err() != nil {
 				return "cancelled", nil

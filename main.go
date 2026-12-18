@@ -21,6 +21,7 @@ import (
 
 const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
+  swarmctl orca-mcp --bot UUID --project NAME [--allow-runs]
   swarmctl studio grant PROJECT [--control]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
@@ -201,6 +202,9 @@ func runCLI(ctx context.Context, args []string) error {
 	}
 	if op == "init" {
 		return initConfig(args)
+	}
+	if op == "orca-mcp" {
+		return orcaMCP(ctx, args)
 	}
 	if op == "mcp" {
 		return mcp(ctx)

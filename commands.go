@@ -100,12 +100,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		r.Pending = ""
 		r.Epoch++
 	case "switch":
-		if !one(cmd.Value, "codex", "claude-code") || one(r.State, "switching", "revising", "ready") || cmd.Value == r.Request.Commander {
-			return nil, bad
-		}
-		r.Pending = cmd.Value
-		r.State = "switching"
-		r.Epoch++
+		return nil, errors.New("unsupported commander: only Codex is enabled")
 	case "select":
 		if r.State != "choosing" || r.task(cmd.Value).Candidate == "" {
 			return nil, bad

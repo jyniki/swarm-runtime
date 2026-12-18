@@ -76,7 +76,14 @@ func tool(ctx context.Context, name string, a map[string]string) ([]byte, error)
 	return sendCommand(ctx, id, cmd, a["key"])
 }
 func mcp(ctx context.Context) error { return serveMCP(ctx, nil) }
-func serveMCP(ctx context.Context, scope *demoMCP) error {
+
+type scopedMCP interface {
+	instructions() string
+	tools() []object
+	tool(context.Context, string, map[string]string) ([]byte, error)
+}
+
+func serveMCP(ctx context.Context, scope scopedMCP) error {
 	tools, invoke := toolList, tool
 	if scope != nil {
 		tools, invoke = scope.tools, scope.tool
