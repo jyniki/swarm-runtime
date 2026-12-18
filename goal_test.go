@@ -182,3 +182,100 @@ func TestGoalReadOnlyAndScope(t *testing.T) {
 		t.Fatal("incorrect read-only endpoint")
 	}
 }
+
+func TestGoalEvidenceBindingAndReview(t *testing.T) {
+	c, q := goalDemo(t)
+	c.Checks["second"] = []string{"sh", "-c", `test "$(cat b)" = second`}
+	q.Checks = []string{"pair", "second"}
+	q.Policy.Criteria = []string{"pair contents", "second contents"}
+	en := start(t, c)
+	if _, err := en.create(context.Background(), q, uid()); err == nil {
+		t.Fatal("unmapped criteria accepted")
+	}
+	q.Policy.CriterionChecks = map[string][]string{"pair contents": {"pair"}, "second contents": {"second"}}
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	r = waitFor(t, en, r.ID, "ready")
+	if !r.Goal.Verified || len(r.Goal.Evidence) != 2 || r.Goal.Evidence[0].Receipts["pair"] == "" || r.Goal.Evidence[1].Receipts["second"] == "" || len(r.Goal.Evidence[1].Receipts) != 1 {
+		t.Fatal("wrong evidence binding")
+	}
+	r.resetGoal()
+	// Simulate the controller decision at the receipt boundary only. No models.
+	r.Request.Commander = "codex"
+	review := &Attempt{ID: uid(), Kind: "review", Task: "@review", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Passed: true, Text: "looks good"}}
+	r.Attempts = append(r.Attempts, review)
+	if err := r.judgeGoal(); err == nil {
+		t.Fatal("vague review accepted")
+	}
+	review.Result.Text = `[{"check":"second","finding":"two"},{"check":"pair","finding":"both"}]`
+	if err := r.judgeGoal(); err == nil {
+		t.Fatal("misbound findings accepted")
+	}
+	review.Result.Text = `[{"check":"pair","finding":"both"},{"check":"second","finding":"two"}]`
+	must(t, r.judgeGoal())
+	if !strings.Contains(r.Goal.Evidence[1].Review, "two") {
+		t.Fatal("review finding not retained")
+	}
+	r.resetGoal()
+	r.latest("@integration").Outputs["pair"] = digest([]byte("edited"))
+	if err := r.judgeGoal(); err == nil {
+		t.Fatal("changed receipt accepted")
+	}
+	review.Result.Passed = false
+	review.Result.Text = "test coverage gap"
+	r.State = "running"
+	applyReceipt(r, review)
+	if r.Phase != "plan" || r.State != "queued" || r.Revision != 2 || r.Goal.Revision != 1 || r.Goal.Repairs != 1 || r.Delivery != "" {
+		t.Fatalf("review rejection did not replan: %+v", r.Goal)
+	}
+}
+
+func TestGoalFaultIsolationAfterRestart(t *testing.T) {
+	c, q := goalDemo(t)
+	q.Tasks = append(q.Tasks, task("dependent", "noop"))
+	q.Tasks[2].Depends = []string{"a"}
+	en, err := engine(c)
+	must(t, err)
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	lost := &Attempt{ID: uid(), Kind: "worker", Task: "a", Node: "local", Epoch: 1, Revision: 1, Status: "running", Started: now()}
+	r.State = "running"
+	r.Goal.AttemptsUsed = 1
+	r.Attempts = []*Attempt{lost}
+	must(t, en.store.record(r, "attempt.started", lost))
+	en.store.close()
+	en = start(t, c)
+	en.notify()
+	r = waitFor(t, en, r.ID, "blocked")
+	if len(r.Attempts) != 2 || r.latest("a").ID != lost.ID || r.latest("a").Status != "unknown" || r.latest("dependent") != nil || r.latest("b") == nil || r.latest("b").Status != "done" {
+		t.Fatal("unknown worker replayed or independent branch blocked")
+	}
+	cmd := Command{Op: "retry", Task: "a", Epoch: 1, Revision: 1}
+	if _, err := en.command(r.ID, cmd, uid()); err == nil {
+		t.Fatal("retried unknown outcome")
+	}
+	_, err = en.command(r.ID, Command{Op: "reconcile", Task: lost.ID, Value: "confirmed-inactive", Epoch: 1, Revision: 1}, uid())
+	must(t, err)
+	_, err = en.command(r.ID, cmd, uid())
+	must(t, err)
+	r = waitFor(t, en, r.ID, "ready")
+	if len(r.Attempts) != 5 || r.Goal.AttemptsUsed != 5 || r.Goal.Repairs != 1 {
+		t.Fatal("duplicate dispatch after reconciliation")
+	}
+}
+
+func TestGoalCheckPolicyDrift(t *testing.T) {
+	c, q := goalDemo(t)
+	en, err := engine(c)
+	must(t, err)
+	r, err := en.create(context.Background(), q, uid())
+	must(t, err)
+	en.store.close()
+	c.Checks["pair"] = []string{"true"}
+	en = start(t, c)
+	en.notify()
+	r = waitFor(t, en, r.ID, "blocked")
+	if len(r.Attempts) != 0 || !strings.Contains(r.Reason, "manifest") {
+		t.Fatal("resumed under changed checks")
+	}
+}

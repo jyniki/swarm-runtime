@@ -123,6 +123,9 @@ func (en *Engine) step(r *Run) error {
 		}
 		return nil
 	}
+	if !r.checksMatch(en.c) {
+		return en.state(r, "blocked", "check manifest changed")
+	}
 	if r.expireDecisions() {
 		if err := en.store.record(r, "decision.expired", r.Goal.Decisions); err != nil {
 			return err
@@ -309,7 +312,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 			if g.Budget.MaxUSD != nil {
 				return en.state(r, "blocked", "cannot guarantee monetary cap without an upstream reservation")
 			}
-			if countRequests(r.ID) >= config.MaxRequests {
+			if countRequests(r.ID) > config.MaxRequests-2 {
 				return en.state(r, "blocked", "goal request budget exhausted")
 			}
 		}
@@ -340,6 +343,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	}
 	if snap.Goal != nil && snap.Goal.Autonomy == "L0" {
 		snap.Instructions = append(snap.Instructions, "Read-only analysis. Use only Jcode read tasks with empty write arrays and report evidence; no code changes.")
+	}
+	if snap.Goal != nil && kind == "review" && len(snap.Request.Policy.Criteria) > 1 {
+		snap.Instructions = append(snap.Instructions, `If accepting, the reason string MUST encode a JSON array [{"check":"check-key","finding":"specific evidence"}, ...] in policy.criteria order, one row per criterion. Use keys from its criterion_checks. Keep reason within 3900 UTF-8 bytes.`)
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), minTime(time.Now().Add(time.Duration(en.c.Timeout)*time.Second), time.Unix(r.Deadline, 0)))
 	en.live[a.ID] = slot{r.ID, node, kind, len(t.Write) > 0, cancel}
@@ -412,7 +418,7 @@ func (en *Engine) finish(id string, x *Attempt) {
 }
 func applyReceipt(r *Run, x *Attempt) {
 	if x.Status == "unknown" {
-		if r.Goal != nil && x.Kind == "worker" && r.Phase == "execute" && x.Revision == r.Revision && r.State == "running" {
+		if r.canIsolateUnknown(x) {
 			return
 		}
 		r.State = "blocked"

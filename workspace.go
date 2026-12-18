@@ -285,6 +285,7 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 	}
 	if r.Goal != nil {
 		a.Checks = make(map[string]string)
+		a.Outputs = make(map[string]string)
 	}
 	for _, key := range r.Request.Checks {
 		cmd := c.Checks[key]
@@ -297,7 +298,8 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 			return ret, fmt.Errorf("check %s failed: %w", key, e)
 		}
 		if r.Goal != nil {
-			a.Checks[key] = digest(jsonBytes([]string{r.ID, r.Request.Base, ret.Hash, a.ID, key, digest(jsonBytes(cmd)), digest(out)}))
+			a.Outputs[key] = digest(out)
+			a.Checks[key] = r.checkReceipt(a, ret.Hash, key)
 		}
 	}
 	changed, e := g(ctx, dir, "rev-parse", "HEAD")

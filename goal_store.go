@@ -38,7 +38,7 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 	if old.Goal == nil || old.Goal.ID != g.ID || old.working() || !one(old.State, "ready", "cancelled") {
 		return errors.New("goal already active")
 	}
-	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Request.Policy)) != digest(jsonBytes(r.Request.Policy)) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
+	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Goal.CheckManifest)) != digest(jsonBytes(g.CheckManifest)) || grantDigest(old.Request.Policy) != grantDigest(r.Request.Policy) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
 		return errors.New("goal grant, project, checks or baseline changed")
 	}
 	for _, a := range old.Attempts {
@@ -62,4 +62,16 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 	}
 	_, err = tx.Exec("UPDATE goals SET run=? WHERE id=? AND run=?", r.ID, g.ID, current)
 	return err
+}
+
+// A new, explicitly submitted target revision may change its outcome criteria,
+// but cannot expand permissions or reset the budget inherited by the new run.
+func grantDigest(policy *GoalPolicy) string {
+	if policy == nil {
+		return ""
+	}
+	grant := *policy
+	grant.Criteria = nil
+	grant.CriterionChecks = nil
+	return digest(jsonBytes(grant))
 }
