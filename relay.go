@@ -122,7 +122,7 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 			http.Error(w, "budget exhausted", 403)
 			return
 		}
-		row := Route{Model: req.Model, Requested: req.Effort, Sent: "unknown", Target: "unknown", Served: "unknown"}
+		row := Route{PolicyFingerprint: policyFingerprint(c), Model: req.Model, Requested: req.Effort, Sent: "unknown", Target: "unknown", Served: "unknown"}
 		defer func() { p.mu.Lock(); defer p.mu.Unlock(); p.rows = append(p.rows, row) }()
 		up, e := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+"/chat/completions", bytes.NewReader(body))
 		if e != nil {

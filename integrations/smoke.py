@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix='runtime-check-') as tmp:
         q=json.dumps(dict(goal='test execution',commander='manual',project='sample',tasks=[dict(id='edit',goal='change',write=['file'],action='edit')],checks=['check'],source='multica',reference='demo-1'))
         rid=json.loads(run(exe,'submit','-','--key','same-command',raw=q))['id'];r=json.loads(run(exe,'wait',rid,'15'));assert r['state']=='awaiting_review'
         assert Path(r['delivery'],'file').read_text()=='change' and (src/'file').read_text()=='base'
+        evidence=json.loads(run(exe,'evidence',rid))
+        assert evidence['run_id']==rid and evidence['configured_checks_passed'] and evidence['worker_calls']==[]
         run(exe,'bind',rid,'orca','demo-2');run(exe,'bind',rid,'t3','demo-3');run(exe,'approve',rid,'verified')
         p.terminate();p.wait(timeout=10);p=start()
         assert json.loads(run(exe,'submit','-','--key','same-command',raw=q))['id']==rid

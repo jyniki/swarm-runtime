@@ -21,6 +21,7 @@ import (
 
 const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
+  swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME] [--routing FILE]
   swarmctl project add NAME /absolute/path | project list | project resolve NAME
@@ -246,6 +247,9 @@ func runCLI(ctx context.Context, args []string) error {
 	}
 	if one(op, "demo-session", "demo-mcp") {
 		return demoCLI(ctx, append([]string{op}, args...))
+	}
+	if op == "evidence" {
+		return evidenceCLI(ctx, args)
 	}
 	if op == "maintenance" {
 		return maintenance(ctx, args)

@@ -203,16 +203,17 @@ type Command struct {
 	Reference string `json:"reference,omitempty"`
 }
 type Route struct {
-	Response  string  `json:"response_id,omitempty"`
-	Request   string  `json:"request_id,omitempty"`
-	Estimate  float64 `json:"estimated_usd,omitempty"`
-	Model     string  `json:"model"`
-	Requested string  `json:"requested_effort"`
-	Target    string  `json:"target_effort"`
-	Sent      string  `json:"sent_effort"`
-	Served    string  `json:"served_model"`
-	Tokens    int     `json:"tokens,omitempty"`
-	Status    int     `json:"status"`
+	PolicyFingerprint string  `json:"policy_fingerprint,omitempty"`
+	Response          string  `json:"response_id,omitempty"`
+	Request           string  `json:"request_id,omitempty"`
+	Estimate          float64 `json:"estimated_usd,omitempty"`
+	Model             string  `json:"model"`
+	Requested         string  `json:"requested_effort"`
+	Target            string  `json:"target_effort"`
+	Sent              string  `json:"sent_effort"`
+	Served            string  `json:"served_model"`
+	Tokens            int     `json:"tokens,omitempty"`
+	Status            int     `json:"status"`
 }
 type Result struct {
 	GitRef     string   `json:"git_ref,omitempty"`
