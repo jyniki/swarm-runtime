@@ -1,5 +1,7 @@
 # 原生工作台试点 · 执行记录与操作说明
 
+**产品流程与联调不同**：任选一端独立使用，结果回原入口。本文的三端轮换是可选互操作实验，不能代替单端完整开发验收。见 [路线图](../ROADMAP.md) 与 [Studio 设计](studio.md)。
+
 ## 本轮增量 · 2026-12-18
 
 - **Orca**：默认仍用显式代号。分支的专属启动器可选 `swarm-demo-mcp --native-bot <本机测试 Bot UUID> --orca-cli /usr/local/bin/orca`。参数只在安装时由操作者指定，不由模型填写。此模式每次工具调用都向本机 CLI 查询当前聊天，要求恰有一条未关闭的 `self=true`，并以本机 Bot 名唯一匹配预先固定的 UUID。工具不接受 `conversation`，也不向 Runtime 转发聊天文本。原生与显式绑定分属独立命名空间，不能隐式迁移。只适用于隔离单机试点，不作为跨租户鉴权。
@@ -61,4 +63,4 @@ python3 -B examples/swarm-demo/pilot.py
 
 ## 复验与下一批工作
 
-`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟。下批按 `ROADMAP.md` 第 2、5 节执行自然语言冷启动、可信会话与三端共享实例验收。
+`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟。下批按 `ROADMAP.md` 第 2、5 节执行自然语言冷启动、可信会话与单端独立验收；跨端接续另测。
