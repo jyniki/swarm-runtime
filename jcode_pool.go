@@ -171,7 +171,7 @@ func startJcodePool(ctx context.Context, c Config) (*jPool, error) {
 	}
 	p.gateway = &http.Server{Handler: p, ReadHeaderTimeout: 4 * time.Second}
 	go p.gateway.Serve(l)
-	text := fmt.Sprintf("[providers.magpie]\ntype=\"openai-compatible\"\nbase_url=\"http://%s/v1\"\napi_key_env=\"SWARM_PROXY\"\ndefault_model=%q\nsupports_reasoning_effort=true\n", l.Addr(), c.Group)
+	text := fmt.Sprintf("[providers.magpie]\ntype=\"openai-compatible\"\nbase_url=\"http://%s/v1\"\napi_key_env=\"SWARM_PROXY\"\ndefault_model=%q\nsupports_reasoning_effort=true\n", l.Addr(), c.WorkerGroup)
 	if e = atomicFile(filepath.Join(dir, "config.toml"), []byte(text)); e != nil {
 		return nil, e
 	}
@@ -181,7 +181,7 @@ func startJcodePool(ctx context.Context, c Config) (*jPool, error) {
 		args   []string
 		socket string
 	}{{[]string{"serve"}, daemon}, {[]string{"api-bridge", "--api-socket", p.socket}, p.socket}} {
-		args := append([]string{"jcode", "--no-update", "--no-serverless", "--socket", daemon, "--provider-profile", "magpie", "--model", c.Group, "--tools", c.JcodeTools}, cmd.args...)
+		args := append([]string{"jcode", "--no-update", "--no-serverless", "--socket", daemon, "--provider-profile", "magpie", "--model", c.WorkerGroup, "--tools", c.JcodeTools}, cmd.args...)
 		p.processes.Add(1)
 		exit := make(chan error, 1)
 		go func() { defer p.processes.Done(); _, err := execute(background, dir, env, nil, args...); exit <- err }()
@@ -351,16 +351,16 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 			mark("archive_sent")
 		}
 	}()
-	if _, err = exchange("set_reasoning_effort", "ok", map[string]any{"effort": "medium"}); err != nil {
-		return "", sid, nil, err
-	}
 	f, err = exchange("send_message", "turn_done", map[string]any{"content": prompt})
 	if err == nil {
 		mark("turn_done")
 		trace.Failure = "verify_turn"
 	}
 	rows := relay.snapshot()
-	enrich(c, rows)
+	enrich(ctx, c, rows)
+	if err == nil {
+		err = verifyRoutes(rows, workerModel)
+	}
 	if err == nil && (!f.Success || len(rows) == 0) {
 		err = errors.New("Jcode shared session lacks verified successful turn")
 	}

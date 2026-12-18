@@ -77,7 +77,10 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(probe, "jcode"), []byte("#!/bin/sh\nfor arg do :; done\nprintf '%s' \"$arg\" > \"${0%/*}/prompt\"\nexit 2\n"), 0700))
 	t.Setenv("PATH", probe+":/usr/bin:/bin")
 	t.Setenv("SWARM_JCODE_MODE", "independent")
-	job := dispatch{ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	c.Magpie = simulatedGateway(t, probe)
+	routes, err := checkRoutes(ctx, c)
+	must(t, err)
+	job := dispatch{ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))
@@ -95,7 +98,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"model-1\",\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case <-ctx.Done():
@@ -106,10 +109,10 @@ func TestRelayDelayedEOF(t *testing.T) {
 	defer cancel()
 	c := defaults()
 	c.Magpie = upstream.URL + "/v1"
-	p, err := newRelay(ctx, c, r, &Attempt{ID: uid()})
+	p, err := serveRelay(ctx, c, r, &Attempt{ID: uid()})
 	must(t, err)
 	defer p.close()
-	req, err := http.NewRequestWithContext(ctx, "POST", p.addr+"/chat/completions", strings.NewReader(`{"model":"`+c.Group+`"}`))
+	req, err := http.NewRequestWithContext(ctx, "POST", p.addr+"/chat/completions", strings.NewReader(`{"model":"`+c.WorkerGroup+`","reasoning_effort":"low"}`))
 	must(t, err)
 	req.Header.Set("Authorization", "Bearer "+p.token)
 	res, err := http.DefaultClient.Do(req)
@@ -124,7 +127,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 		}
 	}
 	rows := p.snapshot()
-	if len(rows) != 1 || rows[0].Tokens != 42 || rows[0].Served != "model-1" || rows[0].Status != 200 {
+	if len(rows) != 1 || rows[0].Tokens != 42 || rows[0].Served != "deepseek-flash" || rows[0].Status != 200 {
 		t.Fatal("delayed EOF lost gateway evidence", rows)
 	}
 }

@@ -60,39 +60,7 @@ def execute():
     wd=record/'checkout';git(repo,'worktree','add','--detach',str(wd),sha)
     try:
         if t.get('action') in ('','jcode',None):
-            if not cfg.get('allow_jcode'):raise ValueError('node does not allow model jobs')
-            group=cfg.get('group','group/swarm-auto')
-            if not re.fullmatch(r'[A-Za-z0-9_./-]+',group):raise ValueError('invalid group')
-            with tempfile.TemporaryDirectory(dir=record) as h:
-                import http.server,threading,http.client
-                routes=[];limit=min(4,job['Requests']);lock=threading.Lock()
-                class Proxy(http.server.BaseHTTPRequestHandler):
-                    def log_message(self,*a):pass
-                    def do_POST(self):
-                        size=int(self.headers.get('Content-Length','0'))
-                        if self.path!='/v1/chat/completions' or not 0<size<=16777216 or self.headers.get('Authorization')!='Bearer '+job_id:self.send_error(403);return
-                        payload=self.rfile.read(size);body=json.loads(payload)
-                        with lock:
-                            if len(routes)>=limit or body['model']!=group:self.send_error(403);return
-                            row=dict(model=group,requested_effort=body.get('reasoning_effort','unknown'),sent_effort='unknown',target_effort='unknown',served_model='unknown',status=0);routes.append(row)
-                        conn=http.client.HTTPConnection('127.0.0.1',3425,timeout=timeout)
-                        try:
-                            headers={'Content-Type':'application/json','User-Agent':'swarm/'+job_id}
-                            if os.getenv('SWARM_MAGPIE_KEY'):headers['Authorization']='Bearer '+os.environ['SWARM_MAGPIE_KEY']
-                            conn.request('POST',self.path,payload,headers);reply=conn.getresponse();row['status']=reply.status
-                            self.send_response(reply.status);self.send_header('Content-Type',reply.getheader('Content-Type','text/event-stream'));self.end_headers()
-                            for line in reply:self.wfile.write(line);self.wfile.flush()
-                        finally:conn.close()
-                with http.server.ThreadingHTTPServer(('127.0.0.1',0),Proxy) as httpd:
-                    threading.Thread(target=httpd.serve_forever,daemon=True).start()
-                    (Path(h)/'config.toml').write_text('[providers.magpie]\ntype="openai-compatible"\nbase_url="http://127.0.0.1:%d/v1"\napi_key_env="LOCAL_ID"\nsupports_reasoning_effort=true\n'%httpd.server_port)
-                    penv=dict(PATH=path,HOME=h,JCODE_HOME=h,JCODE_NO_TELEMETRY='1',NO_PROXY='127.0.0.1',LOCAL_ID=job_id)
-                    prompt=json.dumps({'task':t['goal'],'acceptance':t.get('acceptance'),'context':job.get('Instructions'),'previous':job.get('Previous')})+' Read only within current repository.'
-                    try:lines=run(['jcode','--no-update','--provider-profile','magpie','--model',group,'--tools','read,grep,glob','run','--ndjson','--effort','medium',prompt],wd,timeout,penv)
-                    finally:httpd.shutdown()
-                text=next(x['text'] for x in map(json.loads,lines.splitlines()) if x['type']=='done')
-                if not routes:raise ValueError('no gateway requests')
-                resp['Result']['routes']=routes
+            raise ValueError('Model jobs require the Go node with SW-022 dual-group preflight')
         else:
             text=run(cfg['actions'][t['action']],wd,timeout)
         if git(wd,'status','--porcelain') or git(wd,'rev-parse','HEAD')!=sha:raise ValueError('read-only job modified checkout')

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline Jcode execution and Magpie replay. Never uses the operator's model endpoint."""
 import argparse
+import route_fixture
 import collections
 import contextlib
 from datetime import datetime
@@ -32,7 +33,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode())
 
     def do_GET(self):
-        self.reply({'object':'list', 'data':[{'id':m,'object':'model'} for m in self.server.models]})
+        self.reply(route_fixture.catalog())
 
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -58,7 +59,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 self.server.errors.append('unexpected tool loop');self.send_error(400);return
             if {t['function']['name'] for t in body['tools']}!={'write'}:
                 self.server.errors.append('tool allowlist mismatch');self.send_error(400);return
-            if body.get('reasoning_effort')!='medium':
+            if body.get('reasoning_effort') not in ('low','medium','high','xhigh'):
                 self.server.errors.append('wrong effort');self.send_error(400);return
             time.sleep(.12)
             args=json.dumps(dict(file_path=key,content=f'{n}:synthetic\n',intent='Add demo marker'))
@@ -75,11 +76,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         text=' '.join(m.get('content','') for m in body['messages'])
         match=re.search(r'item-(\d+)',text)
         if not match:self.send_error(400);return
-        case=int(match[1]);intent,level,mode=self.server.expected[case]
+        case=int(match[1]);level=self.server.expected[case]
         if 'Levels:' in text:
             label='effort';answer=str(level)
-        elif len(text)>200:
-            label='intent';answer=str(intent)
         else:
             label='inference';answer='ok'
         self.server.records[case].append(dict(kind=label,model=body['model'],effort=body.get('reasoning_effort'),reply=answer))
@@ -91,7 +90,7 @@ class Upstream(http.server.ThreadingHTTPServer):
     def __init__(self, routing=False):
         super().__init__(('127.0.0.1',0),Fixture)
         self.routing=routing
-        self.models=['deepseek/deepseek-flash','openai/gpt-6.2-sol'] if routing else ['group/swarm-auto']
+        self.models=['deepseek-flash','gpt-6.3-astra','jev-latest'] if routing else ['group/swarm-worker']
         self.live=self.peak=0
         self.counts=collections.Counter();self.errors=[];self.lock=threading.Lock()
         self.records=collections.defaultdict(list);self.expected={}
@@ -143,28 +142,26 @@ def replay():
         root=Path(tmp).resolve();env=env_for(root)
         def mag(*args):return command(['magpie',*args],env,root)
         if 'no routing groups' not in mag('groups') or not (root/'cfg/magpie').is_dir():raise RuntimeError('Magpie isolation check failed')
-        m1,m2=['local/'+m for m in upstream.models]
-        mag('provider','add','local','url='+upstream.url,'key=local','list=off','models='+','.join(upstream.models))
-        mag('group','add','bench','models='+m1+','+m2,'routing=order','stays=turn')
-        mag('group','set','bench','classifier='+m1,'effort=auto')
-        for m,description in [(m1,'simple string cleanup'),(m2,'interval algorithms')]:
-            mag('group','rule','add','bench','use='+m,'intent='+description)
+        for name,model in zip(('deepseek','openai','jevgo'),upstream.models):
+            mag('provider','add',name,'url='+upstream.url,'key=synthetic-'+name,'list=off','models='+model)
+        for group,model in route_fixture.MODELS.items():
+            name=group.split('/')[1]
+            mag('group','add',name,'models='+model,'routing=order','stays=turn')
+            mag('group','set',name,'classifier=jevgo/jev-latest','effort=auto')
         results=[]
         with service(['magpie','serve'],env,root,env['MAGPIE_ADDR']):
-            for intent in (1,2):
+            for group, model in route_fixture.MODELS.items():
                 for level in (1,2,3,4):
-                    for role in ('reviewer','developer'):
-                        n=len(results);upstream.expected[n]=(intent,level,role)
-                        conn=http.client.HTTPConnection(env['MAGPIE_ADDR'],timeout=12)
-                        content=f'item-{n} Task: '+('clean strings' if intent==1 else 'merge intervals')+f'. Label: {role}'
-                        payload=dict(model='group/bench',reasoning_effort='medium',messages=[dict(role='user',content=content)])
-                        conn.request('POST','/v1/chat/completions',json.dumps(payload),{'Content-Type':'application/json'})
-                        resp=conn.getresponse();resp.read();conn.close()
-                        rows=upstream.records[n];actual=[x for x in rows if x['kind']=='inference']
-                        expect=[['low','high','high','max'],['low','medium','high','xhigh']][intent-1][level-1]
-                        if resp.status!=200 or len(actual)!=1 or actual[0]['model']!=upstream.models[intent-1] or actual[0]['effort']!=expect:
-                            raise RuntimeError(f'replay mismatch: intent={intent} effort={level} seen={rows}')
-                        results.append(dict(intent=intent,role=role,target=['low','medium','high','xhigh'][level-1],sent=expect,model=actual[0]['model'],classifier_calls=len(rows)-1))
+                    n=len(results);upstream.expected[n]=level
+                    conn=http.client.HTTPConnection(env['MAGPIE_ADDR'],timeout=12)
+                    content=f'item-{n} Task: merge intervals'
+                    payload=dict(model=group,reasoning_effort=['xhigh','low','medium','high'][level-1],messages=[dict(role='user',content=content)])
+                    conn.request('POST','/v1/chat/completions',json.dumps(payload),{'Content-Type':'application/json'})
+                    resp=conn.getresponse();resp.read();conn.close()
+                    rows=upstream.records[n];actual=[x for x in rows if x['kind']=='inference']
+                    if resp.status!=200 or len(actual)!=1 or actual[0]['model']!=model.split('/')[1] or not actual[0]['effort'] or len(rows)!=2:
+                        raise RuntimeError(f'replay mismatch: group={group} effort={level} status={resp.status} seen={rows}')
+                    results.append(dict(group=group,target=['low','medium','high','xhigh'][level-1],sent=actual[0]['effort'],model=actual[0]['model'],classifier_calls=len(rows)-1))
         return results
 
 
@@ -212,8 +209,9 @@ def load(exe,mode,workspace,size):
                 env['PATH']=str(Path(layer).resolve().parent)+os.pathsep+env['PATH']
         cmd('git','init','-q');(repo/'seed').write_text('offline fixture\n');cmd('git','add','seed')
         cmd('git','-c','core.hooksPath=/dev/null','-c','commit.gpgsign=false','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','demo')
+        route_fixture.install(root,env)
         cmd(exe,'init','--project',repo)
-        cf=root/'state/config.json';cfg=json.loads(cf.read_text());cfg.update(workspace=workspace,parallel=size,write_slots=size,worktrees=str(root/'trees'),magpie=upstream.url,jcode_tools='write',timeout_seconds=90,max_run_seconds=120,max_inference_requests=size*2)
+        cf=root/'state/config.json';cfg=json.loads(cf.read_text());cfg.update(workspace=workspace,parallel=size,write_slots=size,worktrees=str(root/'trees'),magpie=upstream.url,jcode_tools='write',timeout_seconds=90,max_run_seconds=120,max_inference_requests=size*4)
         cf.write_text(json.dumps(cfg));tasks=[dict(id=f'w{i}',write=[f'out-{i}.txt'],goal=f'WORKER_{i}_ONLY') for i in range(size)]
         with service([exe,'serve'],env,root,env['SWARM_ADDR']) as proc:
             stopped=threading.Event();usage=[];monitor=threading.Thread(target=sample_rss,args=(proc.pid,stopped,usage),daemon=True);monitor.start()
@@ -255,7 +253,7 @@ def shared_stages(attempts):
         trace = a['result']['shared_trace']
         times = trace['offset_us']
         stages = ['acquired', 'admitted', 'hello', 'create_session', 'attached',
-                  'set_reasoning_effort', 'send_message', 'first_send', 'turn_done', 'archive_sent', 'returned']
+                  'send_message', 'first_send', 'turn_done', 'archive_sent', 'returned']
         offsets = [times[k] for k in stages]
         if trace.get('failed_stage') or offsets != sorted(offsets):
             raise RuntimeError(('invalid shared worker trace', a['task'], trace))

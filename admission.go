@@ -84,7 +84,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 	if q.Mode == "" {
 		q.Mode = "auto"
 	}
-	if !one(q.Mode, "local", "remote", "hybrid", "auto") || !one(q.Commander, "codex", "claude-code", "manual") || q.Goal == "" || len(q.Goal) > 20000 {
+	if !one(q.Mode, "local", "remote", "hybrid", "auto") || !one(q.Commander, "codex", "manual") || q.Goal == "" || len(q.Goal) > 20000 {
 		return nil, errors.New("invalid goal, mode or commander")
 	}
 	if q.Commander == "manual" && len(q.Tasks) == 0 {
@@ -108,7 +108,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 			return nil, e
 		}
 	}
-	var path, source string
+	var path, source, policy string
 	prior, e := en.probeLocked(ctx, "create:"+key, key, fp, func(probe context.Context) error {
 		// Only the leader runs Git. Bound concurrent lookups independently of workers.
 		select {
@@ -127,6 +127,13 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 			return err
 		}
 		source = origin(probe, path)
+		if needsModels(q) {
+			routes, err := checkRoutes(probe, en.c)
+			if err != nil {
+				return err
+			}
+			policy = routes.Fingerprint
+		}
 		return probe.Err()
 	})
 	if prior != nil || e != nil {
@@ -152,7 +159,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 			}
 		}
 	}
-	r := &Run{ID: uid(), Created: now(), Path: path, Origin: source, Request: q, State: "queued", Epoch: 1, Revision: 1, Phase: "plan", Tasks: q.Tasks, Selections: map[string]string{}, Deadline: time.Now().Unix() + int64(en.c.MaxSeconds)}
+	r := &Run{ModelPolicy: policy, ID: uid(), Created: now(), Path: path, Origin: source, Request: q, State: "queued", Epoch: 1, Revision: 1, Phase: "plan", Tasks: q.Tasks, Selections: map[string]string{}, Deadline: time.Now().Unix() + int64(en.c.MaxSeconds)}
 	if len(r.Tasks) > 0 {
 		r.Phase = "execute"
 	}

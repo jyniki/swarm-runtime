@@ -16,6 +16,7 @@ import (
 // The coordinator sends only the approved step, never a checkout, credential or binary.
 type dispatch struct {
 	ID, Run, Project, Base, Origin string
+	ModelPolicy                    string `json:"model_policy,omitempty"`
 	Task                           Task
 	Timeout, Requests              int
 	Instructions                   []string
@@ -42,6 +43,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		job.Previous = append(job.Previous, trim(prev.Result.Text, 2000))
 	}
 	if one(t.Action, "", "jcode") {
+		job.ModelPolicy = r.ModelPolicy
 		job.Requests = 4
 		if e := reserve(ctx, r.ID, c.MaxRequests, job.Requests); e != nil {
 			return Result{}, e
@@ -121,18 +123,11 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		t.Node = "local"
 		t.Depends = nil
 		req := Request{Project: j.Project, Base: j.Base, Mode: "local"}
-		if one(t.Action, "", "jcode") {
-			cleanup, err := startPolicy(ctx, &c)
-			if err != nil {
-				return Result{}, err
-			}
-			defer cleanup()
-		}
 		if e = validatePlan(c, req, []Task{t}, false); e != nil {
 			return Result{}, e
 		}
 		a := &Attempt{ID: j.ID, Node: "local"}
-		r := &Run{ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
+		r := &Run{ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
 		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 			return Result{}, e
 		}

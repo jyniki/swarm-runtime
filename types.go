@@ -80,22 +80,12 @@ func decode(b []byte, x any) error {
 	return d.Decode(x)
 }
 
-type Policy struct {
-	Classifier string   `json:"classifier"`
-	Models     []string `json:"models"`
-	Rules      []struct {
-		Intent string `json:"intent"`
-		Model  string `json:"model"`
-	} `json:"rules"`
-}
 type Config struct {
 	DemoSessions  bool                `json:"demo_sessions,omitempty"`
 	DefaultChecks map[string][]string `json:"project_checks,omitempty"`
 	RequireChecks bool                `json:"require_checks"`
 
-	Publish          map[string]string `json:"candidate_push_remote,omitempty"`
-	Policy           *Policy           `json:"isolated_routing,omitempty"`
-	sidecarEnv       []string
+	Publish          map[string]string   `json:"candidate_push_remote,omitempty"`
 	Projects         map[string]string   `json:"projects"`
 	Roots            []string            `json:"roots"`
 	Nodes            map[string]Node     `json:"nodes"`
@@ -113,8 +103,8 @@ type Config struct {
 	MaxSeconds       int                 `json:"max_run_seconds"`
 	MaxRequests      int                 `json:"max_inference_requests"`
 	Magpie           string              `json:"magpie"`
-	Group            string              `json:"group"`
-	CodexProfile     string              `json:"codex_profile,omitempty"`
+	ControllerGroup  string              `json:"controller_group"`
+	WorkerGroup      string              `json:"worker_group"`
 	JcodeTools       string              `json:"jcode_tools"`
 }
 type Node struct {
@@ -126,10 +116,11 @@ type Node struct {
 }
 
 func defaults() Config {
-	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", Workspace: "auto", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, Magpie: "http://127.0.0.1:3425/v1", Group: "group/swarm-auto", JcodeTools: "read,glob,grep,write,apply_patch"}
+	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, Magpie: "http://127.0.0.1:3425/v1", ControllerGroup: controllerGroup, WorkerGroup: workerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
 }
 func config() (Config, error) {
 	c := defaults()
+	c.ControllerGroup, c.WorkerGroup = "", "" // Never fill missing bindings from defaults on disk.
 	b, e := os.ReadFile(filepath.Join(home(), "config.json"))
 	if e != nil {
 		return c, e
@@ -140,7 +131,10 @@ func config() (Config, error) {
 	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 1 || c.Timeout < 1 || c.MaxSeconds < 1 {
 		return c, errors.New("limits must be positive")
 	}
-	if !one(c.Commander, "codex", "claude-code", "manual") {
+	if err := gateway(c); err != nil {
+		return c, err
+	}
+	if !one(c.Commander, "codex", "manual") {
 		return c, errors.New("invalid commander")
 	}
 	if !one(c.Workspace, "auto", "layerfs", "git") {
@@ -197,6 +191,12 @@ type Command struct {
 	Reference string `json:"reference,omitempty"`
 }
 type Route struct {
+	Kind              string  `json:"kind"`
+	Turn              int     `json:"turn"`
+	Effective         string  `json:"effective_effort"`
+	Routed            string  `json:"sent_model"`
+	CostKnown         bool    `json:"cost_known,omitempty"`
+	Failure           string  `json:"failure,omitempty"`
 	PolicyFingerprint string  `json:"policy_fingerprint,omitempty"`
 	Response          string  `json:"response_id,omitempty"`
 	Request           string  `json:"request_id,omitempty"`
@@ -239,6 +239,7 @@ type Attempt struct {
 	Result   Result `json:"result"`
 }
 type Run struct {
+	ModelPolicy     string            `json:"model_policy,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`
 	ID              string            `json:"id"`
 	Created         string            `json:"created"`

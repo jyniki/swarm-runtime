@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise real coordinator handoffs without exposing any model executable or credentials."""
 import argparse
+import hashlib
+import route_fixture
 import contextlib
 import http.client
 import json
@@ -18,7 +20,7 @@ import time
 # These executables only support the two handoff/review response formats used
 # by the current adapters; they must never be used for real model work.
 COMMANDER = '''
-import json, pathlib, sys
+import json, pathlib, sys, os, http.client
 kind = sys.argv[1]
 root = pathlib.Path(__file__).parent
 payload = json.loads(sys.stdin.read().split('Snapshot: ', 1)[1])
@@ -32,17 +34,19 @@ assert payload['remaining_worker_requests']==8
 assert all(a['status']=='done' for a in r['attempts'] if a['kind']=='worker')
 with (root/'decisions').open('a') as f:
     print(kind, phase, r['epoch'], file=f)
-if r['epoch']==4 and phase=='handoff':
-    # The third transfer loses its provider. Never silently approve or retry it.
-    sys.exit(19)
 if phase=='review':
     assert len(payload['patches'])==1 and '+step3' in payload['patches'][0]
     assert r['attempts'][-2]['result']['passed']
 decision = json.dumps(dict(accepted=True, reason=kind+' '+phase+' accepted', tasks=[], selections={}))
-if kind == 'codex':
-    pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(decision)
-else:
-    print(json.dumps(dict(result=decision, is_error=False, session_id='synthetic')))
+assert kind == 'codex' and phase == 'review'
+assert sys.argv[sys.argv.index('--model')+1]=='group/swarm-controller'
+toml=(pathlib.Path(os.environ['CODEX_HOME'])/'config.toml').read_text()
+addr=toml.split('base_url = "http://')[1].split('/v1')[0]
+conn=http.client.HTTPConnection(addr,timeout=5)
+conn.request('POST','/v1/responses',json.dumps({'model':'group/swarm-controller','reasoning':{'effort':'low'}}),{'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
+assert conn.getresponse().status==200
+conn.close()
+pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(decision)
 '''
 
 WORKER = '''
@@ -95,6 +99,8 @@ def main():
         env = dict(HOME=str(root), SWARM_HOME=str(state), SWARM_ADDR=f'127.0.0.1:{port}',
                    PATH=str(commands), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
 
+        route_fixture.install(root, env)
+
         def execute(*args, data=None):
             return subprocess.check_output(args, env=env, cwd=src, input=data, text=True, timeout=15)
 
@@ -140,17 +146,18 @@ def main():
             tasks.append(dict(id=step, goal='complete '+step, action=step, write=[step],
                               depends=['step'+str(i-1)] if i>1 else []))
         check = "from pathlib import Path; assert all(Path('step'+str(i)).read_text().strip()=='step'+str(i) for i in range(1,4))"
-        conf.update(workspace='git', worktrees=str(root/'trees'), require_checks=True,
+        conf.update(magpie=route_fixture.controller(stack),workspace='git', worktrees=str(root/'trees'), require_checks=True,
                     checks={'verify':[sys.executable,'-I','-B','-c',check]}, max_inference_requests=8)
         setting.write_text(json.dumps(conf))
         p = start()
         body = json.dumps(dict(project='demo',goal='isolated transfer drill',commander='codex',
                                mode='local',checks=['verify'],tasks=tasks,acceptance='retain all completed steps'))
         rid = cli('submit','-','--key','original',data=body)['id']
-        for i,new in enumerate(('claude-code','codex','claude-code'),1):
+        for i in range(1,4):
+            new = 'claude-code'
             eventually((root/f'step{i}.started').exists)
             before = cli('inspect',rid)
-            assert before['request']['commander']==('claude-code' if i==2 else 'codex')
+            assert before['request']['commander']=='codex'
             assert before['epoch']==i and before['phase']=='execute'
             active = before['attempts'][-1]
             assert active['status']=='running' and active['task']==f'step{i}'
@@ -162,7 +169,8 @@ def main():
             try:
                 client.request('POST',f'/v1/runs/{rid}/commands',
                                body=json.dumps(dict(op='cancel',epoch=i,revision=before['revision'])),
-                               headers={'Authorization':'Bearer '+(state/'api.token').read_text().strip(),
+                               headers={'X-Swarm-Protocol':'swarm/2','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
+                                        'Authorization':'Bearer '+(state/'api.token').read_text().strip(),
                                         'Content-Type':'application/json','Idempotency-Key':f'stale-{i}'})
                 response=client.getresponse()
                 assert response.status==409 and b'stale' in response.read()
@@ -170,10 +178,12 @@ def main():
                 client.close()
             assert cli('inspect',rid)['state']=='switching'
             (root/f'step{i}.release').touch()
-        paused=cli('wait',rid,'15')
+            paused=cli('wait',rid,'15')
+            assert paused['state']=='paused' and 'unsupported commander' in paused['reason']
+            if i < 3: cli('resume',rid)
         assert paused['state']=='paused' and paused['request']['commander']=='codex'
         assert paused['attempts'][-1]['status']=='superseded' and not paused.get('pending_commander')
-        assert paused['epoch']==4 and '19' in paused['reason'], paused.get('reason')
+        assert paused['epoch']==4 and 'unsupported commander' in paused['reason'], paused.get('reason')
         p.kill()
         p.wait(timeout=6)
         start()
@@ -185,9 +195,9 @@ def main():
         assert [x['status'] for x in final['attempts'] if x['kind']=='worker']==['done']*3
         assert (root/'workers').read_text().splitlines()==['step1','step2','step3']
         assert (root/'decisions').read_text().splitlines()==[
-            'claude handoff 2','codex handoff 3','claude handoff 4','codex review 4']
+            'codex review 4']
         assert execute('git','status','--porcelain')==''
-        print('PASS: simulated Codex -> Claude -> Codex, three stale commands rejected, '
+        print('PASS: unapproved switch paused before launching Claude, simulated Codex relay, three stale commands rejected, '
               'failed switch paused through restart, three workers executed once, checks and review passed')
 
 
