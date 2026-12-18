@@ -2,7 +2,7 @@
 
 ## 运行接口
 
-`swarmd` 使用本机回环 HTTP，要求 `Authorization: Bearer <api.token 文件内容>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。所有 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
+`swarmd` 使用本机回环 HTTP，要求 `Authorization: Bearer <api.token 文件内容>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
 
 |方法和路径|语义|
 |---|---|
@@ -11,6 +11,7 @@
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
 |POST /v1/runs/{id}/commands|`{"op":"switch","value":"claude-code","epoch":1,"revision":1}`。过时代次或修订被拒绝。CLI 会先读取当前版本|
+|POST /v1/demo/session|仅隔离 Demo 开启。由服务端按来源、环境和会话定位；`status`、`history` 只读，`new`、`use` 使用独立的 `event_id`|
 |GET /v1/runs/{id}/events|`after` 或 `Last-Event-ID` 指定上次序号，默认每批 256；`Accept: text/event-stream` 实时续传|
 |GET /v1/runs/{id}/artifacts|结果摘要、工作目录、每次尝试、路由与补丁路径|
 
@@ -20,7 +21,29 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 ## 连接三个工作台
 
-`integrations/workbench.py` 是 CLI 桥接，使用工作台已有的授权，不修改工作台。只读解析默认只输出外部记录标识，不把工单内容直接当作提示。命令示例：
+### 已有原生 Demo 会话：只读查询
+
+`integrations/workbench.py --native status` 查当前 Run；`--native history` 同时返回该会话关联的 Run ID 列表。命令只调用 `swarmctl demo-session`，无需登录或启动工作台。先将 `SWARM_HOME` 和 `SWARM_ADDR` 指向原会话使用的、正在运行的隔离协调器，可用 `SWARMCTL` 指定 CLI 绝对路径。将示例中的占位符替换为实际标识。
+
+```sh
+python3 integrations/workbench.py t3 ACP_SESSION_ID --native history
+python3 integrations/workbench.py orca CHAT_UUID --bot BOT_UUID --native status
+python3 integrations/workbench.py multica PROFILE_SESSION_ID --agent AGENT_UUID --environment WORKSPACE_UUID --native status
+```
+
+|来源|精确定位信息|
+|---|---|
+|T3|Go ACP `session/new` 返回的 `sessionId`（24 位小写十六进制），加上 ACP 启动时的 `--environment`（默认 `local`）。T3 `threadId`、T3 数据目录和 Swarm Run ID 均不能代替 ACP 会话 ID。|
+|Orca|专属入口配置的 `--native-bot` UUID 和本机实际聊天 UUID。手填代号模式是单独的命名空间，可用 `swarmctl demo-session orca local-swarm-bot 代号 status` 查询。|
+|Multica|Profile 回执里的 `sessionID`（`ses_` 加 32 位小写十六进制），以及同一次指派的工作区 UUID 和 Agent UUID。Issue 标题、Issue ID 和单次任务 ID 均不能代替它。|
+
+续读时给 `--native status` 增加 `--after 上次cursor`。只有来自同一 Run 的游标有效，切换 Run 后从 0 查起。`origin_session=true` 仅表示这个会话是 Run 的原始发起方，不代表当前操作者有审批权限。`history` 包含历史 ID，`run_id` 才是当前选择，不能用列表顺序推断。标识不可用、绑定不存在或服务离线时命令失败，不回退到标题查找、创建、绑定或派工。`--native` 与 `--bind`、`--goal`、`--list`、`--project`、`--event` 互斥。
+
+复验：`python3 -B integrations/test_workbench.py bin/swarmctl`，使用独立合成协调器预置三端绑定，核对历史、游标、跨会话拒绝、未访问宿主 CLI 和查询前后 Run 快照不变。该测试不替代真实宿主联调。
+
+### 旧版外部记录桥接
+
+不带 `--native` 时使用工作台已有授权解析外部记录，默认只输出记录标识。`--list` 只查旧版桥接的关联，不能用空列表推断原生会话没有任务。`--goal` 独立派工；不要用它查进度或重发未知回执。命令示例：
 
 ```sh
 python3 integrations/workbench.py orca REPO_NAME --environment ENV_ID
