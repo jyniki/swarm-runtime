@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -147,6 +148,44 @@ def main():
             )
         )
 
+    def confirmed_cancel(target):
+        # SIGTERM also means daemon shutdown. Multica revokes the task token
+        # immediately on cancellation, so require an independent owner receipt
+        # from the private Demo directory. Never fall back to owner credentials.
+        if cfg.get("cancel_receipts") is not True or not re.fullmatch(r"[a-f0-9-]{36}", task):
+            return False
+        proof = config.parent / f"cancel-{task}.json"
+        expected = dict(
+            workspace=workspace, agent=agent, issue=issue, task=task, run=target,
+            status="cancelled", actor="member",
+        )
+        # The OpenCode transport allows 5s between SIGTERM and SIGKILL.
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                fd = os.open(proof, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                time.sleep(.05)
+                continue
+            except OSError:
+                return False
+            try:
+                with os.fdopen(fd, "rb") as src:
+                    info = os.fstat(fd)
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600
+                        or info.st_size > 1024
+                        or json.loads(src.read(1025)) != expected
+                    ):
+                        return False
+                    proof.unlink()
+                    return True
+            except (ValueError, OSError):
+                return False
+        return False
+
     emit("step_start")
     if dispatch.get("trigger_comment_id"):
         # Neither a receipt nor an arbitrary comment is a dispatch command.
@@ -161,13 +200,24 @@ def main():
         if r["run_id"] != target:
             raise SystemExit("Swarm binding changed")
         if stopped:
-            if r["state"] in ("running", "queued"):
-                view("cancel", target)
-            raise SystemExit("interrupted")
+            break
         if r["verified"] or r["state"] in ("blocked", "cancelled", "paused"):
             break
         time.sleep(0.15)
-        r = view("status")
+        if stopped:
+            break
+        try:
+            r = view("status")
+        except subprocess.CalledProcessError:
+            # The daemon signals the process group, including an active poll.
+            if not stopped:
+                raise
+            break
+    if stopped and r["run_id"] == target and r["state"] in ("running", "queued"):
+        if confirmed_cancel(target):
+            view("cancel", target)
+            raise SystemExit("confirmed Multica cancellation")
+        raise SystemExit("interrupted; detached without cancelling Swarm")
     if not r["verified"] or stopped or r["run_id"] != target:
         raise SystemExit("Swarm check incomplete")
     if cfg.get("write_receipts") is True:

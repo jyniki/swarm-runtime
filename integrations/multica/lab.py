@@ -6,18 +6,21 @@ from pathlib import Path
 
 B = Path(__file__).resolve().parent
 S = B.parents[1]
+sys.path.insert(0, str(B.parent))
+from fixture import git_env
+
 if len(sys.argv) != 2:
     raise SystemExit("Pass an isolated checkout of multica v0.16.1")
 mcroot = Path(sys.argv[1]).resolve()
 if (
     subprocess.check_output(
-        ["git", "-C", mcroot, "rev-parse", "HEAD"], text=True
+        ["git", "-C", mcroot, "rev-parse", "HEAD"], text=True, env=git_env()
     ).strip()
     != "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b"
 ):
     raise SystemExit("Unexpected Multica source version")
 if subprocess.check_output(
-    ["git", "-C", mcroot, "status", "--porcelain"], text=True
+    ["git", "-C", mcroot, "status", "--porcelain"], text=True, env=git_env()
 ).strip():
     raise SystemExit("Use a clean temporary clone")
 if not __debug__:
@@ -78,6 +81,7 @@ with (
         subprocess.run(
             ["go", "build", "-overlay=" + str(overlay), "-o", d / name, "./cmd/" + cmd],
             cwd=mcroot / "server",
+            env=git_env(live=True),
             check=True,
             timeout=240,
         )
@@ -249,7 +253,15 @@ with (
     cfg = json.loads(cf.read_text())
     # An isolated sentinel makes the cancellation window deterministic.
     gate=d/'slow'
-    action = [sys.executable,'-B','-c',"import time,sys,runpy,pathlib; time.sleep(12 if pathlib.Path(sys.argv[1]).is_file() else 0);runpy.run_path('verify.py')",str(gate)]
+    action = [sys.executable, "-B", "-c", """
+import time, sys, runpy, pathlib
+gate = pathlib.Path(sys.argv[1])
+for _ in range(400):
+    if not gate.exists():
+        break
+    time.sleep(0.05)
+runpy.run_path('verify.py')
+""", str(gate)]
     verify = {"verify": [sys.executable, "-B", "verify.py"]}
     cfg.update(
         roots=[],
@@ -286,7 +298,12 @@ with (
     ad.write_text(
         "#!"
         + sys.executable
-        + "\n"
+        + """
+import os
+from pathlib import Path
+if os.getenv("MULTICA_TASK_ID"):
+    (Path(__file__).parent.parent / (os.environ["MULTICA_TASK_ID"] + ".pid")).write_text(str(os.getpid()))
+"""
         + (S / "integrations/multica/profile.py").read_text()
     )
     ad.chmod(0o700)
@@ -360,6 +377,7 @@ with (
                 agent=aid,
                 project=pid,
                 write_receipts=True,
+                cancel_receipts=True,
             )
         )
     )
@@ -569,6 +587,43 @@ with (
     say('PASS: 3 origins, 3 distinct runs, no duplicate execution')
 
     gate.touch()
+    # Interrupt only this fixture's attached profile, without cancelling its
+    # Multica task. The originating Orca run must still reach review.
+    other = orca_call("demo_start", "detach-check")["run_id"]
+    attached = mc(
+        "issue", "create", "--allow-duplicate", "--title", "SWARM_DEMO_CHECK",
+        "--project", pid, "--status", "todo",
+    )["id"]
+    sid = "ses_" + hashlib.sha256(f"{wid}:{aid}:{attached}".encode()).hexdigest()[:32]
+    ctlrun("demo-session", "multica", wid, aid + ":" + sid, "attach", other)
+    mc("issue", "assign", attached, "--to-id", aid)
+    for _ in range(50):
+        active = mc("issue", "runs", attached, "--active")
+        if active and active[0]["status"] == "running":
+            pid_file = d / (active[0]["id"] + ".pid")
+            if pid_file.exists():
+                break
+        time.sleep(.15)
+    else:
+        raise AssertionError("attached profile did not start")
+    time.sleep(.6)
+    child = int(pid_file.read_text())
+    assert str(ad) in run("/bin/ps", "-p", str(child), "-o", "command=")
+    os.kill(child, signal.SIGTERM)
+    for _ in range(50):
+        rows = mc("issue", "runs", attached)
+        if any(row["id"] == active[0]["id"] and row["status"] == "failed" for row in rows):
+            break
+        time.sleep(.15)
+    else:
+        raise AssertionError("interrupted profile did not detach")
+    gate.unlink()
+    completed = json.loads(ctlrun("wait", other, "20"))
+    assert completed["state"] == "awaiting_review", completed["state"]
+    assert len(json.loads(ctlrun("inspect", other))["attempts"]) == 2
+    say("PASS: bare SIGTERM detached the Multica profile; Orca-origin Run verified once")
+
+    gate.touch()
     prior={r['id'] for r in json.loads(ctlrun('list'))}
     ci=mc('issue','create','--allow-duplicate','--title','SWARM_DEMO_CHECK','--project',pid,'--assignee-id',aid,'--status','todo')['id']
     for _ in range(50):
@@ -577,12 +632,34 @@ with (
         if active and extra and extra[0]['state']=='running':break
         time.sleep(.15)
     assert active and len(extra)==1 and extra[0]['state']=='running'
-    mc('issue','cancel-task',active[0]['id'])
+    task_id = active[0]["id"]
+    mc("issue", "cancel-task", task_id)
+    # A task's token stops working on cancellation. Only the isolated
+    # owner client can confirm the explicit request after it committed.
+    row = next(item for item in mc("issue", "runs", ci) if item["id"] == task_id)
+    assert row["workspace_id"] == wid and row["agent_id"] == aid and row["issue_id"] == ci
+    assert row["status"] == "cancelled" and row["cancelled_by"]["type"] == "member"
+    assert row["cancelled_by"]["id"] and not any(row.get(k) for k in (
+        "reassigned_to_task_id", "cancelled_by_comment_change", "failure_reason", "error"
+    ))
+    target = extra[0]["id"]
+    sid = "ses_" + hashlib.sha256(f"{wid}:{aid}:{ci}".encode()).hexdigest()[:32]
+    binding = json.loads(ctlrun("demo-session", "multica", wid, aid + ":" + sid, "status"))
+    assert binding["run_id"] == target
+    assert json.loads(ctlrun("inspect", target))["request"]["source"] == "multica"
+    proof = d / f"cancel-{task_id}.json"
+    pending = proof.with_suffix(".tmp")
+    pending.write_text(json.dumps(dict(
+        workspace=wid, agent=aid, issue=ci, task=task_id, run=target,
+        status="cancelled", actor="member",
+    )))
+    pending.replace(proof)
     for _ in range(50):
         interrupted=json.loads(ctlrun('inspect',extra[0]['id']))
         if interrupted['state']=='cancelled':break
         time.sleep(.15)
     assert interrupted['state']=='cancelled',interrupted['state']
+    assert not proof.exists()
     assert len(interrupted['attempts'])==1
     assert not any(
         c["content"].startswith("[swarm-demo:v1]")
