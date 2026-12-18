@@ -1,6 +1,10 @@
-# Swarm Runtime 1.0.0
+# Swarm Runtime 1.1.0-rc.1
 
 独立于工作台的本地协调服务。一个 Run 固定一个 Git 仓库、一份基线和一个有效总控。Codex 或 Claude Code 通过结构化决策驱动任务图，Jcode 在独立工作区内执行；Magpie 根据任务选择推理资源。交付的是可审查的 Git Worktree 与证据，不会自动合入业务分支。
+
+### 策略与运行记录
+
+本分支只增加证据读取，不修改 Magpie 选路。无在途尝试时用 `swarmctl evidence RUN_ID` 输出精简 JSON。进程中不启动策略搜索、评分或回写。未来离线策略优化由独立的 [自迭代 Agent](docs/evolution.md) 完成。当前计划见 [ROADMAP](ROADMAP.md)。
 
 ## 当前这台 Mac
 
