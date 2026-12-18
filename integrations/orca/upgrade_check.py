@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build an old synthetic state, migrate it, then verify an offline restore."""
 import json
+from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
@@ -9,10 +10,11 @@ import sys
 import tempfile
 from install_demo import install
 
-if len(sys.argv) != 2:
-    raise SystemExit('Pass the previous demo-capable binary (from be8ee72)')
+if len(sys.argv) not in (2, 3):
+    raise SystemExit('Usage: upgrade_check.py PREVIOUS_DEMO_BINARY [CANDIDATE_BINARY]')
 old = Path(sys.argv[1]).resolve(strict=True)
-new = Path(__file__).resolve().parents[2]/'bin/swarmctl'
+new = (Path(sys.argv[2]).resolve(strict=True) if len(sys.argv) == 3
+       else Path(__file__).resolve().parents[2]/'bin/swarmctl')
 if not __debug__:
     raise SystemExit('Do not disable checks')
 if old.samefile(new) or old.read_bytes()==new.read_bytes():
@@ -30,20 +32,27 @@ with tempfile.TemporaryDirectory(prefix='demo-upgrade-') as t:
         assert view['verified']
         return view['run_id']
     def audit(expect):
-        with sqlite3.connect('file:'+str(state/'state.db')+'?mode=ro',uri=True) as db:
+        with closing(sqlite3.connect((state/'state.db').as_uri()+'?mode=ro',uri=True)) as db:
             assert db.execute('pragma quick_check').fetchone()[0]=='ok'
-            assert db.execute('select count(*) from runs').fetchone()[0]==1
-            exists=db.execute("select count(*) from sqlite_master where name='session_history'").fetchone()[0]
+            [(run, body)] = db.execute('select id, body from runs').fetchall()
+            assert run == rid
+            attempts = json.loads(body)['attempts']
+            assert [(a['kind'], a['status']) for a in attempts] == [('worker', 'done'), ('integration', 'done')]
+            [(ref, bound)] = db.execute('select ref, run from sessions').fetchall()
+            assert bound == rid
+            exists=db.execute("select count(*) from sqlite_master where type='table' and name='session_history'").fetchone()[0]
             assert exists==expect, f"expected session_history={expect}, observed {exists}"
-            if exists:assert db.execute('select run from session_history').fetchall()==[(rid,)]
-        db.close()
-    rid=rpc('demo_start');audit(0)
+            if exists:
+                assert db.execute('select ref, run from session_history').fetchall() == [(ref, rid)]
+            return ref, [a['id'] for a in attempts]
+    rid=rpc('demo_start')
+    original = audit(0)
     shutil.copytree(state,base/'offline')
     shutil.copyfile(new,base/'swarmctl')
     assert rpc('demo_status')==rid and rpc('demo_start')==rid
-    audit(1)
+    assert audit(1) == original
     state.rename(base/'upgraded');(base/'offline').rename(state)
     shutil.copyfile(old,base/'swarmctl')
     assert rpc('demo_status')==rid
-    audit(0)
-    print('PASS: original binding -> updated session history -> offline rollback; one Run, unchanged ID, SQLite OK')
+    assert audit(0) == original
+    print('PASS: session_history 0 -> 1 -> 0; same binding, Run, worker and integration IDs; SQLite OK')
