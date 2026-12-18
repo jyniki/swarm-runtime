@@ -1,0 +1,105 @@
+"""Build only the explicitly listed release assets from the frozen source tree."""
+import gzip
+import json
+import subprocess
+import sys
+import tarfile
+
+from fixture import git_env
+
+
+DEMO = (
+    'docs/release.md',
+    'docs/multica.md',
+    'examples/swarm-demo/ORCA-BOT.md',
+    'examples/swarm-demo/app/intervals.py',
+    'examples/swarm-demo/app/verify.py',
+    'integrations/workbench.py',
+    'integrations/orca/install_demo.py',
+    'integrations/orca/swarm-demo-mcp',
+    'integrations/multica/profile.py',
+    'integrations/multica/confirm_cancel.py',
+)
+ALIASES = ('swarm', 'swarmd', 'swarm-mcp')
+
+
+def archive(path, prefix, files, links=()):
+    """Normalize metadata, including the gzip header, independent of the build machine."""
+    with path.open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0) as gz, \
+            tarfile.open(fileobj=gz, mode='w', format=tarfile.USTAR_FORMAT) as tar:
+        for name, source in files.items():
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f'Expected regular release input: {name}')
+            entry = tarfile.TarInfo(f'{prefix}/{name}')
+            entry.size = source.stat().st_size
+            entry.mode = 0o755 if source.name == 'swarm-demo-mcp' or name == 'bin/swarmctl' else 0o644
+            with source.open('rb') as data:
+                tar.addfile(entry, data)
+        for alias in links:
+            entry = tarfile.TarInfo(f'{prefix}/bin/{alias}')
+            entry.type, entry.linkname, entry.mode = tarfile.SYMTYPE, 'swarmctl', 0o777
+            tar.addfile(entry)
+
+
+def unpack(path, dest, prefix, files, links=()):
+    expected = [f'{prefix}/{name}' for name in files] + [f'{prefix}/bin/{a}' for a in links]
+    with tarfile.open(path, 'r:gz') as tar:
+        if tar.getnames() != expected:
+            raise ValueError(f'Unexpected package contents: {path.name}')
+        for entry in tar:
+            name = entry.name.removeprefix(prefix+'/')
+            if name in files:
+                if not entry.isfile() or tar.extractfile(entry).read() != files[name].read_bytes():
+                    raise ValueError(f'Wrong file in archive: {name}')
+            elif not entry.issym() or entry.linkname != 'swarmctl':
+                raise ValueError(f'Wrong entry point: {name}')
+        # Only the exact files and same-directory links verified above.
+        tar.extractall(dest, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
+    return expected
+
+
+def package(root, info, binaries):
+    src = root/'src'
+    assets = {}
+    contents = {}
+    for name, binary in binaries.items():
+        platform = name.removeprefix('swarmctl-')
+        target = root/f'swarm-runtime-{platform}.tar.gz'
+        files = {'bin/swarmctl': binary}
+        archive(target, 'swarm-runtime', files, ALIASES)
+        contents[target.name] = unpack(target, root/platform, 'swarm-runtime', files, ALIASES)
+        assets[target.name] = target
+    demo = root/'swarm-native-demo.tar.gz'
+    files = {name: src/name for name in DEMO}
+    archive(demo, 'swarm-native-demo', files)
+    contents[demo.name] = unpack(demo, root, 'swarm-native-demo', files)
+    assets[demo.name] = demo
+
+    # Use the extracted binaries and adapters, with no fallback to PATH or src/bin.
+    host = info['host']
+    bin_dir = root/host/'swarm-runtime/bin'
+    adapter_dir = root/'swarm-native-demo/integrations'
+    env = dict(git_env(), HOME=str(root), SWARM_HOME=str(root/'isolated-state'))
+
+    def run(*args, data=None):
+        return subprocess.check_output(args, cwd=root, text=True, input=data, env=env, timeout=45).strip()
+
+    for command in ('swarmctl', *ALIASES):
+        if run(bin_dir/command, 'version') != info['version']:
+            raise ValueError(f'Unexpected version from {command}')
+    subprocess.run([sys.executable, '-B', src/'integrations/smoke.py', bin_dir/'swarmctl'],
+                   cwd=root, env=env, check=True)
+    launcher = run(sys.executable, '-B', adapter_dir/'orca/install_demo.py',
+                   '--root', root/'pilot', '--bin', bin_dir/'swarmctl')
+    request = dict(jsonrpc='2.0', id=1, method='tools/call',
+                   params=dict(name='demo_start', arguments=dict(conversation='package-test')))
+    result = json.loads(run(launcher, data=json.dumps(request)+'\n'))['result']
+    if result['isError'] or not json.loads(result['content'][0]['text'])['verified']:
+        raise ValueError('Packaged Demo did not verify')
+    if run(sys.executable, '-B', adapter_dir/'multica/profile.py', 'models') != 'swarm/demo':
+        raise ValueError('Packaged profile did not list the Demo model')
+    run(sys.executable, '-B', adapter_dir/'multica/confirm_cancel.py', '--help')
+    run(sys.executable, '-B', adapter_dir/'workbench.py', '--help')
+    info.update(package_members=contents, unpacked_smoke_host=host)
+    print(f'PASS: extracted {host} entry points, CLI smoke, synthetic MCP Run and Multica model listing')
+    return assets

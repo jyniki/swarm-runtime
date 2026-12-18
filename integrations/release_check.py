@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 from fixture import git_env
+from release_assets import DEMO, package
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ('darwin-arm64', 'linux-amd64')
@@ -59,7 +60,7 @@ def copy_preflight_inputs(repo, src):
     """A dirty checkout or unpacked source can run the same checks, not claim a release."""
     for pattern in ('*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go', 'integrations/*.py',
                     'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp',
-                    'examples/swarm-demo/app/*.py'):
+                    *DEMO):
         for path in repo.glob(pattern):
             relative = path.relative_to(repo)
             if path.is_symlink() or not path.is_file() or path.resolve() != repo.resolve()/relative:
@@ -123,15 +124,19 @@ def main():
     if not __debug__:
         parser.error('Python assertions must be enabled')
     with tempfile.TemporaryDirectory(prefix='swarm-release-') as tmp:
-        info, artifacts = verify(Path(tmp).resolve(), previous, args.go)
+        root = Path(tmp).resolve()
+        info, artifacts = verify(root, previous, args.go)
+        artifacts.update(package(root, info, artifacts))
         dest.mkdir(parents=True)
         for name, path in artifacts.items():
             shutil.copy(path, dest/name)
         info['sha256'] = {name: digest(dest/name) for name in artifacts}
-        info['passed'] = ['make acceptance', 'identical binary rejected', 'upgrade and offline rollback']
+        info['passed'] = ['make acceptance', 'identical binary rejected', 'upgrade and offline rollback',
+                          'package contents', 'unpacked native CLI and Demo smoke']
         info['cross_compiled_only'] = [t for t in TARGETS if t != info['host']]
-        (dest/'SHA256SUMS').write_text(''.join(f'{sha}  {name}\n' for name, sha in info['sha256'].items()))
         (dest/'local-check.json').write_text(json.dumps(info, indent=2)+'\n')
+        checksums = {**info['sha256'], 'local-check.json': digest(dest/'local-check.json')}
+        (dest/'SHA256SUMS').write_text(''.join(f'{sha}  {name}\n' for name, sha in checksums.items()))
         print(f'Local {"preflight" if info["preflight_only"] else "check"} passed: {dest}')
 
 

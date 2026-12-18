@@ -2,11 +2,13 @@
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 from unittest.mock import patch
 
 from fixture import fixture_env, git_env
 from release_check import snapshot
+from release_assets import ALIASES, DEMO, archive, unpack
 
 
 def commit(repo, env):
@@ -18,6 +20,32 @@ def commit(repo, env):
     git('add', '.')
     git('-c', 'user.name=demo', '-c', 'user.email=demo@example.invalid',
         '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+
+
+def check_archives(root):
+    files = {'bin/swarmctl': root/'outer/seed'}
+    archive(root/'first.tar.gz', 'swarm-runtime', files, ALIASES)
+    os.utime(root/'outer/seed', (1, 1))
+    archive(root/'second.tar.gz', 'swarm-runtime', files, ALIASES)
+    assert (root/'first.tar.gz').read_bytes() == (root/'second.tar.gz').read_bytes()
+    unpack(root/'first.tar.gz', root/'unpack', 'swarm-runtime', files, ALIASES)
+    bin_dir = root/'unpack/swarm-runtime/bin'
+    assert (bin_dir/'swarm').readlink() == Path('swarmctl')
+    assert (bin_dir/'swarm').read_text() == 'original'
+    assert os.access(bin_dir/'swarmctl', os.X_OK)
+    for name in DEMO:
+        assert Path(name).suffix not in ('.json', '.db', '.token')
+        assert not Path(name).name.startswith(('test_', 'lab.', 'benchmark', 'live.'))
+    with tarfile.open(root/'first.tar.gz') as tar:
+        assert all(member.uid == 0 and member.gid == 0 and member.mtime == 0 for member in tar)
+    contaminated = {**files, 'api.token': root/'outer/seed'}
+    archive(root/'extra.tar.gz', 'swarm-runtime', contaminated, ALIASES)
+    try:
+        unpack(root/'extra.tar.gz', root/'bad', 'swarm-runtime', files, ALIASES)
+    except ValueError:
+        assert not (root/'bad').exists()
+    else:
+        raise AssertionError('extra file accepted')
 
 
 def main():
@@ -58,8 +86,9 @@ def main():
             assert (root/'archive/internal/one/two/value.go').read_text() == 'committed'
         assert before == (outer/'.git/index').read_bytes()
         assert branch == subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=outer, env=git_env())
+        check_archives(root)
         print('PASS: caller Git index and HEAD intact, pinned tree excludes ignored files, '
-              'nested packages included, dirty and unpacked sources are preflight only')
+              'nested packages included, preflight labels, deterministic archive and extra-file rejection')
 
 
 if __name__ == '__main__':
