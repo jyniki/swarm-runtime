@@ -227,6 +227,7 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
+	Outputs  map[string]string `json:"check_outputs,omitempty"`
 	Checks   map[string]string `json:"check_receipts,omitempty"`
 	ID       string            `json:"id"`
 	Task     string            `json:"task"`

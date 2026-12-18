@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -129,10 +130,15 @@ func (r *Run) goalRetryable(x *Attempt) bool {
 	return false
 }
 
-func (r *Run) recordGoalEvidence(a *Attempt, hash string) {
+func (r *Run) recordGoalEvidence(a *Attempt, hash string, reviews map[string]string) {
 	g := r.Goal
 	for _, criterion := range r.Request.Policy.Criteria {
-		g.Evidence = append(g.Evidence, GoalEvidence{Criterion: criterion, CriterionID: digest([]byte(criterion)), Status: "passed", Hash: hash, Attempt: a.ID, GoalRevision: g.Revision, Revision: r.Revision, Base: r.Request.Base, Run: r.ID, Checks: r.Request.Checks})
+		checks := r.Request.Policy.CriterionChecks[criterion]
+		receipts := map[string]string{}
+		for _, k := range checks {
+			receipts[k] = a.Checks[k]
+		}
+		g.Evidence = append(g.Evidence, GoalEvidence{Criterion: criterion, CriterionID: digest([]byte(criterion)), Status: "passed", Hash: hash, Attempt: a.ID, GoalRevision: g.Revision, Revision: r.Revision, Base: r.Request.Base, Run: r.ID, Checks: checks, Receipts: receipts, Review: reviews[criterion]})
 	}
 	g.Verified = true
 	r.State = "ready"
@@ -148,18 +154,24 @@ func (r *Run) judgeGoal() error {
 		return errors.New("missing verified worktree evidence")
 	}
 	for _, key := range r.Request.Checks {
-		if len(a.Checks[key]) != 64 {
+		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
 			return fmt.Errorf("missing check evidence: %s", key)
 		}
 	}
+	var reviews map[string]string
 	if r.Request.Commander != "manual" {
 		review := r.latest("@review")
 		if review == nil || review.Status != "done" || !review.Result.Passed || strings.TrimSpace(review.Result.Text) == "" || review.Epoch != r.Epoch {
 			return errors.New("review evidence missing")
 		}
+		var err error
+		reviews, err = r.reviewEvidence(review.Result.Text)
+		if err != nil {
+			return err
+		}
 	}
 	r.Goal.DeliveryHash = a.Result.Hash
-	r.recordGoalEvidence(a, a.Result.Hash)
+	r.recordGoalEvidence(a, a.Result.Hash, reviews)
 	return nil
 }
 
@@ -177,6 +189,101 @@ func (en *Engine) finishReport(r *Run) error {
 		return en.state(r, "blocked", "empty report")
 	}
 	r.Summary = report.String()
-	r.recordGoalEvidence(witness, digest([]byte(r.Summary)))
+	r.recordGoalEvidence(witness, digest([]byte(r.Summary)), nil)
 	return en.store.record(r, "goal.report", r.Goal.Evidence)
+}
+
+// Single-criterion jobs use the entire approved suite. For multiple standards
+// require explicit bindings, checks of the same name, or a separate controller
+// finding for every criterion; never extrapolate one
+// successful command to unrelated claims.
+func (r *Run) pinChecks(c Config) error {
+	p := r.Request.Policy
+	if len(p.CriterionChecks) > len(p.Criteria) {
+		return errors.New("invalid criterion check mapping")
+	}
+	for criterion := range p.CriterionChecks {
+		if !slices.Contains(p.Criteria, criterion) {
+			return errors.New("unknown criterion check mapping")
+		}
+	}
+	bindings := map[string][]string{}
+	for _, criterion := range p.Criteria {
+		checks, ok := p.CriterionChecks[criterion]
+		if !ok {
+			switch {
+			case len(p.Criteria) == 1:
+				checks = r.Request.Checks
+			case slices.Contains(r.Request.Checks, criterion):
+				checks = []string{criterion}
+			case r.Request.Commander == "codex":
+				checks = r.Request.Checks
+			default:
+				return errors.New("criterion requires an explicit check binding")
+			}
+		}
+		if len(checks) == 0 {
+			return errors.New("empty criterion check binding")
+		}
+		for i, key := range checks {
+			if !slices.Contains(r.Request.Checks, key) || slices.Contains(checks[:i], key) {
+				return errors.New("check binding unavailable or repeated")
+			}
+		}
+		bindings[criterion] = slices.Clone(checks)
+	}
+	p.CriterionChecks = bindings
+	r.Goal.CheckManifest = map[string]string{}
+	for _, key := range r.Request.Checks {
+		if _, dup := r.Goal.CheckManifest[key]; dup {
+			return errors.New("duplicate goal check")
+		}
+		r.Goal.CheckManifest[key] = digest(jsonBytes(c.Checks[key]))
+	}
+	return nil
+}
+
+func (r *Run) checksMatch(c Config) bool {
+	if r.Goal == nil || r.Goal.Endpoint == "report" {
+		return true
+	}
+	for _, key := range r.Request.Checks {
+		if len(c.Checks[key]) == 0 || digest(jsonBytes(c.Checks[key])) != r.Goal.CheckManifest[key] {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Run) checkReceipt(a *Attempt, hash, key string) string {
+	return digest(jsonBytes([]any{r.Goal.ID, r.Goal.Revision, r.ID, a.Revision, a.Epoch, a.ID, r.Request.Base, hash, key, r.Goal.CheckManifest[key], a.Outputs[key]}))
+}
+
+func (r *Run) canIsolateUnknown(a *Attempt) bool {
+	return r.Goal != nil && a.Kind == "worker" && r.Phase == "execute" && r.Revision == a.Revision && r.Epoch == a.Epoch && r.State == "running" && r.task(a.Task).ID != ""
+}
+
+// A successful review of multiple criteria must include an ordered finding for
+// each item. The finding must point at a check in that item's approved binding.
+func (r *Run) reviewEvidence(text string) (map[string]string, error) {
+	p := r.Request.Policy
+	if len(p.Criteria) == 1 {
+		return map[string]string{p.Criteria[0]: text}, nil
+	}
+	var rows []struct {
+		Check   string `json:"check"`
+		Finding string `json:"finding"`
+	}
+	if err := decode([]byte(text), &rows); err != nil || len(rows) != len(p.Criteria) {
+		return nil, errors.New("missing per-criterion review evidence")
+	}
+	out := make(map[string]string, len(rows))
+	for i, row := range rows {
+		criterion := p.Criteria[i]
+		if strings.TrimSpace(row.Finding) == "" || !slices.Contains(p.CriterionChecks[criterion], row.Check) {
+			return nil, fmt.Errorf("invalid finding for criterion %d", i+1)
+		}
+		out[criterion] = row.Check + ": " + row.Finding
+	}
+	return out, nil
 }

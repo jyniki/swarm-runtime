@@ -202,7 +202,7 @@ func (en *Engine) checkLocked(ctx context.Context, snap runSnapshot, cmd Command
 func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error {
 	switch cmd.Op {
 	case "accept":
-		if r.Goal == nil || r.State != "ready" || !r.Goal.Verified || r.Goal.Accepted || cmd.Value == "" || cmd.Value != r.Goal.DeliveryHash {
+		if !r.checksMatch(en.c) || r.Goal == nil || r.State != "ready" || !r.Goal.Verified || r.Goal.Accepted || cmd.Value == "" || cmd.Value != r.Goal.DeliveryHash {
 			return errors.New("unverified or outdated delivery")
 		}
 		if err := checkProject(ctx, en.c, r); err != nil {

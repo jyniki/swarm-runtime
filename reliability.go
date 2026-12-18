@@ -214,7 +214,7 @@ func (en *Engine) repair(r *Run) error {
 	if len(recovered) == 0 {
 		return nil
 	}
-	if i := slices.IndexFunc(r.Attempts, func(a *Attempt) bool { return a.Status == "unknown" }); i >= 0 {
+	if i := slices.IndexFunc(r.Attempts, func(a *Attempt) bool { return a.Status == "unknown" && !r.canIsolateUnknown(a) }); i >= 0 {
 		r.State = "blocked"
 		r.Reason = "outcome unknown: inspect before reconciling " + r.Attempts[i].ID
 	}

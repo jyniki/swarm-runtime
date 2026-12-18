@@ -13,14 +13,15 @@ import (
 // GoalPolicy is the immutable grant for a goal. Autonomy never widens it.
 // Scope is an optional additional restriction inside the granted project.
 type GoalPolicy struct {
-	GoalID     string     `json:"goal_id,omitempty"`
-	Autonomy   string     `json:"autonomy,omitempty"`
-	Quality    string     `json:"quality,omitempty"`
-	Scope      []string   `json:"scope,omitempty"`
-	Protected  []string   `json:"protected,omitempty"`
-	Criteria   []string   `json:"criteria,omitempty"`
-	Milestones []string   `json:"milestones,omitempty"`
-	Budget     GoalBudget `json:"budget"`
+	GoalID          string              `json:"goal_id,omitempty"`
+	Autonomy        string              `json:"autonomy,omitempty"`
+	Quality         string              `json:"quality,omitempty"`
+	Scope           []string            `json:"scope,omitempty"`
+	Protected       []string            `json:"protected,omitempty"`
+	Criteria        []string            `json:"criteria,omitempty"`
+	CriterionChecks map[string][]string `json:"criterion_checks,omitempty"`
+	Milestones      []string            `json:"milestones,omitempty"`
+	Budget          GoalBudget          `json:"budget"`
 }
 
 type GoalBudget struct {
@@ -32,21 +33,22 @@ type GoalBudget struct {
 }
 
 type GoalState struct {
-	ID            string         `json:"id"`
-	Revision      int            `json:"revision"`
-	Autonomy      string         `json:"autonomy"`
-	Quality       string         `json:"quality"`
-	Endpoint      string         `json:"endpoint"`
-	Decisions     []GoalDecision `json:"decisions"`
-	Evidence      []GoalEvidence `json:"evidence"`
-	Repairs       int            `json:"repairs"`
-	Budget        GoalBudget     `json:"budget"`
-	AttemptsUsed  int            `json:"attempts_used"`
-	PriorRequests int            `json:"prior_requests"`
-	DeliveryHash  string         `json:"delivery_hash"`
-	Verified      bool           `json:"verified"`
-	Accepted      bool           `json:"accepted"`
-	LastGap       string         `json:"last_gap,omitempty"`
+	ID            string            `json:"id"`
+	Revision      int               `json:"revision"`
+	Autonomy      string            `json:"autonomy"`
+	Quality       string            `json:"quality"`
+	Endpoint      string            `json:"endpoint"`
+	Decisions     []GoalDecision    `json:"decisions"`
+	Evidence      []GoalEvidence    `json:"evidence"`
+	Repairs       int               `json:"repairs"`
+	Budget        GoalBudget        `json:"budget"`
+	AttemptsUsed  int               `json:"attempts_used"`
+	PriorRequests int               `json:"prior_requests"`
+	DeliveryHash  string            `json:"delivery_hash"`
+	Verified      bool              `json:"verified"`
+	Accepted      bool              `json:"accepted"`
+	LastGap       string            `json:"last_gap,omitempty"`
+	CheckManifest map[string]string `json:"check_manifest,omitempty"`
 }
 
 type GoalDecision struct {
@@ -59,16 +61,18 @@ type GoalDecision struct {
 }
 
 type GoalEvidence struct {
-	Criterion    string   `json:"criterion"`
-	CriterionID  string   `json:"criterion_id"`
-	Status       string   `json:"status"`
-	Hash         string   `json:"hash"`
-	Attempt      string   `json:"attempt"`
-	GoalRevision int      `json:"goal_revision"`
-	Revision     int      `json:"revision"`
-	Base         string   `json:"base"`
-	Run          string   `json:"run"`
-	Checks       []string `json:"checks"`
+	Criterion    string            `json:"criterion"`
+	CriterionID  string            `json:"criterion_id"`
+	Status       string            `json:"status"`
+	Hash         string            `json:"hash"`
+	Attempt      string            `json:"attempt"`
+	GoalRevision int               `json:"goal_revision"`
+	Revision     int               `json:"revision"`
+	Base         string            `json:"base"`
+	Run          string            `json:"run"`
+	Checks       []string          `json:"checks"`
+	Review       string            `json:"review,omitempty"`
+	Receipts     map[string]string `json:"receipts,omitempty"`
 }
 
 func initGoal(r *Run, c Config) error {
@@ -127,7 +131,7 @@ func initGoal(r *Run, c Config) error {
 			p.Criteria[0] = q.Goal
 		}
 	}
-	if len(p.Criteria) > 64 {
+	if len(p.Criteria) > 16 {
 		return errors.New("too many goal criteria")
 	}
 	for i, criterion := range p.Criteria {
@@ -143,6 +147,13 @@ func initGoal(r *Run, c Config) error {
 	}
 	r.Deadline = time.Now().Unix() + int64(b.MaxSeconds)
 	r.Goal = &GoalState{ID: p.GoalID, Revision: 1, Autonomy: p.Autonomy, Quality: p.Quality, Endpoint: endpoint, Budget: *b, Decisions: []GoalDecision{}, Evidence: []GoalEvidence{}}
+	if endpoint == "worktree" {
+		if err := r.pinChecks(c); err != nil {
+			return err
+		}
+	} else if len(p.CriterionChecks) > 0 || len(p.Criteria) > 1 {
+		return errors.New("report endpoint requires one report criterion and no code verification bindings")
+	}
 	if len(r.Tasks) > 0 {
 		return installGates(r)
 	}
