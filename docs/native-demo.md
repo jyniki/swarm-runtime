@@ -13,7 +13,14 @@
 
 只读核对运行库：该代号绑定 1 条 Run，事件编号 8–14，只有 1 次创建、1 次 Worker 和 1 次集成，两者分别返回 `100 cases passed`。未自动批准。该结果验证显式代号下的同聊天去重；不证明跨聊天鉴权、原生聊天 ID 自动注入或工具发现始终可靠。
 
-## 早期协议测试 / 2026-12-17
+## 候选入口更新与验收分层 / 2026-12-18
+
+- 候选包的 Demo 专属 MCP 在初始化时声明只读查询规则。`demo_status` 增加中英文检索词、“查看进度”标题和只读标记；`demo_start` 仅用于明确启动。`examples/swarm-demo/ORCA-BOT.md` 是行为建议，并未替换现有 Bot 的指令。该变更改善发现信息，不保证宿主一定检索或调用工具。
+- `python3 -B integrations/orca/test_bridge.py` 验证了工具清单、无绑定查询不建 Run、重复启动复用 ID 和异会话拒绝。无绑定时不会退回启动操作。首次自然语言查询仍须在使用新构建的真实宿主中验收。
+- 真实隔离 T3 已验证 Go ACP、同线程续聊与重启；实时取消和授权拒绝分别有协议级测试。详情见 `acp.md`。临时 Multica 实例已通过 Issue 指派、重派、取消，并与 T3 和模拟 Orca 的专属 MCP 进程完成三轮轮换。三款真实应用尚未共用同一协调器完成验收。
+- `python3 -B integrations/orca/upgrade_check.py PREVIOUS_BINARY` 需传入有 Demo 会话但没有 `session_history` 表的旧构建。相同二进制被拒。数据库结构按旧版无表、升级后有表、恢复后无表验证，且各阶段只有同一个 Run。
+
+## 早期协议测试 / 2026-12-17（历史记录）
 
 - **运行时会话**：`POST /v1/demo/session` 仅在 `demo_sessions=true` 且隔离配置满足条件时可用。限定唯一 `demo` 项目、无扫描根目录、无远端节点，执行本地固定动作 `verify` 和同名集成检查。用来源、环境、聊天或线程代号的哈希定位 Run。每个代号只绑定一次；多端附加要显式给出已有 `run_id`，不可覆盖冲突。`status` 不创建任务。相同来源并发重投 12 次仅创建一条记录；验证了数据库重开、不同环境和同名跨来源隔离、游标、绑定冲突与取消指令。
 - **Orca / Multica**：专属 stdio MCP 只列出并接受 `demo_start` 和 `demo_status`。拒绝广域 `swarm_run` 及额外项目参数。已实测两个独立 MCP 进程与运行时的绑定、续读、去重。本机 Orca 的 `swarm bot` 已由所有者创建并完成专属工具绑定，真实主聊天已于 2026-12-18 完成同会话复验。未创建外部 Issue。专属工具是能力收敛，不是宿主沙箱：Bot 仍可能继承别的工具；会话代号不是认证凭据，不应用于多租户。
@@ -40,4 +47,4 @@ python3 -B examples/swarm-demo/pilot.py
 
 ## 复验与下一批工作
 
-`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟，不调用正式工作台。下一批先验收真实 Orca Bot，再实现绑定到宿主可信身份、明确新建下一条 Run、异步 ACP 取消、状态订阅、可恢复的部署配置和独立 Multica 测试区限权。完整里程碑见 `ROADMAP.md`。
+`python3 -B examples/swarm-demo/pilot.py --check` 只测试协议，不等同于实际 Bot 端到端。`python3 -B examples/swarm-demo/test_t3.py` 的 Orca、Multica 身份由测试程序模拟。下批按 `ROADMAP.md` 第 2、5 节执行自然语言冷启动、可信会话与三端共享实例验收。
