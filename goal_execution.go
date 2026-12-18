@@ -125,7 +125,26 @@ func (r *Run) goalRetryable(x *Attempt) bool {
 	case "integration":
 		return strings.HasPrefix(x.Error, "check ") && strings.Contains(x.Error, " failed: ")
 	case "worker":
-		return x.Node == "local" && (x.Error == "writer produced no change" || !one(r.task(x.Task).Action, "", "jcode") && strings.Contains(x.Error, ": exit status "))
+		if x.Node != "local" {
+			return false
+		}
+		if x.Error == "writer produced no change" {
+			return true
+		}
+		if !one(r.task(x.Task).Action, "", "jcode") {
+			return strings.Contains(x.Error, ": exit status ")
+		}
+		// A missing model, classifier failure or lost upstream response must not
+		// turn into another inference. Only retry a completed, successful route.
+		if !strings.HasPrefix(x.Error, "jcode: exit status ") || len(x.Result.Routes) == 0 {
+			return false
+		}
+		for _, route := range x.Result.Routes {
+			if route.Status != 200 || route.Response == "" {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -150,8 +169,22 @@ func (r *Run) recordGoalEvidence(a *Attempt, hash string, reviews map[string]str
 // acceptance. A controller's natural-language verdict alone is insufficient.
 func (r *Run) judgeGoal() error {
 	a := r.latest("@integration")
-	if a == nil || a.Status != "done" || !a.Result.Passed || a.Result.Hash == "" || len(a.Result.Files) == 0 || a.Result.Path == "" || r.Delivery != a.Result.Path || len(r.Request.Checks) == 0 || a.Epoch != r.Epoch {
+	if a == nil || a.Status != "done" || !a.Result.Passed || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Path == "" || r.Delivery != a.Result.Path || len(r.Request.Checks) == 0 || a.Epoch != r.Epoch {
 		return errors.New("missing verified worktree evidence")
+	}
+	if len(r.Request.Policy.Criteria) == 0 || len(r.Goal.CheckManifest) != len(r.Request.Checks) {
+		return errors.New("missing verification obligations")
+	}
+	for _, criterion := range r.Request.Policy.Criteria {
+		checks := r.Request.Policy.CriterionChecks[criterion]
+		if len(checks) == 0 {
+			return errors.New("no check assigned to criterion")
+		}
+		for _, key := range checks {
+			if !slices.Contains(r.Request.Checks, key) {
+				return errors.New("check not approved for this run")
+			}
+		}
 	}
 	for _, key := range r.Request.Checks {
 		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
@@ -195,8 +228,7 @@ func (en *Engine) finishReport(r *Run) error {
 
 // Single-criterion jobs use the entire approved suite. For multiple standards
 // require explicit bindings, checks of the same name, or a separate controller
-// finding for every criterion; never extrapolate one
-// successful command to unrelated claims.
+// finding for every criterion; one test is not evidence for unrelated claims.
 func (r *Run) pinChecks(c Config) error {
 	p := r.Request.Policy
 	if len(p.CriterionChecks) > len(p.Criteria) {
@@ -286,4 +318,20 @@ func (r *Run) reviewEvidence(text string) (map[string]string, error) {
 		out[criterion] = row.Check + ": " + row.Finding
 	}
 	return out, nil
+}
+
+// Recompute approval evidence instead of trusting a cached verified flag. This
+// also rejects a stale receipt restored alongside a different delivery hash.
+func (r *Run) validateAcceptance() error {
+	state := *r.Goal
+	state.Evidence = nil
+	copyRun := *r
+	copyRun.Goal = &state
+	if err := copyRun.judgeGoal(); err != nil {
+		return err
+	}
+	if state.DeliveryHash != r.Goal.DeliveryHash || digest(jsonBytes(state.Evidence)) != digest(jsonBytes(r.Goal.Evidence)) {
+		return errors.New("verification record changed")
+	}
+	return nil
 }

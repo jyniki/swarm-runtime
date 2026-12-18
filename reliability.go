@@ -97,6 +97,9 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 	if e1 != nil || e2 != nil || end.Before(start) {
 		return saved, errors.New("invalid receipt timestamps")
 	}
+	if r.Goal != nil && !r.checksMatch(c) {
+		return saved, errors.New("goal checks changed before receipt recovery")
+	}
 	if saved.Status != "done" {
 		return saved, nil
 	}
