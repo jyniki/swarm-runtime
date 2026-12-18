@@ -1,13 +1,19 @@
 [Unit]
 Description=Swarm per-user runtime
 After=network-online.target
+ConditionPathExists=%h/.local/share/swarm/coordinator.json
+StartLimitIntervalSec=60
+StartLimitBurst=3
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/swarmctl serve
+ExecStart=%h/.local/bin/swarmctl serve local 1
+Environment=SWARM_HOME=%h/.local/share/swarm
+Environment=SWARM_ADDR=127.0.0.1:8741
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=8
 UMask=0077
+KillMode=mixed
 TimeoutStopSec=75
 [Install]
 WantedBy=default.target
