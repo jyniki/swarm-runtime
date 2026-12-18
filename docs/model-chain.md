@@ -1,0 +1,26 @@
+# SW-022 / SW-023 · 双组预检与隔离验证
+
+入口只允许 Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`，Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`。两组各一个模型，`routing=order`、`stays=turn`、`effort=auto`、`classifier=jevgo/jev-latest`。只用已有的外管组。配置中 `controller_group` 和 `worker_group` 必填；旧版 `group`、`codex_profile`、`isolated_routing` 与 `--routing` 不再接受。Python 节点拒绝模型执行，须使用通过同一预检的 Go 节点。
+
+`swarmctl route-check` 对照本机 Magpie CLI 的版本、模型组和分类器清单，以及所配 loopback `/v1/models` 的组、模型与可用档位。`route_available=true` 仅表示这些声明通过检查；CLI 版本不等于服务版本，不能证明上游账号、余额、判档效果或模型在线。状态为 `missing group` 或 `unverified binding` 时，模型任务在创建 Run 前即拒绝；已启动的 Run 在每个模型尝试开始前核对原策略指纹。纯固定动作的手动测试不请求模型。预检只支持同节点同一配置下的 CLI 和服务，不证明独立隧道与本机配置相同。无法核对时不要放行该节点。
+
+## 复验
+
+在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
+
+```sh
+make build
+python3 -B integrations/benchmark.py --replay-only
+python3 -B integrations/test_model_chain.py bin/swarmctl
+python3 -B integrations/test_model_chain.py bin/swarmctl --studio-dir ../swarm-studio
+```
+
+- `benchmark.py` 通过实际隔离 Magpie，回放两个组、每组四种模拟判档。它不启动 Agent。
+- `test_model_chain.py` 的 CLI 与 Studio 两次独立执行相同目标。Studio 使用 Swift 产品桥的 `BridgeTests`，不操纵用户桌面。两次都调用真实 Codex 和 Jcode 可执行文件；模拟的 Jev、Astra 和 Flash 在本机返回固定结果。两项写入要在模拟上游同时到达才能继续，隔离工作树集成后重新跑检查并复算补丁哈希。Studio 还要单独确认验收。
+- 2026-12-19 本机开发构建、Magpie `0.1.6649`：两端各 1 Run、2 成功 Worker、1 次集成。每端 4 次模拟分类、6 次生成；同一 Worker 的工具续轮未重复判档。观测到总控两轮 `low` / `xhigh`，两个 Worker 分别 `max` / `low`；两端交付 SHA-256 均为 `595a15d8716c0be22ad8b3c87147acb4f26b30b1048a06e2322496849271f90a`。仅证明宿主程序、协议、隔离、映射、回执和交付路径；不计为真实模型 SW-024，不证明正式网关可用。
+
+## 观测边界
+
+在该版本 Magpie 上，组级 `effort=auto` 要求客户端请求推理。省略请求或把请求字段写成字面量 `auto` 的对照试验未触发分类。Runtime 不按角色写死档位；以隔离的 Magpie 目录给 Codex 提供对应模型元数据，使用 Jcode 原生请求，交给 Magpie 按任务轮次改写。缺少有效请求或显式关闭推理时拒绝转发。每次转发前保守预留生成和分类两个请求额度；工具续轮可能复用判档，预留数不能视为实际计费次数。
+
+`swarmctl evidence RUN_ID` 的 `schema=2`、`calls` 同时包含总控与执行端。按节点、任务与尝试序号、尝试内轮次和请求序号区分。请求档位、分类建议、实际发送、可验证的供应商生效档位、路由及服务模型、费用分列。只用无歧义的请求或响应 ID 关联本机用量；不按相邻行或时间猜测分类建议和费用。CLI 用量未提供能可靠关联的 Jev 建议时为 `unknown`；不得由出口倒推。未观测的供应商生效档位和成本保留 `unknown`/`null`，不能用入口默认值补齐。若网关内部静默回退且无失败标识，现有回执无法可靠识别，必须单独验证网关异常路径后再放行正式模型验收。
