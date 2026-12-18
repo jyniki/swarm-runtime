@@ -38,7 +38,7 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 	if old.Goal == nil || old.Goal.ID != g.ID || old.working() || !one(old.State, "ready", "cancelled") {
 		return errors.New("goal already active")
 	}
-	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Goal.CheckManifest)) != digest(jsonBytes(g.CheckManifest)) || grantDigest(old.Request.Policy) != grantDigest(r.Request.Policy) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
+	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.ModelPolicy != r.ModelPolicy || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Goal.CheckManifest)) != digest(jsonBytes(g.CheckManifest)) || grantDigest(old.Request.Policy) != grantDigest(r.Request.Policy) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
 		return errors.New("goal grant, project, checks or baseline changed")
 	}
 	for _, a := range old.Attempts {
@@ -46,9 +46,12 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 			return errors.New("unresolved prior goal outcome")
 		}
 	}
-	if old.State == "ready" && old.Request.Goal == r.Request.Goal && old.Request.Acceptance == r.Request.Acceptance {
+	if old.State == "ready" && old.Request.Goal == r.Request.Goal && old.Request.Acceptance == r.Request.Acceptance && digest(jsonBytes(old.Request.Policy)) == digest(jsonBytes(r.Request.Policy)) {
 		return errors.New("goal already delivered")
 	}
+	old.archivePlan("new_run")
+	g.History = old.Goal.History
+	g.RepairLog = old.Goal.RepairLog
 	g.Revision = old.Goal.Revision + 1
 	g.AttemptsUsed = old.Goal.AttemptsUsed
 	g.PriorRequests = old.Goal.PriorRequests + max(old.Requests, countRequests(old.ID))

@@ -136,12 +136,7 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 					return saved, errors.New("recovered patch outside allowed scope")
 				}
 			}
-			info, e := os.Lstat(res.Patch)
-			if e != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 16<<20 {
-				return saved, errors.New("missing or invalid candidate")
-			}
-			b, e := os.ReadFile(res.Patch)
-			if e != nil || digest(b) != res.Hash {
+			if _, e := loadPatch(res.Patch, res.Hash); e != nil {
 				return saved, errors.New("corrupt candidate")
 			}
 		}

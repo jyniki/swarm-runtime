@@ -74,8 +74,8 @@ func applyInputs(ctx context.Context, r *Run, t Task, dir string, all bool) erro
 		return e
 	}
 	for _, a := range ps {
-		b, e := os.ReadFile(a.Result.Patch)
-		if e != nil || digest(b) != a.Result.Hash {
+		b, e := loadPatch(a.Result.Patch, a.Result.Hash)
+		if e != nil {
 			return errors.New("missing or corrupt candidate: " + a.Task)
 		}
 		if _, e = git(ctx, dir, b, "apply", "--index", "--binary", "--whitespace=nowarn", "-"); e != nil {
@@ -314,6 +314,29 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 	return ret, nil
 }
 
+// Check the original bytes, not a symlink or a special file substituted since
+// the worker completed. Candidate reuse and delivery verification share this.
+func loadPatch(path, hash string) ([]byte, error) {
+	stat, err := os.Lstat(path)
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 || stat.Size() > 16<<20 {
+		return nil, errors.New("invalid patch file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(stat, opened) {
+		return nil, errors.New("patch file changed")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20+1))
+	if err != nil || len(data) > 16<<20 || digest(data) != hash {
+		return nil, errors.New("patch hash mismatch")
+	}
+	return data, nil
+}
+
 // The review may be long. Refuse approval if a human or a background process
 // edited the checkout since integration checks ran. Never stage the new edits.
 func verifyDelivery(ctx context.Context, r *Run) error {
@@ -322,6 +345,17 @@ func verifyDelivery(ctx context.Context, r *Run) error {
 		return errors.New("no verified integration")
 	}
 	dir := r.Delivery
+	if r.Goal != nil {
+		if x.Result.Patch != filepath.Join(attemptDir(r, x), "review.patch") {
+			return errors.New("unexpected review patch path")
+		}
+		if _, err := loadPatch(x.Result.Patch, x.Result.Hash); err != nil {
+			return err
+		}
+		if err := r.checkIntegration(x); err != nil {
+			return err
+		}
+	}
 	head, e := g(ctx, dir, "rev-parse", "HEAD")
 	if e != nil || head != r.Request.Base {
 		return errors.New("delivery checkout missing or HEAD changed")
