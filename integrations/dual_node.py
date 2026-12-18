@@ -162,6 +162,9 @@ print(json.dumps(dict(sha=sha,worker=hashlib.sha256((root/'worker.py').read_byte
                         with socket.create_connection(('127.0.0.1',port),.2):break
                     except OSError:time.sleep(.1)
                 else:raise TimeoutError('coordinator not ready')
+                health=cli('nodes','check','peer','demo','--base',sha)
+                assert health['engine']=='python-readonly' and health['base']==sha and health['os']=='linux'
+                evidence['preflight']='read-only project and baseline matched'
                 share=submit('parity',('local','local'),('peer','peer'))
                 r=cli('wait',share,'45')
                 assert r['state']=='awaiting_review'
@@ -197,7 +200,7 @@ print(json.dumps(dict(calls=(root/'invocations').read_text().splitlines(),
                       checkouts=sum((x/'checkout').exists() for x in jobs),
                       receipts=sum((x/'receipt.json').is_file() for x in jobs))))
 '''))
-                assert counts=={'calls':[sha,sha],'checkouts':0,'receipts':3},counts
+                assert counts=={'calls':[sha,sha],'checkouts':0,'receipts':2},counts
                 evidence.update(remote_action_count=len(counts['calls']),receipts=counts['receipts'])
             finally:
                 if proc.poll() is None:

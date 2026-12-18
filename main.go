@@ -28,6 +28,9 @@ const usage = `Swarm Runtime
   swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project current | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
+  swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
+  swarmctl serve [OWNER GENERATION]
+  swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
   swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--autonomy L0..L4] [--scope paths] [--protected paths] [--goal-id ID] [--max-repairs N] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
@@ -86,6 +89,9 @@ func initConfig(args []string) error {
 	c.Format = Protocol
 	c.Instance = instanceFor(token)
 	if e = atomicFile(tokenFile(), []byte(token)); e != nil {
+		return e
+	}
+	if e = atomicFile(ownerPath(), jsonBytes(coordinatorOwner{Protocol: Protocol, Instance: c.Instance, Owner: "local", Generation: 1})); e != nil {
 		return e
 	}
 	if e = initState(c.Instance); e != nil {
@@ -209,13 +215,20 @@ func runCLI(ctx context.Context, args []string) error {
 	if op == "mcp" {
 		return mcp(ctx)
 	}
-	if one(op, "serve", "doctor", "route-check", "project", "nodes", "node-exec", "node-receipt") {
+	if one(op, "serve", "coordinator", "doctor", "route-check", "project", "nodes", "node-probe", "node-exec", "node-receipt") {
 		c, e := config()
 		if e != nil {
 			return e
 		}
 		switch op {
+		case "coordinator":
+			return coordinatorCLI(ctx, c, args)
 		case "serve":
+			release, err := claimOwner(c, args)
+			if err != nil {
+				return err
+			}
+			defer release()
 			return serve(ctx, c)
 		case "doctor", "route-check":
 			data := doctor(ctx, c)
@@ -225,21 +238,15 @@ func runCLI(ctx context.Context, args []string) error {
 			}
 			return nil
 		case "nodes":
-			printJSON(c.Nodes)
-			return nil
+			return nodesCLI(ctx, c, args)
 		case "project":
 			return project(ctx, c, args)
 		default:
-			b, e := io.ReadAll(io.LimitReader(os.Stdin, MaxPayload))
+			b, e := io.ReadAll(io.LimitReader(os.Stdin, MaxPayload+1))
 			if e != nil {
 				return e
 			}
-			rec, e := node(ctx, c, b, op == "node-receipt")
-			if e != nil {
-				return e
-			}
-			printJSON(rec)
-			return nil
+			return nodeStdio(ctx, c, op, b)
 		}
 	}
 	key := uid()

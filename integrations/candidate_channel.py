@@ -3,8 +3,6 @@
 import json
 import os
 from pathlib import Path
-import shlex
-import shutil
 import socket
 import subprocess
 import sys
@@ -40,9 +38,20 @@ def main():
             cf.write_text(json.dumps(cfg))
         assert git(local/'demo','rev-parse','HEAD')==git(remote/'demo','rev-parse','HEAD')
         # Replace only the child process's SSH transport, never the actual node or Git protocol.
-        shim=d/'ssh';shim.write_text('#!'+sys.executable+'\n'+'''import sys,os
-if sys.argv[-3:]!=['isolated-peer','/local/swarmctl','node-exec']:raise SystemExit(1)
-os.environ['SWARM_HOME']='''+repr(str(remote/'state'))+'''\nos.execv('''+repr(str(binary))+''',['swarmctl','node-exec'])\n''');shim.chmod(0o700)
+        shim=d/'ssh';shim.write_text('#!'+sys.executable+'\n'+'''import sys,os,subprocess,json,pathlib
+if sys.argv[-3:-1]!=['isolated-peer','/local/swarmctl'] or sys.argv[-1] not in ('node-probe','node-exec','node-receipt'):raise SystemExit(1)
+os.environ['SWARM_HOME']='''+repr(str(remote/'state'))+'''\nexe='''+repr(str(binary))+'''
+if sys.argv[-1]=='node-exec':
+    raw=sys.stdin.buffer.read()
+    result=subprocess.check_output([exe,'node-exec'],input=raw)
+    outcome=json.loads(result)
+    assert outcome['Result']['commit'] and outcome['Result']['passed']
+    (pathlib.Path(__file__).parent/'lost').touch(exist_ok=False)
+    raise SystemExit(255)
+os.execv(exe,['swarmctl',sys.argv[-1]])\n''');shim.chmod(0o700)
+        check=cli('nodes','check','peer','demo','--write')
+        assert check['candidate_push'] and check['engine']=='go' and check['base']==git(local/'demo','rev-parse','HEAD')
+        assert not (remote/'state/node-jobs').exists()
         p=subprocess.Popen([binary,'serve'],env=env,cwd=d)
         try:
             for _ in range(70):
@@ -50,11 +59,19 @@ os.environ['SWARM_HOME']='''+repr(str(remote/'state'))+'''\nos.execv('''+repr(st
                 time.sleep(.1)
             plan=dict(project='demo',goal='one remote candidate',mode='remote',commander='manual',tasks=[dict(id='part',action='write',node='peer',write=['result'],goal='create result')],checks=['verify'])
             rid=cli('submit','-','--key','demo-channel',data=json.dumps(plan))['id'];r=cli('wait',rid,'25',ok=False)
+            assert r['state']=='blocked' and (d/'lost').is_file() and len(r['attempts'])==1
+            original=r['attempts'][0];assert original['status']=='unknown'
+            assert cli('submit','-','--key','demo-channel',data=json.dumps(plan))['id']==rid
+            assert not git(local/'demo','for-each-ref','--format=%(refname)','refs/swarm/candidates')
+            cli('recover',rid,original['id'])
+            r=cli('wait',rid,'25')
+            assert len(r['attempts'])==2 and r['attempts'][0]['id']==original['id']
+            assert not git(local/'demo','for-each-ref','--format=%(refname)','refs/swarm/candidates')
             assert r['state']=='awaiting_review',r.get('reason');assert (Path(r['delivery'])/'result').read_text()=='demo'
             a=r['attempts'][0];ref=a['result']['git_ref'];assert ref=='refs/swarm/candidates/'+a['id'] and a['result']['commit']==git(hub,'rev-parse',ref)
             for root in [local,remote]:assert not git(root/'demo','status','--porcelain')
             assert len(git(hub,'for-each-ref','--format=%(refname)').splitlines())==1
-            print('PASS: local transport, separate repos/states, one candidate ref, verified delivery, both source trees clean')
+            print('PASS: local transport, separate repos/states, one candidate ref, lost receipt recovered without redispatch, verified delivery, both source trees clean')
         finally:p.terminate();p.wait(timeout=20)
 
 if __name__=='__main__':main()

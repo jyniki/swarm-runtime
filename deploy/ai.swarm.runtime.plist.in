@@ -2,9 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>ai.swarm.runtime</string>
-<key>ProgramArguments</key><array><string>@HOME@/.local/bin/swarmctl</string><string>serve</string></array>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+<key>ProgramArguments</key><array><string>@HOME@/.local/bin/swarmctl</string><string>serve</string><string>local</string><string>1</string></array>
+<key>EnvironmentVariables</key><dict>
+<key>SWARM_HOME</key><string>@HOME@/.local/share/swarm</string>
+<key>SWARM_ADDR</key><string>127.0.0.1:8741</string>
+<key>PATH</key><string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>Umask</key><integer>63</integer>
+<key>ExitTimeOut</key><integer>75</integer>
 <key>ThrottleInterval</key><integer>10</integer>
 <key>StandardErrorPath</key><string>@HOME@/.local/share/swarm/service.log</string>
 </dict></plist>

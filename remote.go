@@ -14,6 +14,8 @@ import (
 
 // The coordinator sends only the approved step, never a checkout, credential or binary.
 type dispatch struct {
+	Version                        string `json:"version"`
+	Instance                       string `json:"instance"`
 	Protocol                       string `json:"protocol"`
 	ID, Run, Project, Base, Origin string
 	ModelPolicy                    string `json:"model_policy,omitempty"`
@@ -43,8 +45,26 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		}
 		job.Previous = append(job.Previous, trim(prev.Result.Text, 2000))
 	}
-	if one(t.Action, "", "jcode") {
+	action := t.Action
+	if one(action, "", "jcode") {
+		if !hashRE.MatchString(r.ModelPolicy) || len(r.ModelPolicy) != 64 {
+			return Result{}, errors.New("model policy required for remote execution")
+		}
+		action = ""
 		job.ModelPolicy = r.ModelPolicy
+	}
+	if len(t.Write) > 0 {
+		if _, err := g(ctx, r.Path, "remote", "get-url", n.Fetch[r.Request.Project]); err != nil {
+			return Result{}, errors.New("candidate fetch remote unavailable")
+		}
+	}
+	peer, err := verifyPeer(ctx, n, job.Project, job.Base, job.Origin, job.ModelPolicy, action, len(t.Write) > 0)
+	if err != nil {
+		return Result{}, err
+	}
+	job.Instance = peer.Instance
+	job.Version = peer.Version
+	if job.ModelPolicy != "" {
 		job.Requests = 4
 		if e := reserve(ctx, r.ID, c.MaxRequests, job.Requests); e != nil {
 			return Result{}, e
@@ -65,7 +85,7 @@ func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error)
 	if decode(raw, &job) != nil || job.Protocol != Protocol {
 		return Result{}, errors.New("incompatible node dispatch")
 	}
-	b, e := execute(ctx, "", baseEnv(), raw, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, op)
+	b, e := nodeTransport(ctx, n, op, raw)
 	if e != nil {
 		return Result{}, fmt.Errorf("%w: %v", uncertain, e)
 	}
@@ -103,6 +123,13 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		if decode(b, &prev) != nil || prev.Protocol != Protocol || prev.ID != j.ID || prev.Fingerprint != out.Fingerprint {
 			return out, errors.New("job id mismatch")
 		}
+		if inspect && strings.Contains(prev.Error, "publication unconfirmed") && len(j.Task.Write) > 0 {
+			path, err := resolve(ctx, c, j.Project)
+			if err != nil || origin(ctx, path) != j.Origin || !confirmPublication(ctx, path, c.Publish[j.Project], j.ID, prev.Result) {
+				return out, uncertain
+			}
+			prev.Error = ""
+		}
 		return prev, nil
 	}
 	if inspect {
@@ -122,8 +149,8 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		if origin(ctx, path) != j.Origin {
 			return Result{}, errors.New("origin mismatch")
 		}
-		if _, e = verifyBase(ctx, path, j.Base); e != nil {
-			return Result{}, e
+		if id, err := verifyBase(ctx, path, j.Base); err != nil || id != j.Base {
+			return Result{}, errors.New("git baseline mismatch")
 		}
 		t := j.Task
 		t.Node = "local"
@@ -184,12 +211,26 @@ func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Re
 		return e
 	}
 	ref := candidateRef(r, a)
-	if _, e = g(ctx, dir, "push", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
-		return fmt.Errorf("publication unconfirmed; inspect %s before retry", ref)
+	existing, err := g(ctx, dir, "ls-remote", "--refs", remote, ref)
+	if err != nil {
+		return errors.New("cannot verify unused candidate ref")
+	}
+	if existing != "" {
+		return errors.New("candidate ref already exists")
 	}
 	res.GitRef = ref
 	res.Commit = commit
+	if _, e = g(ctx, dir, "push", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
+		return fmt.Errorf("publication unconfirmed; inspect %s before retry", ref)
+	}
 	return nil
+}
+func confirmPublication(ctx context.Context, path, remote, id string, res Result) bool {
+	if !safeID.MatchString(remote) || res.GitRef != "refs/swarm/candidates/"+id || !hashRE.MatchString(res.Commit) || !res.Passed || !hashRE.MatchString(res.Hash) || len(res.Hash) != 64 {
+		return false
+	}
+	row, err := g(ctx, path, "ls-remote", "--refs", remote, res.GitRef)
+	return err == nil && row == res.Commit+"\t"+res.GitRef
 }
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
@@ -203,12 +244,17 @@ func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Resu
 	if !safeID.MatchString(remote) || res.GitRef != candidateRef(r, a) || !hashRE.MatchString(res.Commit) {
 		return errors.New("invalid candidate reference")
 	}
-	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, res.GitRef+":"+res.GitRef); e != nil {
+	if !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
+		return fmt.Errorf("%w: published candidate not confirmed", uncertain)
+	}
+	// Fetch objects without updating any refs in the project. The receipt's
+	// exact commit, not a mutable local tracking reference, is the sole input.
+	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef); e != nil {
 		return fmt.Errorf("%w: failed to fetch candidate", uncertain)
 	}
-	head, e := g(ctx, r.Path, "rev-parse", res.GitRef)
-	if e != nil || head != res.Commit {
-		return errors.New("candidate SHA mismatch")
+	head, e := verifyBase(ctx, r.Path, res.Commit)
+	if e != nil || head != res.Commit || !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
+		return fmt.Errorf("%w: candidate changed during fetch", uncertain)
 	}
 	parents, e := g(ctx, r.Path, "show", "--no-patch", "--format=%P", head)
 	if e != nil || parents != r.Request.Base {
