@@ -122,6 +122,9 @@ func TestDemoSessionIsolation(t *testing.T) {
 	close(results)
 	var id string
 	for v := range results {
+		if !v.OriginSession {
+			t.Fatal("creator did not retain origin")
+		}
 		if id != "" && id != v.ID {
 			t.Fatal("concurrent submissions duplicated run")
 		}
@@ -159,7 +162,7 @@ func TestDemoSessionIsolation(t *testing.T) {
 	a.Run = id
 	v, err := en.session(ctx, a)
 	must(t, err)
-	if v.ID != id {
+	if v.ID != id || v.OriginSession {
 		t.Fatal(v)
 	}
 	a.Run = uid()

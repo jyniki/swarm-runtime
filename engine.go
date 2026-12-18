@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +26,8 @@ type Engine struct {
 	c          Config
 	live       map[string]slot
 	unrecorded map[string]bool
+	probes     map[string]*pendingProbe
+	admission  chan struct{}
 	wg         sync.WaitGroup
 	wake       chan struct{}
 	stop       bool
@@ -37,7 +38,7 @@ func engine(c Config) (*Engine, error) {
 	if e != nil {
 		return nil, e
 	}
-	en := &Engine{store: s, c: c, live: map[string]slot{}, unrecorded: map[string]bool{}, wake: make(chan struct{}, 1)}
+	en := &Engine{store: s, probes: make(map[string]*pendingProbe), admission: make(chan struct{}, min(c.Parallel, 8)), c: c, live: map[string]slot{}, unrecorded: map[string]bool{}, wake: make(chan struct{}, 1)}
 	ids, e := s.ids(false)
 	if e != nil {
 		s.close()
@@ -64,259 +65,6 @@ func (en *Engine) notify() {
 	case en.wake <- struct{}{}:
 	default:
 	}
-}
-func (en *Engine) create(ctx context.Context, q Request, key string) (*Run, error) {
-	en.mu.Lock()
-	defer en.mu.Unlock()
-	return en.createLocked(ctx, q, key, nil)
-}
-func (en *Engine) createLocked(ctx context.Context, q Request, key string, binding *sessionBinding) (*Run, error) {
-	fp := digest(jsonBytes(q))
-	if prior, e := en.store.replay(key, fp); prior != nil || e != nil {
-		return prior, e
-	}
-	if q.Commander == "" {
-		q.Commander = en.c.Commander
-	}
-	if q.Mode == "" {
-		q.Mode = "auto"
-	}
-	if !one(q.Mode, "local", "remote", "hybrid", "auto") || !one(q.Commander, "codex", "claude-code", "manual") || q.Goal == "" || len(q.Goal) > 20000 {
-		return nil, errors.New("invalid goal, mode or commander")
-	}
-	if q.Commander == "manual" && len(q.Tasks) == 0 {
-		return nil, errors.New("manual commander requires explicit tasks")
-	}
-	for _, check := range en.c.DefaultChecks[q.Project] {
-		if !one(check, q.Checks...) {
-			q.Checks = append(q.Checks, check)
-		}
-	}
-	if en.c.RequireChecks && len(q.Checks) == 0 {
-		return nil, errors.New("verification required: configure project_checks or pass --checks")
-	}
-	for _, check := range q.Checks {
-		if len(en.c.Checks[check]) == 0 {
-			return nil, errors.New("unregistered verification check: " + check)
-		}
-	}
-	path, e := resolve(ctx, en.c, q.Project)
-	if e != nil {
-		return nil, e
-	}
-	q.Base, e = verifyBase(ctx, path, q.Base)
-	if e != nil {
-		return nil, e
-	}
-	if len(q.Tasks) > 0 {
-		if e = validatePlan(en.c, q, q.Tasks, false); e != nil {
-			return nil, e
-		}
-	}
-	r := &Run{ID: uid(), Created: now(), Path: path, Origin: origin(ctx, path), Request: q, State: "queued", Epoch: 1, Revision: 1, Phase: "plan", Tasks: q.Tasks, Selections: map[string]string{}, Deadline: time.Now().Unix() + int64(en.c.MaxSeconds)}
-	if len(r.Tasks) > 0 {
-		r.Phase = "execute"
-	}
-	if e = os.MkdirAll(runDir(r.ID), 0700); e != nil {
-		return nil, e
-	}
-	e = en.store.save(r, "created", map[string]any{"base": q.Base, "source": q.Source}, change{key: key, fingerprint: fp, source: q.Source, ref: q.Reference, binding: binding})
-	en.notify()
-	return r, e
-}
-func (en *Engine) command(id string, cmd Command, key string) (*Run, error) {
-	en.mu.Lock()
-	defer en.mu.Unlock()
-	return en.commandLocked(id, cmd, key)
-}
-func (en *Engine) commandLocked(id string, cmd Command, key string) (*Run, error) {
-	identity := cmd
-	identity.Epoch = 0
-	identity.Revision = 0
-	fp := digest(append([]byte(id), jsonBytes(identity)...))
-	if old, e := en.store.replay(key, fp); old != nil || e != nil {
-		return old, e
-	}
-	r, e := en.store.get(id)
-	if e != nil {
-		return nil, e
-	}
-	if cmd.Epoch != r.Epoch || cmd.Revision != r.Revision {
-		return nil, errors.New("stale commander epoch or task revision")
-	}
-	if one(r.State, "cancelled", "cancelling") && cmd.Op != "bind" {
-		return nil, errors.New("cancelled run")
-	}
-	bad := errors.New("command not valid in current state")
-	switch cmd.Op {
-	case "bind":
-		if !safeID.MatchString(cmd.Source) || cmd.Reference == "" {
-			return nil, bad
-		}
-	case "pause":
-		if !one(r.State, "running", "queued") {
-			return nil, bad
-		}
-		r.State = "pausing"
-	case "resume":
-		if r.State == "blocked" && strings.HasPrefix(r.Reason, admissionPrefix) {
-			if r.working() {
-				return nil, bad
-			}
-			if err := diskAdmission(en.c); err != nil {
-				return nil, err
-			}
-		} else if r.State != "paused" {
-			return nil, bad
-		}
-		r.State = "queued"
-		r.Reason = ""
-	case "cancel":
-		r.State = "cancelling"
-		r.CancelRequested = true
-		r.Pending = ""
-		r.Epoch++
-	case "message":
-		if cmd.Value == "" || len(cmd.Value) > 16000 || r.Request.Commander == "manual" || one(r.State, "switching", "revising") {
-			return nil, bad
-		}
-		r.Instructions = append(r.Instructions, cmd.Value)
-		r.State = "revising"
-		r.Pending = ""
-		r.Epoch++
-	case "switch":
-		if !one(cmd.Value, "codex", "claude-code") || one(r.State, "switching", "revising", "ready") || cmd.Value == r.Request.Commander {
-			return nil, bad
-		}
-		r.Pending = cmd.Value
-		r.State = "switching"
-		r.Epoch++
-	case "select":
-		if r.State != "choosing" || r.task(cmd.Value).Candidate == "" {
-			return nil, bad
-		}
-		r.Selections[r.task(cmd.Value).Candidate] = cmd.Value
-		r.State = "queued"
-	case "retry":
-		if !one(r.State, "blocked", "paused") || r.working() {
-			return nil, bad
-		}
-		a := r.latest(cmd.Task)
-		if a == nil || a.Status != "failed" {
-			return nil, bad
-		}
-		a.Status = "superseded"
-		r.State = "queued"
-		r.Reason = ""
-	case "recover":
-		if r.State != "blocked" || r.working() {
-			return nil, bad
-		}
-		var target *Attempt
-		for _, a := range r.Attempts {
-			if a.ID == cmd.Task && a.Status == "unknown" && a.Node != "local" {
-				target = a
-			}
-		}
-		if target == nil {
-			return nil, bad
-		}
-		n, ok := en.c.Nodes[target.Node]
-		if !ok {
-			return nil, bad
-		}
-		raw, err := os.ReadFile(filepath.Join(attemptDir(r, target), "dispatch.json"))
-		if err != nil {
-			return nil, err
-		}
-		retryCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		outcome, err := sshCall(retryCtx, n, "node-receipt", raw)
-		if err == nil {
-			err = receiveCandidate(retryCtx, n, r, target, &outcome)
-		}
-		if errors.Is(err, uncertain) {
-			return nil, err
-		}
-		target.Result = outcome
-		target.Ended = now()
-		target.Error = ""
-		target.Status = "done"
-		r.State = "queued"
-		r.Reason = ""
-		if err != nil {
-			target.Status = "failed"
-			target.Error = err.Error()
-		}
-		applyReceipt(r, target)
-		if r.CancelRequested {
-			r.State = "cancelling"
-		}
-		for _, a := range r.Attempts {
-			if a.Status == "unknown" {
-				r.State = "blocked"
-				r.Reason = "another receipt outstanding"
-			}
-		}
-	case "reconcile":
-		if r.State != "blocked" || r.working() || cmd.Value != "confirmed-inactive" {
-			return nil, bad
-		}
-		found := false
-		for _, a := range r.Attempts {
-			if a.ID == cmd.Task && a.Status == "unknown" {
-				a.Status = "failed"
-				found = true
-			}
-		}
-		if !found {
-			return nil, bad
-		}
-		r.Reason = "inactive confirmed; explicit retry required"
-		if r.CancelRequested {
-			r.State = "cancelling"
-			for _, x := range r.Attempts {
-				if x.Status == "unknown" {
-					r.State = "blocked"
-				}
-			}
-		}
-	case "approve":
-		if r.State != "awaiting_review" || cmd.Value == "" || r.Request.Commander != "manual" {
-			return nil, bad
-		}
-		ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		if e := verifyDelivery(ctx, r); e != nil {
-			return nil, e
-		}
-		r.State = "ready"
-		r.Phase = "complete"
-		r.Summary = cmd.Value
-	default:
-		return nil, bad
-	}
-	if cmd.Op != "reconcile" && cmd.Op != "recover" && cmd.Op != "bind" {
-		for _, a := range r.Attempts {
-			if a.Status == "unknown" {
-				return nil, errors.New("resolve unknown outcome first")
-			}
-		}
-	}
-	if cmd.Op != "bind" {
-		cmd.Source = ""
-		cmd.Reference = ""
-	}
-	e = en.store.save(r, "command."+cmd.Op, cmd, change{key: key, fingerprint: fp, source: cmd.Source, ref: cmd.Reference})
-	if e == nil && cmd.Op == "cancel" {
-		for _, s := range en.live {
-			if s.run == id {
-				s.cancel()
-			}
-		}
-	}
-	en.notify()
-	return r, e
 }
 func (en *Engine) loop(ctx context.Context) {
 	tick := time.NewTicker(time.Second)

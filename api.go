@@ -41,8 +41,9 @@ func (en *Engine) api(token string) http.Handler {
 	}
 	m.HandleFunc("GET /v1/health", func(w http.ResponseWriter, q *http.Request) {
 		en.mu.Lock()
-		defer en.mu.Unlock()
-		reply(w, 200, map[string]any{"version": Version, "workers": len(en.live), "running": !en.stop})
+		workers, running := len(en.live), !en.stop
+		en.mu.Unlock()
+		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running})
 	})
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request
@@ -96,7 +97,7 @@ func (en *Engine) api(token string) http.Handler {
 			reject(w, errors.New("reserved key prefix"))
 			return
 		}
-		r, e := en.command(q.PathValue("id"), cmd, q.Header.Get("Idempotency-Key"))
+		r, e := en.commandContext(q.Context(), q.PathValue("id"), cmd, q.Header.Get("Idempotency-Key"))
 		if e != nil {
 			reject(w, e)
 			return

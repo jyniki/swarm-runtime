@@ -16,6 +16,12 @@ python3 -B integrations/fault_injection.py bin/swarmctl
 
 `.github/workflows/verify.yml` 在 Linux 和 macOS 上以只读仓库权限运行格式、依赖、静态、竞态、双目标交叉编译、离线集成和强退测试。固定 checkout、setup-go 的提交版本。工作流文件已做结构检查；实际托管 CI 结果须由目标仓库独立确认。LayerFS、真实 T3、SSH、推理与付费容量试验不在默认工作流中。
 
+## 慢操作与重复投递
+
+`recover` 和 `approve` 在读到一致的 Run 快照后释放协调器锁，随后做 SSH 或 Git 核验。提交前在锁内复查幂等键、事件位置、状态、代次和修订。即使人工核销未改变代次与修订，旧回执也不能覆盖它。冲突时先查 Run，再决定是否用原键重试。项目发现、解析基线与 origin 同样在锁外；同时最多 `min(parallel, 8)` 个项目解析。每次探测限时 10 秒。相同请求共享探测，等待方超时不影响发起方；不会用未知结果自动重派。
+
+专项 `go test -race -run 'Test(SlowCheck|ConcurrentAdmission)' -v .` 用本机阻塞的 SSH/Git 替身验证其他任务可以暂停、明确取消优先于审核、人工核销优先于迟到回执、同键复用与不同请求冲突。
+
 ## 故障处理与恢复边界
 
 - `attempt.started` 持久化后才派工。每个协调器管理的尝试有 `<SWARM_HOME>/runs/<run>/<attempt>/lease.json`，记录节点、代次、任务版本、协调器 PID、心跳和截止时间。约每 3 秒续约，15 秒失效，以尝试截止时间为上限。落盘失败时取消在途尝试、阻塞并保留待核实状态。该心跳表示本地协调器仍在管理此尝试，不证明远端进度，也不允许抢占、自动重派或判断远程进程是否停止。

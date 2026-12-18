@@ -20,14 +20,15 @@ type SessionRequest struct {
 	After        int64  `json:"after,omitempty"`
 }
 type SessionView struct {
-	History  []string `json:"history,omitempty"`
-	ID       string   `json:"run_id"`
-	State    string   `json:"state"`
-	Phase    string   `json:"phase"`
-	Revision int      `json:"revision"`
-	Verified bool     `json:"verified"`
-	Cursor   int64    `json:"cursor"`
-	Events   []string `json:"events"`
+	OriginSession bool     `json:"origin_session"`
+	History       []string `json:"history,omitempty"`
+	ID            string   `json:"run_id"`
+	State         string   `json:"state"`
+	Phase         string   `json:"phase"`
+	Revision      int      `json:"revision"`
+	Verified      bool     `json:"verified"`
+	Cursor        int64    `json:"cursor"`
+	Events        []string `json:"events"`
 }
 
 func (s SessionRequest) ref() string {
@@ -150,12 +151,13 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 		if r.State == "ready" {
 			return view, errors.New("run already approved")
 		}
-		r, e = en.commandLocked(id, Command{Op: "cancel", Revision: r.Revision, Epoch: r.Epoch}, "session:cancel:"+ref+":"+id)
+		r, e = en.commandLocked(ctx, id, Command{Op: "cancel", Revision: r.Revision, Epoch: r.Epoch}, "session:cancel:"+ref+":"+id)
 		if e != nil {
 			return view, e
 		}
 	}
 	view = SessionView{ID: id, State: r.State, Phase: r.Phase, Revision: r.Revision, Cursor: s.After, Events: []string{}}
+	view.OriginSession = r.Request.Source == s.Source && r.Request.Reference == ref
 	if s.Op == "history" {
 		view.History, err = en.store.sessionHistory(ref)
 		if err != nil {
