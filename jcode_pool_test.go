@@ -85,6 +85,7 @@ func TestSharedCancellation(t *testing.T) {
 	type outcome struct {
 		name, text string
 		err        error
+		trace      SharedTrace
 	}
 	results := make(chan outcome, 2)
 	for _, name := range []string{"A", "B"} {
@@ -98,8 +99,9 @@ func TestSharedCancellation(t *testing.T) {
 		must(t, e)
 		defer relay.close()
 		go func() {
-			text, _, _, e := jcodeShared(sub, c, r, wd, c.JcodeTools, "case-"+name, relay)
-			results <- outcome{name, text, e}
+			var trace SharedTrace
+			text, _, _, e := jcodeShared(sub, c, r, wd, c.JcodeTools, "case-"+name, relay, &trace)
+			results <- outcome{name, text, e, trace}
 		}()
 	}
 	for range 2 {
@@ -120,6 +122,23 @@ func TestSharedCancellation(t *testing.T) {
 	second := <-results
 	if second.err != nil || second.text != "reply-B" {
 		t.Fatalf("sibling interrupted %+v", second)
+	}
+	if first.trace.Failure != "send_message" || second.trace.Failure != "" {
+		t.Fatalf("incorrect stage: %+v %+v", first.trace, second.trace)
+	}
+	for _, result := range []outcome{first, second} {
+		last := "turn_done"
+		if result.name == "A" {
+			last = "cancel_sent"
+		}
+		var previous int64
+		for _, stage := range []string{"acquired", "admitted", "hello", "create_session", "attached", "set_reasoning_effort", "send_message", "first_send", last, "archive_sent", "returned"} {
+			at, ok := result.trace.Offsets[stage]
+			if !ok || at < previous {
+				t.Fatalf("unexpected %s trace at %s: %+v", result.name, stage, result.trace)
+			}
+			previous = at
+		}
 	}
 	sharedJcode.Lock()
 	defer sharedJcode.Unlock()

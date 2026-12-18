@@ -113,7 +113,10 @@ func runWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret R
 		ret.Engine = "layerfs"
 	}
 	if t.Action == "" || t.Action == "jcode" {
-		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd)
+		if os.Getenv("SWARM_JCODE_MODE") == "shared" {
+			ret.SharedTrace = &SharedTrace{Failure: "setup"}
+		}
+		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd, ret.SharedTrace)
 	} else {
 		var out []byte
 		out, e = execute(ctx, wd, baseEnv(), nil, c.Actions[t.Action]...)
@@ -170,7 +173,7 @@ func runWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret R
 	ret.Passed = true
 	return ret, nil
 }
-func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string) (string, string, []Route, error) {
+func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, trace *SharedTrace) (string, string, []Route, error) {
 	h := filepath.Join(attemptDir(r, a), "jcode")
 	if e := os.Mkdir(h, 0700); e != nil {
 		return "", "", nil, e
@@ -199,9 +202,9 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string)
 	if len(prompt) > 100000 {
 		return "", "", nil, errors.New("worker prompt too long")
 	}
-	if mode := os.Getenv("SWARM_JCODE_MODE"); mode == "shared" {
-		return jcodeShared(ctx, c, r, wd, tools, prompt, proxy)
-	} else if mode != "" && mode != "independent" {
+	if trace != nil {
+		return jcodeShared(ctx, c, r, wd, tools, prompt, proxy, trace)
+	} else if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
 		return "", "", nil, errors.New("unknown SWARM_JCODE_MODE")
 	}
 	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.Group, "--tools", tools, "run", "--ndjson", "--effort", "medium", prompt)

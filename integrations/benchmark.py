@@ -223,12 +223,12 @@ def load(exe,mode,workspace,size):
                 try:r=json.loads(cmd(exe,'wait',rid,'125'))
                 except RuntimeError:
                     fail=json.loads(cmd(exe,'inspect',rid))
-                    raise RuntimeError((fail.get('reason'),upstream.errors[:3],upstream.counts))
+                    raise RuntimeError((fail.get('reason'),upstream.errors[:3],upstream.counts,failed_stages(fail)))
                 duration=time.monotonic()-t
             finally:
                 stopped.set();monitor.join(timeout=3)
             if upstream.errors or r['state']!='awaiting_review' or upstream.counts!={i:2 for i in range(size)}:
-                raise RuntimeError((r['state'],upstream.errors,upstream.counts))
+                raise RuntimeError((r['state'],upstream.errors,upstream.counts,failed_stages(r)))
             work=Path(r['delivery']);attempts=[a for a in r['attempts'] if a['kind']=='worker']
             if len(attempts)!=size or len({a['result']["session"] for a in attempts})!=size:raise RuntimeError('session collision')
             for a in attempts:
@@ -238,7 +238,31 @@ def load(exe,mode,workspace,size):
             if cmd('git','status','--porcelain') or cmd('git','worktree','list','--porcelain').count('worktree ')!=2:
                 raise RuntimeError('unexpected change or leaked worktree')
             per_task=sorted((datetime.fromisoformat(a['ended'].replace('Z','+00:00'))-datetime.fromisoformat(a['started'].replace('Z','+00:00'))).total_seconds() for a in attempts)
-            return dict(mode=mode,workspace=workspace,tasks=size,wall_s=round(duration,3),tasks_per_s=round(size/duration,3),p95_task_s=round(per_task[math.ceil(.95*size)-1],3),peak_child_rss_mib=round(max(usage,default=0)/1024,1),peak_mock_requests=upstream.peak,verified=size,requests=sum(upstream.counts.values()),estimated_cost_usd=None)
+            result = dict(mode=mode,workspace=workspace,tasks=size,wall_s=round(duration,3),tasks_per_s=round(size/duration,3),p95_task_s=round(per_task[math.ceil(.95*size)-1],3),peak_child_rss_mib=round(max(usage,default=0)/1024,1),peak_mock_requests=upstream.peak,verified=size,requests=sum(upstream.counts.values()),estimated_cost_usd=None)
+            if mode == 'shared':
+                result['max_stage_ms'] = shared_stages(attempts)
+            return result
+
+
+def failed_stages(run):
+    return {a['task']: a.get('result', {}).get('shared_trace') for a in run['attempts']
+            if a['kind']=='worker' and a['status']!='done'}
+
+
+def shared_stages(attempts):
+    durations = collections.defaultdict(list)
+    for a in attempts:
+        trace = a['result']['shared_trace']
+        times = trace['offset_us']
+        stages = ['acquired', 'admitted', 'hello', 'create_session', 'attached',
+                  'set_reasoning_effort', 'send_message', 'first_send', 'turn_done', 'archive_sent', 'returned']
+        offsets = [times[k] for k in stages]
+        if trace.get('failed_stage') or offsets != sorted(offsets):
+            raise RuntimeError(('invalid shared worker trace', a['task'], trace))
+        for label, begin, end in [('queue', 'acquired', 'admitted'), ('create', 'create_session', 'attached'),
+                                  ('first_send', 'send_message', 'first_send'), ('archive', 'turn_done', 'archive_sent')]:
+            durations[label].append(times[end]-times[begin])
+    return {label: max(values)/1000 for label,values in durations.items()}
 
 
 def main():

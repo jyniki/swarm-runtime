@@ -68,6 +68,7 @@ func reserve(ctx context.Context, id string, max int) error {
 
 type Relay struct {
 	mu          sync.Mutex
+	firstSend   time.Time
 	rows        []Route
 	addr, token string
 	srv         *http.Server
@@ -134,6 +135,11 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 		if key := os.Getenv("SWARM_MAGPIE_KEY"); key != "" {
 			up.Header.Set("Authorization", "Bearer "+key)
 		}
+		p.mu.Lock()
+		if p.firstSend.IsZero() {
+			p.firstSend = time.Now()
+		}
+		p.mu.Unlock()
 		res, e := client.Do(up)
 		if e != nil {
 			http.Error(w, "gateway unreachable", 502)

@@ -216,19 +216,20 @@ type Route struct {
 	Status            int     `json:"status"`
 }
 type Result struct {
-	GitRef     string   `json:"git_ref,omitempty"`
-	Commit     string   `json:"commit,omitempty"`
-	Text       string   `json:"text,omitempty"`
-	Patch      string   `json:"patch,omitempty"`
-	Hash       string   `json:"sha256,omitempty"`
-	Files      []string `json:"files,omitempty"`
-	Checkpoint string   `json:"checkpoint,omitempty"`
-	Path       string   `json:"path,omitempty"`
-	Engine     string   `json:"engine,omitempty"`
-	Routes     []Route  `json:"routes,omitempty"`
-	Plan       []Task   `json:"plan,omitempty"`
-	Passed     bool     `json:"passed,omitempty"`
-	Session    string   `json:"session,omitempty"`
+	SharedTrace *SharedTrace `json:"shared_trace,omitempty"`
+	GitRef      string       `json:"git_ref,omitempty"`
+	Commit      string       `json:"commit,omitempty"`
+	Text        string       `json:"text,omitempty"`
+	Patch       string       `json:"patch,omitempty"`
+	Hash        string       `json:"sha256,omitempty"`
+	Files       []string     `json:"files,omitempty"`
+	Checkpoint  string       `json:"checkpoint,omitempty"`
+	Path        string       `json:"path,omitempty"`
+	Engine      string       `json:"engine,omitempty"`
+	Routes      []Route      `json:"routes,omitempty"`
+	Plan        []Task       `json:"plan,omitempty"`
+	Passed      bool         `json:"passed,omitempty"`
+	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
 	ID       string `json:"id"`

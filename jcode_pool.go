@@ -187,7 +187,26 @@ type jFrame struct {
 	Success bool   `json:"success"`
 }
 
-func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string, relay *Relay) (string, string, []Route, error) {
+// Offsets from shared worker entry, not wall times. Only fixed stage names are
+// recorded. A successful write of a cleanup request does not prove its receipt.
+type SharedTrace struct {
+	Offsets map[string]int64 `json:"offset_us"`
+	Failure string           `json:"failed_stage,omitempty"`
+}
+
+func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string, relay *Relay, trace *SharedTrace) (string, string, []Route, error) {
+	start := time.Now()
+	trace.Offsets = make(map[string]int64)
+	mark := func(stage string) { trace.Offsets[stage] = time.Since(start).Microseconds() }
+	defer func() {
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		if !relay.firstSend.IsZero() {
+			trace.Offsets["first_send"] = relay.firstSend.Sub(start).Microseconds()
+		}
+		mark("returned")
+	}()
+	trace.Failure = "acquire"
 	if _, err := exec.LookPath("jcode"); err != nil {
 		return "", "", nil, err
 	}
@@ -196,12 +215,16 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		return "", "", nil, err
 	}
 	defer pool.release(r.ID)
+	mark("acquired")
+	trace.Failure = "queue"
 	select {
 	case pool.slots <- struct{}{}:
 		defer func() { <-pool.slots }()
 	case <-ctx.Done():
 		return "", "", nil, ctx.Err()
 	}
+	mark("admitted")
+	trace.Failure = "dial"
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", pool.socket)
 	if err != nil {
 		return "", "", nil, err
@@ -264,6 +287,8 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		return jFrame{}, io.ErrUnexpectedEOF
 	}
 	exchange := func(req, ev string, args map[string]any) (jFrame, error) {
+		trace.Failure = req
+		mark(req)
 		if e := send(req, args); e != nil {
 			return jFrame{}, e
 		}
@@ -277,6 +302,8 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		return "", "", nil, err
 	}
 	sid = f.Session.SID
+	mark("attached")
+	trace.Failure = "validate_session"
 	actual, e1 := filepath.EvalSymlinks(f.Session.Dir)
 	expected, e2 := filepath.EvalSymlinks(wd)
 	if sid == "" || e1 != nil || e2 != nil || actual != expected {
@@ -284,19 +311,28 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 	}
 	defer func() {
 		_ = conn.SetWriteDeadline(time.Now().Add(400 * time.Millisecond))
-		if ctx.Err() != nil {
-			_ = send("cancel", map[string]any{})
+		if ctx.Err() != nil && send("cancel", map[string]any{}) == nil {
+			mark("cancel_sent")
 		}
-		_ = send("archive_session", map[string]any{})
+		if send("archive_session", map[string]any{}) == nil {
+			mark("archive_sent")
+		}
 	}()
 	if _, err = exchange("set_reasoning_effort", "ok", map[string]any{"effort": "medium"}); err != nil {
 		return "", sid, nil, err
 	}
 	f, err = exchange("send_message", "turn_done", map[string]any{"content": prompt})
+	if err == nil {
+		mark("turn_done")
+		trace.Failure = "verify_turn"
+	}
 	rows := relay.snapshot()
 	enrich(c, rows)
 	if err == nil && (!f.Success || len(rows) == 0) {
 		err = errors.New("Jcode shared session lacks verified successful turn")
+	}
+	if err == nil {
+		trace.Failure = ""
 	}
 	return trim(reply.String(), 8000), sid, rows, err
 }
