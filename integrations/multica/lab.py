@@ -9,8 +9,9 @@ S = B.parents[1]
 sys.path.insert(0, str(B.parent))
 from fixture import git_env
 
-if len(sys.argv) != 2:
-    raise SystemExit("Pass an isolated checkout of multica v0.16.1")
+goal_lab = sys.argv[2:] == ["--goal"]
+if len(sys.argv) != 2 and not goal_lab:
+    raise SystemExit("Pass an isolated checkout of multica v0.16.1 [--goal]")
 mcroot = Path(sys.argv[1]).resolve()
 if (
     subprocess.check_output(
@@ -225,38 +226,39 @@ with (
     proj = mc("project", "create", "--title", "Demo")
     pid = proj["id"]
     say("synthetic project created")
-    ctl = C
-    swport = port()
-    senv = dict(env, SWARM_HOME=str(d / "state"), SWARM_ADDR="127.0.0.1:" + swport)
-    repo = d / "demo"
-    shutil.copytree(S / "examples/swarm-demo/app", repo)
-    repo.chmod(0o700)
+    if not goal_lab:
+        ctl = C
+        swport = port()
+        senv = dict(env, SWARM_HOME=str(d / "state"), SWARM_ADDR="127.0.0.1:" + swport)
+        repo = d / "demo"
+        shutil.copytree(S / "examples/swarm-demo/app", repo)
+        repo.chmod(0o700)
 
-    def ctlrun(*args):
-        return run(ctl, *args, ev=senv, cwd=repo)
+        def ctlrun(*args):
+            return run(ctl, *args, ev=senv, cwd=repo)
 
-    for args in [
-        ("init", "-q"),
-        ("add", "intervals.py", "verify.py"),
-        (
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "-qm",
-            "synthetic",
-        ),
-    ]:
-        run("git", *args, cwd=repo)
-    ctlrun("init", "--project", repo)
-    cf = d / "state/config.json"
-    cfg = json.loads(cf.read_text())
-    # An isolated sentinel makes the cancellation window deterministic.
-    gate=d/'slow'
-    action = [sys.executable, "-B", "-c", """
+        for args in [
+            ("init", "-q"),
+            ("add", "intervals.py", "verify.py"),
+            (
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-qm",
+                "synthetic",
+            ),
+        ]:
+            run("git", *args, cwd=repo)
+        ctlrun("init", "--project", repo)
+        cf = d / "state/config.json"
+        cfg = json.loads(cf.read_text())
+        # An isolated sentinel makes the cancellation window deterministic.
+        gate=d/'slow'
+        action = [sys.executable, "-B", "-c", """
 import time, sys, runpy, pathlib
 gate = pathlib.Path(sys.argv[1])
 for _ in range(400):
@@ -265,38 +267,38 @@ for _ in range(400):
     time.sleep(0.05)
 runpy.run_path('verify.py')
 """, str(gate)]
-    verify = {"verify": [sys.executable, "-B", "verify.py"]}
-    cfg.update(
-        roots=[],
-        demo_sessions=True,
-        actions={"verify":action},
-        checks=verify,
-        workspace="git",
-        worktrees=str(d / "trees"),
-        require_checks=True,
-    )
-    cf.write_text(json.dumps(cfg))
-    sp = start("swarm.log", ctl, "serve", ev=senv)
-    waitport(sp, swport)
-    # Exercise the same stdio launcher shipped with the Bot rather than
-    # calling the runtime's demo-mcp command directly.
-    orca = d / 'swarm-demo-mcp'
-    shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
-    orca.chmod(0o700)
-    (d/'swarmctl').symlink_to(ctl)
-    (d/'shared.port').write_text(swport)
-    def orca_call(name,conversation):
-        request = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name=name,arguments=dict(conversation=conversation)))
-        payload = json.loads(run(sys.executable,orca,stdin=json.dumps(request)+'\n',ev=senv))['result']
-        assert not payload['isError'], payload
-        return json.loads(payload['content'][0]['text'])
-    (d / "adapter.json").write_text(
-        json.dumps(
-            dict(
-                ctl=str(ctl), workspace=wid, home=str(d / "state"), addr=senv["SWARM_ADDR"]
+        verify = {"verify": [sys.executable, "-B", "verify.py"]}
+        cfg.update(
+            roots=[],
+            demo_sessions=True,
+            actions={"verify":action},
+            checks=verify,
+            workspace="git",
+            worktrees=str(d / "trees"),
+            require_checks=True,
+        )
+        cf.write_text(json.dumps(cfg))
+        sp = start("swarm.log", ctl, "serve", ev=senv)
+        waitport(sp, swport)
+        # Exercise the same stdio launcher shipped with the Bot rather than
+        # calling the runtime's demo-mcp command directly.
+        orca = d / 'swarm-demo-mcp'
+        shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
+        orca.chmod(0o700)
+        (d/'swarmctl').symlink_to(ctl)
+        (d/'shared.port').write_text(swport)
+        def orca_call(name,conversation):
+            request = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name=name,arguments=dict(conversation=conversation)))
+            payload = json.loads(run(sys.executable,orca,stdin=json.dumps(request)+'\n',ev=senv))['result']
+            assert not payload['isError'], payload
+            return json.loads(payload['content'][0]['text'])
+        (d / "adapter.json").write_text(
+            json.dumps(
+                dict(
+                    ctl=str(ctl), workspace=wid, home=str(d / "state"), addr=senv["SWARM_ADDR"]
+                )
             )
         )
-    )
     ad = bin / "swarm-multica-demo"
     ad.write_text(
         "#!"
@@ -368,6 +370,10 @@ if os.getenv("MULTICA_TASK_ID"):
     agent = mc("agent", "create", "--name", "Swarm Demo", "--runtime-id", rt["id"])
     aid = agent["id"]
     say("agent ready")
+    if goal_lab:
+        from goal_probe import exercise_multica
+        exercise_multica(C, d, mc, M, url, wid, pid, aid)
+        raise SystemExit(0)
     (d / "adapter.json").write_text(
         json.dumps(
             dict(

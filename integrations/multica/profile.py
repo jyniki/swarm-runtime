@@ -1,9 +1,11 @@
 """Multica 0.16.x custom profile: isolated Swarm Demo, OpenCode run JSON contract.
-Only the fixed check is available. Host flags are never forwarded to a shell or an LLM.
+Only locally approved issue goals or the isolated fixed check are available.
+Host flags, comments and prompt text never become commands or model input.
 """
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,90 @@ import stat
 import subprocess
 import sys
 import time
+
+
+def scoped_goal(cfg, approval, sid, check_binding, stopped):
+    """Use the project-scoped protocol; never read api.token or execute host text."""
+    grant = Path(cfg["runtime_grant"])
+    info = grant.lstat()
+    if (not grant.is_absolute() or not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise SystemExit("private project grant required")
+    desc = json.loads(grant.read_text())
+    if desc["protocol"] != "swarm/2" or not re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+", desc["address"]):
+        raise SystemExit("invalid runtime grant")
+    headers = {"X-Swarm-Protocol": desc["protocol"], "X-Swarm-Instance": desc["instance"],
+               "Authorization": "Bearer " + desc["token"]}
+    key = "multica-" + sid
+
+    def call(path, body=None):
+        # HTTPConnection has no redirects or environment proxy fallback.
+        conn = http.client.HTTPConnection(desc["address"], timeout=12)
+        try:
+            if body is None:
+                conn.request("GET", "/v1/" + path, headers=headers)
+            else:
+                conn.request("POST", "/v1/" + path, json.dumps(body).encode(),
+                             {**headers, "Idempotency-Key": key, "Content-Type": "application/json"})
+            reply = conn.getresponse()
+            if reply.status != 200:
+                raise SystemExit(f"scoped runtime refused request: {reply.status}")
+            return json.loads(reply.read(4 << 20))
+        finally:
+            conn.close()
+
+    health = call("health")
+    caps = set(health.get("capabilities", []))
+    if (health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/2"
+            or health.get("demo") is not False or "admin" in caps
+            or not {"projects", "runs", "delivery", "submit"} <= caps):
+        raise SystemExit("unexpected runtime instance or capabilities")
+    project = {"id": approval["project"], "base": approval["base"]}
+    if call("projects") != [project] or not approval.get("scope"):
+        raise SystemExit("unapproved project, scope or baseline")
+    body = dict(project=project["id"], base=project["base"], goal=approval["title"],
+                acceptance=approval["acceptance"],
+                policy=dict(autonomy="L3", quality="strict", scope=approval["scope"],
+                            protected=approval.get("protected", []), budget=approval["budget"]))
+    if check_binding().get("trigger_comment_id") or stopped():
+        raise SystemExit("issue no longer eligible")
+    try:
+        run = call("runs", body)
+    except (OSError, http.client.HTTPException):
+        # An ambiguous submit is never resent here. Recover only by the same key.
+        run = call("receipts/" + key)
+    target = run["id"]
+    if not re.fullmatch(r"[a-f0-9]{24}", target):
+        raise SystemExit("invalid scoped run identity")
+    deadline = time.monotonic() + 120
+    while True:
+        req = run["request"]
+        if (stopped() or run["id"] != target or req["project"] != project["id"]
+                or req["base"] != project["base"] or req["goal"] != body["goal"]
+                or req["commander"] != "codex" or req["acceptance"] != body["acceptance"]):
+            raise SystemExit("detached or binding changed")
+        if run["state"] == "ready":
+            break
+        if run["state"] not in ("running", "queued", "revising") or time.monotonic() >= deadline:
+            raise SystemExit("goal incomplete; detached from runtime")
+        time.sleep(.35)
+        run = call("runs/" + target)
+    goal = run["goal"]
+    delivery = call(f"runs/{target}/delivery?revision={run['revision']}")
+    if (goal["verified"] is not True or not goal["evidence"]
+            or delivery["hash"] != goal["delivery_hash"]
+            or not re.fullmatch(r"[0-9a-f]{64}", delivery["hash"])
+            or delivery["revision"] != run["revision"] or not delivery["worktree"]):
+        raise SystemExit("goal delivery not verified")
+    # Expose only the delivery identifier relative to the configured worktree
+    # root. Never publish a local home directory or a source checkout path.
+    tree = Path(delivery["worktree"])
+    location = f"{tree.parent.name}/{tree.name}"
+    if (not tree.is_absolute() or tree.name != project["id"]
+            or not re.fullmatch(r"swarm-[0-9a-f]{24}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", location)):
+        raise SystemExit("unverified worktree location")
+    return dict(run_id=target, state="ready", revision=run["revision"],
+                verified=True, delivery_hash=delivery["hash"], location=location)
 
 
 def main():
@@ -51,6 +137,11 @@ def main():
     if len(text) > 2**20 or len(matches) != 1:
         raise SystemExit("missing issue binding")
     issue = matches[0]
+    approval = None
+    if "runtime_grant" in cfg or "goals" in cfg:
+        approval = cfg.get("goals", {}).get(issue)
+        if not approval or not cfg.get("runtime_grant"):
+            raise SystemExit("issue has no local goal authorization")
     if os.environ.get("MULTICA_SERVER_URL", "").rstrip("/") != cfg["server"]:
         raise SystemExit("server mismatch")
     if not os.environ.get("MULTICA_TOKEN", "").startswith("mat_"):
@@ -70,7 +161,7 @@ def main():
         info = info.get("issue", info)
         if (
             info.get("id") != issue
-            or info.get("title") != "SWARM_DEMO_CHECK"
+            or info.get("title") != (approval["title"] if approval else "SWARM_DEMO_CHECK")
             or info.get("workspace_id") != workspace
             or info.get("project_id") != cfg["project"]
             or info.get("assignee_type") != "agent"
@@ -113,7 +204,7 @@ def main():
             flush=True,
         )
 
-    env = {
+    env = {} if approval else {
         "PATH": "/usr/bin:/bin",
         "HOME": cfg["home"],
         "SWARM_HOME": cfg["home"],
@@ -205,45 +296,63 @@ def main():
         return
     if stopped:
         raise SystemExit("cancelled before submission")
-    r = view("start")
-    target = r["run_id"]
-    for _ in range(120):
-        if r["run_id"] != target:
-            raise SystemExit("Swarm binding changed")
-        if stopped:
-            break
-        if r["verified"] or r["state"] in ("blocked", "cancelled", "paused"):
-            break
-        time.sleep(0.15)
-        if stopped:
-            break
-        try:
-            r = view("status")
-        except subprocess.CalledProcessError:
-            # The daemon signals the process group, including an active poll.
-            if not stopped:
-                raise
-            break
-    if stopped and r["run_id"] == target and r["state"] in ("running", "queued"):
-        if confirmed_cancel(target):
-            view("cancel", target)
-            raise SystemExit("confirmed Multica cancellation")
-        raise SystemExit("interrupted; detached without cancelling Swarm")
-    if not r["verified"] or stopped or r["run_id"] != target:
-        raise SystemExit("Swarm check incomplete")
+    if approval:
+        r = scoped_goal(cfg, approval, sid, check_binding, lambda: stopped)
+        target = r["run_id"]
+        receipt = (f"[swarm-goal:v2] run={target} revision={r['revision']} "
+                   f"verified=true state=ready sha256={r['delivery_hash']} worktree={r['location']}")
+        message = "SWARM_OK " + receipt
+    else:
+        r = view("start")
+        target = r["run_id"]
+        for _ in range(120):
+            if r["run_id"] != target:
+                raise SystemExit("Swarm binding changed")
+            if stopped:
+                break
+            if r["verified"] or r["state"] in ("blocked", "cancelled", "paused"):
+                break
+            time.sleep(0.15)
+            if stopped:
+                break
+            try:
+                r = view("status")
+            except subprocess.CalledProcessError:
+                # The daemon signals the process group, including an active poll.
+                if not stopped:
+                    raise
+                break
+        if stopped and r["run_id"] == target and r["state"] in ("running", "queued"):
+            if confirmed_cancel(target):
+                view("cancel", target)
+                raise SystemExit("confirmed Multica cancellation")
+            raise SystemExit("interrupted; detached without cancelling Swarm")
+        if not r["verified"] or stopped or r["run_id"] != target:
+            raise SystemExit("Swarm check incomplete")
+        receipt = (f"[swarm-demo:v1] run={target} revision={r['revision']} "
+                   f"verified=true state={r['state']}")
+        message = f"SWARM_OK run={target} 100 cases passed; integration verified; {r['state']}"
     if cfg.get("write_receipts") is True:
         if check_binding().get("trigger_comment_id") or stopped:
             raise SystemExit("task no longer eligible for receipt")
         # A fresh Multica retry has a different task ID. Scope the server's
         # idempotency key to the logical Swarm result, not the delivery.
-        receipt = (
-            f"[swarm-demo:v1] run={target} revision={r['revision']} "
-            f"verified=true state={r['state']}"
-        )
         key = hashlib.sha256(f"{sid}:{receipt}".encode()).hexdigest()
-        saved = mc(
-            "comment", "add", issue, "--idempotency-key", key, "--content", receipt
-        )
+        saved = None
+        if approval:
+            # Check the native author too: a copied receipt from another
+            # member is not proof of a previous write by this profile.
+            prior = [row for row in mc("comment", "list", issue, "--full")
+                     if row.get("author_type") == "agent" and row.get("author_id") == agent
+                     and row.get("content") == receipt]
+            if len(prior) > 1:
+                raise SystemExit("multiple agent receipts for the same result")
+            if prior:
+                saved = prior[0]
+        if saved is None:
+            saved = mc(
+                "comment", "add", issue, "--idempotency-key", key, "--content", receipt
+            )
         if (
             saved.get("issue_id") != issue
             or saved.get("author_type") != "agent"
@@ -252,13 +361,7 @@ def main():
             or saved.get("content") != receipt
         ):
             raise SystemExit("invalid receipt from Multica")
-    emit(
-        "text",
-        text="SWARM_OK run="
-        + r["run_id"]
-        + " 100 cases passed; integration verified; "
-        + r["state"],
-    )
+    emit("text", text=message)
     emit("step_finish", reason="stop")
 
 
