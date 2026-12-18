@@ -53,7 +53,7 @@ def main():
     issue = matches[0]
     if os.environ.get("MULTICA_SERVER_URL", "").rstrip("/") != cfg["server"]:
         raise SystemExit("server mismatch")
-    if not os.environ.get("MULTICA_TOKEN"):
+    if not os.environ.get("MULTICA_TOKEN", "").startswith("mat_"):
         raise SystemExit("missing Multica task token")
 
     def mc(*cmd):
@@ -154,7 +154,7 @@ def main():
         # from the private Demo directory. Never fall back to owner credentials.
         if cfg.get("cancel_receipts") is not True or not re.fullmatch(r"[a-f0-9-]{36}", task):
             return False
-        proof = config.parent / f"cancel-{task}.json"
+        proof = config.parent / f"cancel-{task}" / "receipt.json"
         expected = dict(
             workspace=workspace, agent=agent, issue=issue, task=task, run=target,
             status="cancelled", actor="member",
@@ -163,6 +163,11 @@ def main():
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             try:
+                for directory in (config.parent, proof.parent):
+                    parent = directory.lstat()
+                    if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid()
+                            or stat.S_IMODE(parent.st_mode) != 0o700):
+                        return False
                 fd = os.open(proof, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             except FileNotFoundError:
                 time.sleep(.05)
@@ -177,8 +182,14 @@ def main():
                         or info.st_uid != os.getuid()
                         or stat.S_IMODE(info.st_mode) != 0o600
                         or info.st_size > 1024
-                        or json.loads(src.read(1025)) != expected
                     ):
+                        return False
+                    receipt = json.loads(src.read(1025))
+                    if not isinstance(receipt, dict):
+                        return False
+                    issued = receipt.pop("issued", None)
+                    if (receipt != expected or type(issued) not in (int, float)
+                            or not 0 <= time.time() - issued < 2):
                         return False
                     proof.unlink()
                     return True

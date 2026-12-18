@@ -216,6 +216,8 @@ with (
     say("isolated workspace created")
     wid = w["id"]
     client["MULTICA_WORKSPACE_ID"] = wid
+    # The Multica daemon requires its own ephemeral login file. Neither
+    # confirm_cancel nor the task Profile may use it as a credential fallback.
     (d / ".multica").mkdir(exist_ok=True)
     (d / ".multica/config.json").write_text(
         json.dumps(dict(server_url=url, workspace_id=wid, token=tok))
@@ -228,6 +230,7 @@ with (
     senv = dict(env, SWARM_HOME=str(d / "state"), SWARM_ADDR="127.0.0.1:" + swport)
     repo = d / "demo"
     shutil.copytree(S / "examples/swarm-demo/app", repo)
+    repo.chmod(0o700)
 
     def ctlrun(*args):
         return run(ctl, *args, ev=senv, cwd=repo)
@@ -586,6 +589,18 @@ if os.getenv("MULTICA_TASK_ID"):
     assert len(json.loads(ctlrun('list')))==3
     say('PASS: 3 origins, 3 distinct runs, no duplicate execution')
 
+    def confirm(issue_id, task_id, run_id, *, token=tok, reject=None):
+        result = subprocess.run(
+            [sys.executable, "-B", B / "confirm_cancel.py", "--root", d, "--issue", issue_id,
+             "--task", task_id, "--run", run_id],
+            cwd=d, env=dict(env, MULTICA_SERVER_URL=url, MULTICA_WORKSPACE_ID=wid),
+            input=token + "\n", capture_output=True, text=True, timeout=6,
+        )
+        if reject:
+            assert result.returncode and reject in result.stderr, result.stderr[:160]
+        else:
+            assert result.returncode == 0, result.stderr[:160]
+
     gate.touch()
     # Interrupt only this fixture's attached profile, without cancelling its
     # Multica task. The originating Orca run must still reach review.
@@ -633,33 +648,27 @@ if os.getenv("MULTICA_TASK_ID"):
         time.sleep(.15)
     assert active and len(extra)==1 and extra[0]['state']=='running'
     task_id = active[0]["id"]
-    mc("issue", "cancel-task", task_id)
-    # A task's token stops working on cancellation. Only the isolated
-    # owner client can confirm the explicit request after it committed.
-    row = next(item for item in mc("issue", "runs", ci) if item["id"] == task_id)
-    assert row["workspace_id"] == wid and row["agent_id"] == aid and row["issue_id"] == ci
-    assert row["status"] == "cancelled" and row["cancelled_by"]["type"] == "member"
-    assert row["cancelled_by"]["id"] and not any(row.get(k) for k in (
-        "reassigned_to_task_id", "cancelled_by_comment_change", "failure_reason", "error"
-    ))
     target = extra[0]["id"]
-    sid = "ses_" + hashlib.sha256(f"{wid}:{aid}:{ci}".encode()).hexdigest()[:32]
-    binding = json.loads(ctlrun("demo-session", "multica", wid, aid + ":" + sid, "status"))
-    assert binding["run_id"] == target
-    assert json.loads(ctlrun("inspect", target))["request"]["source"] == "multica"
-    proof = d / f"cancel-{task_id}.json"
-    pending = proof.with_suffix(".tmp")
-    pending.write_text(json.dumps(dict(
-        workspace=wid, agent=aid, issue=ci, task=task_id, run=target,
-        status="cancelled", actor="member",
-    )))
-    pending.replace(proof)
+    proof = d / f"cancel-{task_id}"
+    confirm(ci, task_id, target, token="", reject="member authentication required")
+    confirm(ci, task_id, target, token="mat_fixture", reject="member authentication required")
+    confirm(ci, task_id, target, token="invalid", reject="API refused")
+    confirm(ci, task_id, target, reject="no explicit member cancellation")
+    confirm(iid, task_id, target, reject="task not found")
+    assert not proof.exists()
+    mc("issue", "cancel-task", task_id)
+    confirm(ci, task_id, other, reject="did not originate")
+    confirm(ci, task_id, rs[0]["id"], reject="did not originate")
+    assert not proof.exists()
+    say("PASS: refused unauthenticated, task-token, active, mismatched and foreign-origin confirmations")
+    confirm(ci, task_id, target)
+    confirmed_at = time.monotonic()
     for _ in range(50):
         interrupted=json.loads(ctlrun('inspect',extra[0]['id']))
         if interrupted['state']=='cancelled':break
         time.sleep(.15)
     assert interrupted['state']=='cancelled',interrupted['state']
-    assert not proof.exists()
+    assert proof.is_dir() and not (proof / "receipt.json").exists()
     assert len(interrupted['attempts'])==1
     assert not any(
         c["content"].startswith("[swarm-demo:v1]")
@@ -667,3 +676,8 @@ if os.getenv("MULTICA_TASK_ID"):
     )
     assert len(mc("issue", "runs", iid)) == 3
     say('PASS: Multica issue cancel stopped only the target Swarm run')
+    confirm(ci, task_id, target, reject="receipt already issued")
+    time.sleep(max(0, confirmed_at + 5.1 - time.monotonic()))
+    confirm(ci, task_id, target, reject="stale or invalid member cancellation")
+    assert not (proof / "receipt.json").exists()
+    say("PASS: no reissue after consumption or expiry of the server cancellation")
