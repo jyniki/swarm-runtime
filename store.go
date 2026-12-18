@@ -41,6 +41,7 @@ func openStore() (*Store, error) {
 	s := &Store{db, f}
 	_, e = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, state TEXT NOT NULL, updated TEXT NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS goals(id TEXT PRIMARY KEY,run TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS events_run ON events(run,seq);
  CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, run TEXT NOT NULL);
@@ -67,7 +68,7 @@ func (s *Store) get(id string) (*Run, error) {
 func (s *Store) ids(active bool) ([]string, error) {
 	q := "SELECT id FROM runs"
 	if active {
-		q += " WHERE state IN ('queued','running','cancelling','pausing','switching','revising')"
+		q += " WHERE state IN ('queued','running','cancelling','pausing','switching','revising','waiting')"
 	}
 	q += " ORDER BY updated"
 	rows, e := s.db.Query(q)
@@ -117,6 +118,11 @@ func (s *Store) save(r *Run, kind string, data any, c change) error {
 		return e
 	}
 	defer tx.Rollback()
+	if r.Goal != nil {
+		if e = reserveGoal(tx, r, kind == "created"); e != nil {
+			return e
+		}
+	}
 	r.Updated = now()
 	if c.key != "" {
 		if _, e = tx.Exec("INSERT INTO commands VALUES(?,?,?)", c.key, c.fingerprint, r.ID); e != nil {

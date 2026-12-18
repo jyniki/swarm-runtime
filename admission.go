@@ -95,7 +95,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 			q.Checks = append(q.Checks, check)
 		}
 	}
-	if en.c.RequireChecks && len(q.Checks) == 0 {
+	if en.c.RequireChecks && len(q.Checks) == 0 && (q.Policy == nil || q.Policy.Autonomy != "L0") {
 		return nil, errors.New("verification required: configure project_checks or pass --checks")
 	}
 	for _, check := range q.Checks {
@@ -155,6 +155,9 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 	r := &Run{ID: uid(), Created: now(), Path: path, Origin: source, Request: q, State: "queued", Epoch: 1, Revision: 1, Phase: "plan", Tasks: q.Tasks, Selections: map[string]string{}, Deadline: time.Now().Unix() + int64(en.c.MaxSeconds)}
 	if len(r.Tasks) > 0 {
 		r.Phase = "execute"
+	}
+	if e = initGoal(r, en.c); e != nil {
+		return nil, e
 	}
 	if e = os.MkdirAll(runDir(r.ID), 0700); e != nil {
 		return nil, e

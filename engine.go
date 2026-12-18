@@ -123,6 +123,11 @@ func (en *Engine) step(r *Run) error {
 		}
 		return nil
 	}
+	if r.expireDecisions() {
+		if err := en.store.record(r, "decision.expired", r.Goal.Decisions); err != nil {
+			return err
+		}
+	}
 	if time.Now().Unix() >= r.Deadline {
 		return en.state(r, "blocked", "run deadline reached")
 	}
@@ -133,9 +138,7 @@ func (en *Engine) step(r *Run) error {
 		r.Revision++
 		r.Tasks = nil
 		r.Phase = "plan"
-		r.Delivery = ""
-		r.Summary = ""
-		r.Selections = map[string]string{}
+		r.resetPlan()
 		return en.state(r, "queued", "replan from pinned base; previous artifacts retained")
 	}
 	if r.State == "switching" {
@@ -144,13 +147,22 @@ func (en *Engine) step(r *Run) error {
 		}
 		return en.launch(r, "handoff", Task{ID: "@handoff"}, "local")
 	}
+	unknown := false
 	for _, a := range r.Attempts {
+		if r.Goal != nil && a.Status == "unknown" && a.Kind == "worker" && a.Revision == r.Revision && r.Phase == "execute" {
+			unknown = true
+			continue
+		}
 		if a.Revision == r.Revision && one(a.Status, "failed", "unknown") {
 			return en.state(r, "blocked", a.Task+": "+a.Error)
 		}
 	}
 	if r.Phase == "execute" {
+		if r.gated("@plan") {
+			return en.waitForDecision(r)
+		}
 		complete := true
+		eligible := false
 		for _, t := range r.Tasks {
 			if x := r.latest(t.ID); x != nil {
 				if x.Status != "done" {
@@ -159,18 +171,19 @@ func (en *Engine) step(r *Run) error {
 				continue
 			}
 			complete = false
-			ready := true
+			ready := !r.gated(t.ID)
 			for _, k := range t.Depends {
 				if a := r.latest(k); a == nil || a.Status != "done" {
 					ready = false
 				}
 			}
 			for _, other := range r.Tasks {
-				if x := r.latest(other.ID); x != nil && x.Status == "running" && plan.Overlap(t.Write, other.Write) && (t.Candidate == "" || t.Candidate != other.Candidate) {
+				if x := r.latest(other.ID); x != nil && one(x.Status, "running", "unknown") && plan.Overlap(t.Write, other.Write) && (t.Candidate == "" || t.Candidate != other.Candidate) {
 					ready = false
 				}
 			}
 			if ready {
+				eligible = true
 				node, e := en.node(r, t)
 				if e != nil {
 					return en.state(r, "blocked", e.Error())
@@ -181,6 +194,12 @@ func (en *Engine) step(r *Run) error {
 			}
 		}
 		if !complete {
+			if r.Goal != nil && !eligible && !r.working() {
+				if unknown {
+					return en.state(r, "blocked", "unresolved worker outcome")
+				}
+				return en.waitForDecision(r)
+			}
 			return nil
 		}
 		for _, t := range r.Tasks {
@@ -193,6 +212,12 @@ func (en *Engine) step(r *Run) error {
 				}
 				return en.launch(r, "selection", Task{ID: "@selection"}, "local")
 			}
+		}
+		if r.Goal != nil && r.Goal.Endpoint == "report" {
+			return en.finishReport(r)
+		}
+		if r.gated("@integration") {
+			return en.waitForDecision(r)
 		}
 		r.Phase = "integration"
 	}
@@ -274,6 +299,21 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if len(t.Write) > 0 && w >= en.c.WriteSlots || node != "local" && n >= en.c.Nodes[node].Slots || kind == "integration" && i >= en.c.IntegrationSlots {
 		return nil
 	}
+	config := en.c
+	if g := r.Goal; g != nil {
+		if g.AttemptsUsed >= g.Budget.MaxAttempts {
+			return en.state(r, "blocked", "goal attempt budget exhausted")
+		}
+		config.MaxRequests = min(config.MaxRequests, g.Budget.MaxRequests-g.PriorRequests)
+		if kind != "integration" && (kind != "worker" || one(t.Action, "", "jcode")) {
+			if g.Budget.MaxUSD != nil {
+				return en.state(r, "blocked", "cannot guarantee monetary cap without an upstream reservation")
+			}
+			if countRequests(r.ID) >= config.MaxRequests {
+				return en.state(r, "blocked", "goal request budget exhausted")
+			}
+		}
+	}
 	if len(r.Attempts) >= en.c.MaxAttempts {
 		return en.state(r, "blocked", "attempt budget exhausted")
 	}
@@ -285,6 +325,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return e
 	}
 	r.Attempts = append(r.Attempts, a)
+	if r.Goal != nil {
+		r.Goal.AttemptsUsed++
+	}
 	if kind != "handoff" {
 		r.State = "running"
 	}
@@ -294,6 +337,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	var snap Run
 	if e := json.Unmarshal(jsonBytes(r), &snap); e != nil {
 		return e
+	}
+	if snap.Goal != nil && snap.Goal.Autonomy == "L0" {
+		snap.Instructions = append(snap.Instructions, "Read-only analysis. Use only Jcode read tasks with empty write arrays and report evidence; no code changes.")
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), minTime(time.Now().Add(time.Duration(en.c.Timeout)*time.Second), time.Unix(r.Deadline, 0)))
 	en.live[a.ID] = slot{r.ID, node, kind, len(t.Write) > 0, cancel}
@@ -306,11 +352,11 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 			var e error
 			switch kind {
 			case "worker":
-				x.Result, e = runWorker(ctx, en.c, &snap, t, &x)
+				x.Result, e = runWorker(ctx, config, &snap, t, &x)
 			case "integration":
-				x.Result, e = integrate(ctx, en.c, &snap, &x)
+				x.Result, e = integrate(ctx, config, &snap, &x)
 			default:
-				x.Result, e = commander(ctx, en.c, &snap, &x)
+				x.Result, e = commander(ctx, config, &snap, &x)
 			}
 			if e == nil && x.Kind == "review" && x.Result.Passed {
 				e = verifyDelivery(ctx, &snap)
@@ -366,6 +412,9 @@ func (en *Engine) finish(id string, x *Attempt) {
 }
 func applyReceipt(r *Run, x *Attempt) {
 	if x.Status == "unknown" {
+		if r.Goal != nil && x.Kind == "worker" && r.Phase == "execute" && x.Revision == r.Revision && r.State == "running" {
+			return
+		}
 		r.State = "blocked"
 		r.Reason = "unknown outcome: " + x.ID
 		return
@@ -379,6 +428,10 @@ func applyReceipt(r *Run, x *Attempt) {
 		return
 	}
 	if x.Status != "done" {
+		if r.Goal != nil && one(r.State, "running", "pausing") && r.goalRetryable(x) {
+			r.repairGoal(x)
+			return
+		}
 		if x.Kind == "handoff" {
 			r.Pending = ""
 			r.State = "paused"
@@ -393,18 +446,43 @@ func applyReceipt(r *Run, x *Attempt) {
 	switch x.Kind {
 	case "plan":
 		r.Tasks = x.Result.Plan
+		if r.Goal != nil {
+			if err := installGates(r); err != nil {
+				r.stopGoal(err.Error())
+				return
+			}
+		}
 		r.Phase = "execute"
 	case "selection":
 		_ = json.Unmarshal([]byte(x.Result.Text), &r.Selections)
 	case "integration":
 		r.Delivery = x.Result.Path
 		r.Phase = "review"
+		if r.Goal != nil && r.Request.Commander == "manual" {
+			if err := r.judgeGoal(); err != nil {
+				r.stopGoal(err.Error())
+			} else {
+				r.Summary = x.Result.Text
+			}
+		}
 	case "review":
 		r.Summary = x.Result.Text
 		if x.Result.Passed {
+			if r.Goal != nil {
+				if err := r.judgeGoal(); err != nil {
+					r.stopGoal(err.Error())
+				}
+				return
+			}
 			r.Phase = "complete"
 			r.State = "ready"
 		} else {
+			if r.Goal != nil {
+				x.Error = "review rejected"
+				x.Status = "failed"
+				r.repairGoal(x)
+				return
+			}
 			r.State = "blocked"
 			r.Reason = x.Result.Text
 			x.Status = "failed"

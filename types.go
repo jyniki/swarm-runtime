@@ -175,17 +175,18 @@ func one(s string, opts ...string) bool {
 type Task = plan.Task
 
 type Request struct {
-	Project    string   `json:"project"`
-	Goal       string   `json:"goal"`
-	Acceptance string   `json:"acceptance"`
-	Commander  string   `json:"commander"`
-	Mode       string   `json:"mode"`
-	Base       string   `json:"base"`
-	Source     string   `json:"source"`
-	Reference  string   `json:"reference"`
-	Tasks      []Task   `json:"tasks,omitempty"`
-	Checks     []string `json:"checks,omitempty"`
-	Context    string   `json:"context,omitempty"`
+	Policy     *GoalPolicy `json:"policy,omitempty"`
+	Project    string      `json:"project"`
+	Goal       string      `json:"goal"`
+	Acceptance string      `json:"acceptance"`
+	Commander  string      `json:"commander"`
+	Mode       string      `json:"mode"`
+	Base       string      `json:"base"`
+	Source     string      `json:"source"`
+	Reference  string      `json:"reference"`
+	Tasks      []Task      `json:"tasks,omitempty"`
+	Checks     []string    `json:"checks,omitempty"`
+	Context    string      `json:"context,omitempty"`
 }
 type Command struct {
 	Op        string `json:"op"`
@@ -226,19 +227,21 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
-	ID       string `json:"id"`
-	Task     string `json:"task"`
-	Kind     string `json:"kind"`
-	Node     string `json:"node"`
-	Epoch    int    `json:"epoch"`
-	Revision int    `json:"revision"`
-	Status   string `json:"status"`
-	Started  string `json:"started"`
-	Ended    string `json:"ended,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Result   Result `json:"result"`
+	Checks   map[string]string `json:"check_receipts,omitempty"`
+	ID       string            `json:"id"`
+	Task     string            `json:"task"`
+	Kind     string            `json:"kind"`
+	Node     string            `json:"node"`
+	Epoch    int               `json:"epoch"`
+	Revision int               `json:"revision"`
+	Status   string            `json:"status"`
+	Started  string            `json:"started"`
+	Ended    string            `json:"ended,omitempty"`
+	Error    string            `json:"error,omitempty"`
+	Result   Result            `json:"result"`
 }
 type Run struct {
+	Goal            *GoalState        `json:"goal,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`
 	ID              string            `json:"id"`
 	Created         string            `json:"created"`

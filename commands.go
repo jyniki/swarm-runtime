@@ -38,7 +38,15 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 	if one(r.State, "cancelled", "cancelling") && cmd.Op != "bind" {
 		return nil, errors.New("cancelled run")
 	}
-	if !one(cmd.Op, "reconcile", "recover", "bind") {
+	if r.Goal != nil {
+		if r.State == "ready" && !one(cmd.Op, "accept", "bind", "message") {
+			return nil, errors.New("goal already delivered")
+		}
+		if cmd.Op == "switch" || cmd.Op == "approve" {
+			return nil, errors.New("unsupported goal command")
+		}
+	}
+	if !one(cmd.Op, "reconcile", "recover", "bind") && !(r.Goal != nil && cmd.Op == "decide") {
 		for _, a := range r.Attempts {
 			if a.Status == "unknown" {
 				return nil, errors.New("resolve unknown outcome first")
@@ -47,6 +55,10 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 	}
 	bad := errors.New("command not valid in current state")
 	switch cmd.Op {
+	case "decide":
+		if e = r.decide(cmd); e != nil {
+			return nil, e
+		}
 	case "bind":
 		if !safeID.MatchString(cmd.Source) || cmd.Reference == "" {
 			return nil, bad
@@ -70,6 +82,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		r.State = "queued"
 		r.Reason = ""
 	case "cancel":
+		r.resetGoal()
 		r.State = "cancelling"
 		r.CancelRequested = true
 		r.Pending = ""
@@ -77,6 +90,10 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 	case "message":
 		if cmd.Value == "" || len(cmd.Value) > 16000 || r.Request.Commander == "manual" || one(r.State, "switching", "revising") {
 			return nil, bad
+		}
+		if r.Goal != nil {
+			r.Goal.Revision++
+			r.resetGoal()
 		}
 		r.Instructions = append(r.Instructions, cmd.Value)
 		r.State = "revising"
@@ -103,6 +120,12 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		if a == nil || a.Status != "failed" {
 			return nil, bad
 		}
+		if r.Goal != nil {
+			if r.Goal.Repairs >= r.Goal.Budget.MaxRepairs || a.Error != "confirmed inactive" {
+				return nil, bad
+			}
+			r.Goal.Repairs++
+		}
 		a.Status = "superseded"
 		r.State = "queued"
 		r.Reason = ""
@@ -114,6 +137,9 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		for _, a := range r.Attempts {
 			if a.ID == cmd.Task && a.Status == "unknown" {
 				a.Status = "failed"
+				if r.Goal != nil {
+					a.Error = "confirmed inactive"
+				}
 				found = true
 			}
 		}
@@ -129,7 +155,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 				}
 			}
 		}
-	case "approve", "recover":
+	case "approve", "recover", "accept":
 		if prior, err := en.checkLocked(ctx, snap, cmd, key, fp); prior != nil || err != nil {
 			return prior, err
 		}
@@ -175,6 +201,17 @@ func (en *Engine) checkLocked(ctx context.Context, snap runSnapshot, cmd Command
 // No engine state is modified here. The store and live slots are off limits.
 func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error {
 	switch cmd.Op {
+	case "accept":
+		if r.Goal == nil || r.State != "ready" || !r.Goal.Verified || r.Goal.Accepted || cmd.Value == "" || cmd.Value != r.Goal.DeliveryHash {
+			return errors.New("unverified or outdated delivery")
+		}
+		if err := checkProject(ctx, en.c, r); err != nil {
+			return err
+		}
+		if err := verifyDelivery(ctx, r); err != nil {
+			return err
+		}
+		r.Goal.Accepted = true
 	case "approve":
 		if r.State != "awaiting_review" || cmd.Value == "" || r.Request.Commander != "manual" {
 			return errors.New("command not valid in current state")
