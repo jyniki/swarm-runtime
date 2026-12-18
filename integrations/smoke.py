@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Offline end-to-end check: CLI, MCP, HTTP/SSE, reconnection and duplicate events."""
-import http.client,json,os,shutil,socket,subprocess,sys,tempfile,time
+import http.client,json,socket,subprocess,sys,tempfile,time
 from pathlib import Path
-exe=Path(sys.argv[1] if len(sys.argv)>1 else shutil.which('swarmctl')).resolve()
+from fixture import binary, fixture_env
+exe=binary(sys.argv[1] if len(sys.argv)>1 else None)
 with tempfile.TemporaryDirectory(prefix='runtime-check-') as tmp:
     root=Path(tmp).resolve();src=root/'sample';src.mkdir();data=root/'state'
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    env=dict(os.environ,SWARM_HOME=str(data),SWARM_ADDR=f'127.0.0.1:{port}')
+    env=fixture_env(root,data,port)
     def run(*a,raw='',check=True):
         p=subprocess.run(a,cwd=src,env=env,text=True,input=raw,capture_output=True,timeout=30)
         if check and p.returncode:raise RuntimeError(p.stderr)
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='runtime-check-') as tmp:
         p.terminate();p.wait(timeout=6);raise RuntimeError('unable to start coordinator')
     run('git','init','-q');(src/'file').write_text('base')
     run('git','add','file');run('git','-c','core.hooksPath=/dev/null','-c','commit.gpgsign=false','-c','user.name=check','-c','user.email=test@example.invalid','commit','-qm','base')
-    run(exe,'init','--project',str(src));cf=data/'config.json';c=json.loads(cf.read_text());c.update(worktrees=str(root/'worktrees'),workspace='git',actions={'edit':['sh','-c','printf change > file']},checks={'check':['sh','-c','grep change file']});cf.write_text(json.dumps(c))
+    run(exe,'init','--project',str(src));cf=data/'config.json';c=json.loads(cf.read_text());c.update(roots=[],worktrees=str(root/'worktrees'),workspace='git',actions={'edit':['sh','-c','printf change > file']},checks={'check':['sh','-c','grep change file']});cf.write_text(json.dumps(c))
     p=start()
     try:
         q=json.dumps(dict(goal='test execution',commander='manual',project='sample',tasks=[dict(id='edit',goal='change',write=['file'],action='edit')],checks=['check'],source='multica',reference='demo-1'))

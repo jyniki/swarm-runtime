@@ -3,12 +3,12 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from fixture import binary
 
 SCRIPT=Path(__file__).resolve().with_name('bundle.py')
 
@@ -109,6 +109,6 @@ def exercise(root,ctl):
 
 
 if __name__=='__main__':
-    binary=Path(sys.argv[1] if len(sys.argv)>1 else shutil.which('swarmctl')).resolve(strict=True)
+    exe=binary(sys.argv[1] if len(sys.argv)>1 else None)
     with tempfile.TemporaryDirectory(prefix='bundle-') as tmp:
-        exercise(Path(tmp).resolve(),str(binary))
+        exercise(Path(tmp).resolve(),str(exe))

@@ -2,13 +2,18 @@
 """Rebuild and verify a local Swarm candidate without installing it or touching bin/."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import zipfile
+
+from fixture import git_env
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ('darwin-arm64', 'linux-amd64')
@@ -18,28 +23,50 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def snapshot(src):
-    """Freeze the test inputs. Never attribute uncommitted changes to HEAD."""
+def snapshot(src, repo=ROOT):
+    """Build clean candidates from a pinned tree, never an overlay of the checkout."""
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+        return subprocess.check_output(['git', '-c', 'core.fsmonitor=false', *args],
+                                       cwd=repo, env=git_env())
 
-    head = git('rev-parse', 'HEAD')
-    dirty = bool(git('status', '--porcelain'))
-    inputs = {}
-    for pattern in ('*.go', 'go.mod', 'go.sum', 'Makefile', 'integrations/*.py',
+    head = None
+    # A source archive may itself be unpacked inside an unrelated Git repo.
+    if (repo/'.git').exists():
+        if Path(os.fsdecode(git('rev-parse', '--show-toplevel')).rstrip('\n')).resolve() != repo.resolve():
+            raise SystemExit('Unexpected Git root for candidate')
+        head = git('rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    clean = head is not None and not git('status', '--porcelain', '--untracked-files=all')
+    if clean:
+        # Ignored files never reach go build, including ignored *.go files.
+        with zipfile.ZipFile(io.BytesIO(git('archive', '--format=zip', head))) as archive:
+            for entry in archive.infolist():
+                if entry.is_dir():
+                    continue
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise SystemExit(f'Unexpected source symlink: {entry.filename}')
+                target = Path(archive.extract(entry, src))
+                if mode & 0o111:
+                    target.chmod(0o755)
+    else:
+        copy_preflight_inputs(repo, src)
+    inputs = {str(path.relative_to(src)): digest(path) for path in src.rglob('*') if path.is_file()}
+    return dict(head=head, preflight_only=not clean,
+                inputs_sha256=hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest())
+
+
+def copy_preflight_inputs(repo, src):
+    """A dirty checkout or unpacked source can run the same checks, not claim a release."""
+    for pattern in ('*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go', 'integrations/*.py',
                     'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp',
                     'examples/swarm-demo/app/*.py'):
-        for path in ROOT.glob(pattern):
-            if path.is_symlink() or not path.is_file():
+        for path in repo.glob(pattern):
+            relative = path.relative_to(repo)
+            if path.is_symlink() or not path.is_file() or path.resolve() != repo.resolve()/relative:
                 raise SystemExit(f'Unexpected source input: {path.name}')
-            relative = path.relative_to(ROOT)
             target = src / relative
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(path, target)
-            inputs[str(relative)] = digest(target)
-    dirty = dirty or bool(git('status', '--porcelain')) or head != git('rev-parse', 'HEAD')
-    return dict(head=head, preflight_only=dirty,
-                inputs_sha256=hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest())
 
 
 def verify(root, previous, go):

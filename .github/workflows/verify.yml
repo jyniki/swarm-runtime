@@ -48,12 +48,16 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 .
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 .
           bin/swarmctl version
+      - name: Local Git isolation and release inputs
+        run: python3 -B integrations/test_release_inputs.py
       - name: CLI, MCP, event stream and restart
         run: python3 -B integrations/smoke.py bin/swarmctl
       - name: Abrupt shutdown, deduplication and evidence protection
         run: python3 -B integrations/fault_injection.py bin/swarmctl
       - name: Offline commander handoff and failure recovery
         run: python3 -B integrations/handoff_fault.py bin/swarmctl
+      - name: Offline candidate transfer over isolated local Git
+        run: python3 -B integrations/candidate_channel.py bin/swarmctl
       - name: Isolated stdio bridge
         run: python3 -B integrations/orca/test_bridge.py
       - name: Synthetic three-repository delivery and cost accounting

@@ -25,10 +25,12 @@ install: build
 
 .PHONY: acceptance demo-acp release-check
 acceptance: verify build
+	python3 -B integrations/test_release_inputs.py
 	python3 -B integrations/smoke.py bin/swarmctl
 	python3 -B integrations/orca/test_bridge.py
 	python3 -B integrations/fault_injection.py bin/swarmctl
 	python3 -B integrations/handoff_fault.py bin/swarmctl
+	python3 -B integrations/candidate_channel.py bin/swarmctl
 	python3 -B integrations/test_bundle.py bin/swarmctl
 	python3 -B integrations/benchmark_cost.py --check
 
