@@ -2,7 +2,7 @@
 
 ## 复验入口
 
-本机候选检查：`make release-check PREVIOUS=/absolute/path/to/old/swarmctl RELEASE_DIR=/new/directory`。需要已有 Go 依赖缓存、原生旧版（支持 Demo 但没有 `session_history`）与未占用的输出目录。脚本先复制构建和离线测试输入，不安装、不触碰现有 `bin/`。运行 `make acceptance`，校验改名的同版副本确实被拒绝，再用独立旧版验证升级和离线恢复，核对 SQLite、Run、绑定和尝试 ID。输出二进制、`SHA256SUMS` 和 `local-check.json`；`preflight_only=true` 仅为工作区预检。交叉编译不等于目标平台已运行。T3、Multica、真实 Jcode 和 LayerFS 专项需要单独执行。
+当前发布检查仍依赖旧版输入，属于 SW-021 未完成项。目标检查从当前提交和空输出目录构建，验证全新安装、同版恢复、摘要及格式不符拒绝；不读旧二进制、不迁移旧库、不覆盖旧实例。完成改造前，`local-check.json` 只能表示开发预检。交叉编译不等于目标平台已运行。T3、Multica、真实 Jcode 和 LayerFS 专项需要单独执行。
 
 从代码根目录执行，使用临时生成的合成 Git 仓库。测试不会读取业务仓库，不接正式 Agent，不调用付费模型。`fault_injection.py` 只对自己启动的测试协调器发送 SIGKILL。
 

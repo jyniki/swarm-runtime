@@ -1,6 +1,6 @@
 # 本地候选与原生 Demo 配套包
 
-在源码根目录运行 `make release-check PREVIOUS=/绝对路径/旧版/swarmctl RELEASE_DIR=/新的输出目录`。需要已缓存的 Go 依赖和可信的同平台旧构建（支持 Demo 且无 `session_history`）。干净仓库固定到提交树；工作区有改动、或无 Git 元数据时，`local-check.json` 的 `preflight_only` 为 `true`，只能用于预检。命令不安装、不发布、不注册后台服务。
+当前发布目标不向后兼容。现有 `make release-check` 仍接受遗留的 `PREVIOUS`，因此尚未达到新发布门禁。目标检查只接收当前提交和空输出目录，验证全新安装、同版恢复、摘要及格式不符拒绝；不读取、迁移或覆盖旧状态。完成改造前，候选只能标为开发预检。
 
 在输出目录用 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）检查两个二进制、三个包和 `local-check.json`。摘要用于核对文件一致性。实际执行平台见 `unpacked_smoke_host`，`cross_compiled_only` 仅做了交叉编译和包内容检查。`package_members` 列出每个包的完整清单。
 

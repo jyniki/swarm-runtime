@@ -1,8 +1,10 @@
 # Swarm Runtime 1.1.0-rc.1
 
-独立于工作台的本地协调服务。一个 Run 固定一个 Git 仓库、一份基线和一个有效总控。Codex 或 Claude Code 通过结构化决策驱动任务图，Jcode 在独立工作区内执行；Magpie 根据任务选择推理资源。交付的是可审查的 Git Worktree 与证据，不会自动合入业务分支。
+> **开发目标与实现状态**：以[双产品总计划](ROADMAP.md)为准。当前程序尚未完成唯一契约、Magpie 双组和同版发布检查。以下命令记录现存实现，不能作为新目标的安装或放行依据。
 
-**工作台目标**：Orca Bot、T3 Code、Multica Agent 或 [Swarm Studio](docs/studio.md) 任选其一。结果返回发起端，跨端关联可选。Studio 目前是[离线交互原型](docs/studio.html)，详见[双产品总计划](ROADMAP.md)、[Runtime 开发计划](docs/runtime-roadmap.md)和 [Studio 开发计划](docs/studio-roadmap.md)。
+独立于工作台的本地协调服务。一个 Run 固定一个 Git 仓库、一份基线和一个有效总控。目标架构由 Codex 统筹、Jcode 并行执行；Magpie 绑定各自唯一的模型，Jev 按任务轮次判断强度。交付的是可审查的 Git Worktree 与证据，不会自动合入业务分支。
+
+**工作台目标**：Orca Bot、T3 Code、Multica Agent 或 [Swarm Studio](docs/studio.md) 任选其一。结果返回发起端，跨端关联可选。Studio 目前是[V2 离线交互原型](docs/studio-v2.html)，详见[双产品总计划](ROADMAP.md)、[Runtime 开发计划](docs/runtime-roadmap.md)和 [Studio 开发计划](docs/studio-roadmap.md)。
 
 ### 策略与运行记录
 
@@ -10,13 +12,13 @@ Runtime 只读取执行证据，不在任务中修改 Magpie 选路。无在途�
 
 ## 安装与实例
 
-`make install` 默认在 `~/.local/bin` 生成 `swarmctl` 及 `swarm`、`swarmd`、`swarm-mcp` 入口，首次初始化后的配置默认在 `~/.local/share/swarm/config.json`。用 `swarmctl version` 核对当前命令；源码分支和已安装的版本可能不同。`swarmctl doctor` 看基础环境；`swarmctl route-check` 会启动并销毁临时策略网关，检查实际配置的路由。主网关没有 `swarm-auto` 时，前者的 `route_available` 可能为 false，以后者为准。
+`make install` 默认在 `~/.local/bin` 生成 `swarmctl` 及 `swarm`、`swarmd`、`swarm-mcp` 入口，首次初始化后的配置默认在 `~/.local/share/swarm/config.json`。用 `swarmctl version` 核对当前命令；源码分支和已安装的版本可能不同。目前 `route-check` 检查的是原实现，不能证明双组已经生效。
 
 ### 不使用模型的验收
 
 在源码根目录先运行 `make build`。`python3 -B integrations/smoke.py` 在临时仓库和数据库中验证 CLI、HTTP、SSE、MCP、重启与去重，结束后清理。`python3 -B integrations/load.py` 测试 2/4/8/16/32 路固定命令写入。两者默认都用本仓库的 `bin/swarmctl`，可传第一个位置参数指定其他构建。脚本使用临时 HOME 和独立 Git 环境。
 
-`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。用 `make release-check PREVIOUS=/path/to/old/swarmctl RELEASE_DIR=/new/directory` 检查升级和离线恢复，需要已缓存的 Go 依赖及支持 Demo、尚无 `session_history` 的旧构建。干净仓库从固定提交导出源码；工作区有改动或使用无 `.git` 的源码包时，只做本地预检，`local-check.json` 标为 `preflight_only=true`。详见[可靠性与回退](docs/reliability.md)及[运行包与 Demo 配套包](docs/release.md)。
+`make acceptance` 还会测试故障恢复、模拟交接、本机双端 Git 候选传递和三仓契约。当前 `make release-check` 仍带遗留的旧版输入，尚未满足“不向后兼容”的新发布门禁；在改造完成前只把结果当开发预检。目标是从当前提交和空实例验证全新安装、同版恢复、摘要和格式不符拒绝，不读取或迁移旧状态。详见[可靠性与回退](docs/reliability.md)及[运行包与 Demo 配套包](docs/release.md)。
 
 ### 使用真实模型的可选验收
 
@@ -88,10 +90,10 @@ swarmctl recover RUN_ID ATTEMPT_ID
 
 ## 路由
 
-运行时以 `examples/routing.json` 为独立路由策略。每次启动在私有目录创建临时 Magpie 实例，检测上游可见模型、配置意图与 `effort=auto`、`stays=turn`。策略由任务描述决定，不按角色选强度。Jcode 使用临时 profile，明确支持 reasoning effort。当前总控沿用各自 CLI 的配置。不要把 `requested_effort` 当成模型实际档位。能够唯一匹配请求 ID 时补全出口信息，无法归因就写 `unknown`；成本只是可归因请求的估算。
+当前目标策略由两组 Magpie 管理：Codex 总控固定使用 `group/swarm-controller` / `openai/gpt-6.3-astra`，Jcode 固定使用 `group/swarm-worker` / `deepseek/deepseek-flash`；两组均由 `jevgo/jev-latest` 以 `effort=auto`、`stays=turn` 按轮次判断推理强度。目标尚未在当前本机与 rt_dev 组中生效；SW-022 必须先完成双组预检。不要把请求档位当成实际档位，无法唯一归因就写 `unknown`。目标模型不可用时阻塞，不跨模型回退。
 
-隔离策略适用于允许本机直连的上游。已有正式路由组时移除 `isolated_routing`，将 `group` 指向该组；需要网关认证时由服务环境注入 `SWARM_MAGPIE_KEY`，不写进命令行或配置。`auto` 工作区在没安装 LayerFS 时选 Git；已安装但初始化失败会阻塞，避免静默失去隔离。设置 `workspace: git` 可明确指定 Git 后端。
+`auto` 工作区在没安装 LayerFS 时选 Git；已安装但初始化失败会阻塞，避免静默失去隔离。设置 `workspace: git` 可明确指定 Git 后端。
 
 ## 源码与构建
 
-Go 1.26+、Git、macOS arm64 或 Linux amd64；SQLite 驱动为纯 Go。`make verify`、`make build`、`make linux`、`make smoke`。带 LayerFS 时运行 `SWARM_TEST_LAYERFS=1 go test -race ./...`。`make install` 仅用于尚未安装的机器。首次运行 `swarmctl init --routing examples/routing.json`；默认不覆盖已有配置。`SWARM_HOME` 和 `SWARM_ADDR` 可选择隔离实例。更多见 [接入与运维](docs/operations.md)、[验收记录](docs/verification.md)。
+Go 1.26+、Git、macOS arm64 或 Linux amd64；SQLite 驱动为纯 Go。`make verify`、`make build`、`make linux`、`make smoke`。带 LayerFS 时运行 `SWARM_TEST_LAYERFS=1 go test -race ./...`。`make install` 仅用于尚未安装的机器。当前的单组初始化样例不满足新契约，切勿用于目标部署。`SWARM_HOME` 和 `SWARM_ADDR` 可选择隔离实例。更多见 [接入与运维](docs/operations.md)、[验收记录](docs/verification.md)。
