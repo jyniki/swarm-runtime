@@ -1,0 +1,225 @@
+"""Use a disposable loopback-only T3 service and the real ACP approval protocol."""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from benchmark import port
+
+
+@contextmanager
+def host(t3, base, env, repo, tcp):
+    child = subprocess.Popen(
+        [t3, "--base-dir", base, "--host", "127.0.0.1", "--port", str(tcp), "--no-browser"],
+        env=env,
+        cwd=repo,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGTERM)
+            try:
+                child.wait(timeout=7)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait(timeout=5)
+
+
+def submit_t3(exe, ctl, env, root):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples/swarm-demo"))
+    from t3_controls import connect, until
+
+    base = root / "t3"
+    state = root / "state"
+    repo = root / "demo"
+    cfg = json.loads((state / "config.json").read_text())
+    if not (
+        str(root) == env["HOME"]
+        and str(state) == env["SWARM_HOME"]
+        and cfg["projects"] == {"demo": str(repo)}
+        and not cfg.get("nodes")
+        and not cfg.get("demo_sessions")
+        and not cfg.get("studio_demo")
+        and env["SWARM_ADDR"].startswith("127.0.0.1:")
+        and cfg["magpie"] == "http://" + env["MAGPIE_ADDR"] + "/v1"
+    ):
+        raise RuntimeError("Expected isolated demo only")
+    t3 = shutil.which("t3", path=env["PATH"])
+    if not t3:
+        raise RuntimeError("T3 CLI required")
+    folder = base / "userdata"
+    folder.mkdir(parents=True)
+    host_env = dict(env, T3CODE_HOME=str(base))
+    provider = "swarm-isolated"
+    args = [
+        f"SWARM_HOME={state}",
+        f"SWARM_ADDR={env['SWARM_ADDR']}",
+        str(exe),
+        "acp",
+        "--project",
+        "demo",
+        "--allow-runs",
+        "--environment",
+        "t3fixture",
+        "--wait",
+        "90s",
+    ]
+    (folder / "settings.json").write_text(
+        json.dumps(
+            {
+                "providerInstances": {
+                    provider: {
+                        "driver": "acpRegistry",
+                        "displayName": "Swarm isolated",
+                        "enabled": True,
+                        "config": {
+                            "source": "local",
+                            "enabled": True,
+                            "commandPath": "/usr/bin/env",
+                            "commandArgs": args,
+                            "customModels": ["swarm"],
+                        },
+                    }
+                }
+            }
+        )
+    )
+
+    def command(*argv, output=True):
+        result = subprocess.run(
+            [t3, *argv, "--base-dir", base],
+            env=host_env,
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode:
+            raise RuntimeError(f"T3 {argv[0]} {argv[1]} failed")
+        return json.loads(result.stdout) if output else result.stdout
+
+    def cli(*argv):
+        return command(*argv, "--json")
+
+    project = command("project", "add", repo, "--title", "Synthetic delivery", output=False)
+    project_id = re.search(r"Added project ([a-f0-9-]{36}) ", project)[1]
+    tcp = port()
+    tid = str(uuid.uuid4())
+    with host(t3, base, host_env, repo, tcp) as proc:
+        for _ in range(30):
+            if proc.poll() is not None:
+                raise RuntimeError("T3 quit during startup")
+            try:
+                cli("thread", "list", "--project", repo)
+                break
+            except RuntimeError:
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("T3 CLI did not become ready")
+        pair = cli(
+            "auth",
+            "pairing",
+            "create",
+            "--scope",
+            "orchestration:read",
+            "--scope",
+            "orchestration:operate",
+            "--ttl",
+            "1m",
+        )
+        with closing(connect(tcp, pair["credential"])) as ws:
+            seq = 0
+
+            def rpc(name, **params):
+                nonlocal seq
+                seq += 1
+                ws.send(
+                    json.dumps(
+                        {
+                            "_tag": "Request",
+                            "id": str(seq),
+                            "tag": "orchestration." + name,
+                            "payload": params,
+                            "headers": [],
+                        }
+                    )
+                )
+                response = json.loads(ws.recv())
+                if response.get("requestId") != str(seq) or response["exit"]["_tag"] != "Success":
+                    raise RuntimeError("T3 RPC failed: " + name)
+                return response["exit"]["value"]
+
+            def dispatch(op, **params):
+                rpc("dispatchCommand", type=op, threadId=tid, commandId=str(uuid.uuid4()), **params)
+
+            def thread():
+                return cli("thread", "show", tid)["thread"]
+
+            dispatch(
+                "thread.create",
+                projectId=project_id,
+                title="Synthetic delivery",
+                createdBy="user",
+                creationSource="web",
+                runtimeMode="approval-required",
+                interactionMode="default",
+                branch=None,
+                worktreePath=None,
+                modelSelection={"instanceId": provider, "model": "swarm"},
+            )
+            target = thread()
+            assert target["runtimeMode"] == "approval-required" and target["providerInstanceId"] == provider
+            dispatch(
+                "message.dispatch",
+                text="/new 区间规范化与序列化",
+                attachments=[],
+                messageId=str(uuid.uuid4()),
+                createdBy="user",
+                creationSource="web",
+                dispatchMode={"type": "start_immediately"},
+            )
+            until(thread, lambda v: v["pendingRequestCount"] == 1)
+            (request,) = rpc("getThreadProjection", threadId=tid)["runtimeRequests"]
+            assert request["kind"] == "command" and request["status"] == "pending"
+            assert request["nativeRequestRef"]["driver"] == "acpRegistry"
+            assert request["nativeRequestRef"]["nativeId"].startswith("permit-")
+            assert not ctl("list")
+            dispatch("runtime-request.respond", requestId=request["id"], decision="accept")
+            finished = until(
+                thread, lambda v: not v["pendingRequestCount"] and not v["activeRunId"], timeout=95
+            )
+            projection = rpc("getThreadProjection", threadId=tid)
+            (resolved,) = projection["runtimeRequests"]
+            assert (
+                resolved["id"] == request["id"]
+                and resolved["status"] == "resolved"
+                and resolved["decision"] == "accept"
+            )
+            assert finished["status"] == "completed"
+            first = "".join(
+                m["text"] for m in projection["messages"] if m["role"] == "assistant" and m["threadId"] == tid
+            )
+            assert "attempt.started intervals" in first and "attempt.started serialize" in first
+            (run,) = ctl("list")
+            row = ctl("inspect", run["id"])
+            assert row["request"]["source"] == "t3" and row["request"]["reference"].startswith("t3fixture:")
+            assert row["request"]["goal"] == "区间规范化与序列化"
+            reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
+            for text in (first, reply):
+                assert run["id"] in text and "state=ready" in text
+                assert "delivery_hash=" + row["goal"]["delivery_hash"] in text
+                assert "worktree=" + row["delivery"] in text
+            assert ctl("inspect", run["id"])["attempts"] == row["attempts"]
+            return run["id"]
