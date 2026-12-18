@@ -1,9 +1,0 @@
-{
-  "classifier": "deepseek/deepseek-flash",
-  "models": ["openai/gpt-6.2-sol", "deepseek/deepseek-flash", "openai/gpt-6.3-astra"],
-  "rules": [
-    {"intent": "A mechanical change, data cleanup, simple transformation, or direct lookup with a known answer", "model": "deepseek/deepseek-flash"},
-    {"intent": "An unknown root cause, concurrency, a consistency problem or a complex tradeoff involving multiple constraints", "model": "openai/gpt-6.3-astra"},
-    {"intent": "Implement a bounded feature, a routine bug fix, or tests for a well-defined contract", "model": "openai/gpt-6.2-sol"}
-  ]
-}

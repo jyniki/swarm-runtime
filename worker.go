@@ -173,7 +173,7 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 		return "", "", nil, e
 	}
 	defer proxy.close()
-	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, c.Group)
+	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, c.WorkerGroup)
 	if e = atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
 		return "", "", nil, e
 	}
@@ -194,9 +194,12 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 	} else if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
 		return "", "", nil, errors.New("unknown SWARM_JCODE_MODE")
 	}
-	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.Group, "--tools", tools, "run", "--ndjson", "--effort", "medium", prompt)
+	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
 	rows := proxy.snapshot()
-	enrich(c, rows)
+	enrich(ctx, c, rows)
+	if e == nil {
+		e = verifyRoutes(rows, workerModel)
+	}
 	if e != nil {
 		return "", "", rows, e
 	}

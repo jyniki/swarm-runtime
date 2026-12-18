@@ -2,18 +2,30 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
+	"math"
+	"strconv"
+	"strings"
 	"time"
 )
 
 // Evidence is a local projection of completed attempts, never a feedback loop.
 // It deliberately excludes prompts, repo paths, replies and raw request IDs.
 type evidenceRow struct {
+	Kind      string   `json:"kind"`
+	Node      string   `json:"node"`
+	Turn      int      `json:"turn"`
+	Sequence  int      `json:"request_index"`
+	Retry     int      `json:"attempt_for_task"`
+	Effective string   `json:"effective_effort"`
+	Routed    string   `json:"sent_model"`
+	Failure   string   `json:"failure,omitempty"`
 	Task      int      `json:"task_index"`
 	Attempt   int      `json:"attempt_index"`
 	Revision  int      `json:"revision"`
-	Result    string   `json:"worker_status"`
-	Duration  *int64   `json:"worker_ms"`
+	Result    string   `json:"attempt_status"`
+	Duration  *int64   `json:"attempt_ms"`
 	Policy    string   `json:"policy_fingerprint"`
 	Group     string   `json:"requested_model"`
 	Model     string   `json:"served_model"`
@@ -31,16 +43,9 @@ type evidenceReport struct {
 	State        string        `json:"state"`
 	Revision     int           `json:"revision"`
 	ChecksPassed bool          `json:"configured_checks_passed"`
-	Rows         []evidenceRow `json:"worker_calls"`
+	Rows         []evidenceRow `json:"calls"`
 }
 
-func policyFingerprint(c Config) string {
-	// An externally managed group may change without this process knowing.
-	if c.Policy == nil {
-		return "unknown"
-	}
-	return digest(jsonBytes([]any{"swarm-isolated-v1", c.Group, c.Policy, "order", "turn", "effort=auto"}))
-}
 func known(x string) string {
 	if x == "" {
 		return "unknown"
@@ -48,15 +53,14 @@ func known(x string) string {
 	return x
 }
 func evidenceFor(r *Run) evidenceReport {
-	out := evidenceReport{Schema: 1, Run: r.ID, Revision: r.Revision, State: r.State, Rows: []evidenceRow{}}
+	out := evidenceReport{Schema: 2, Run: r.ID, Revision: r.Revision, State: r.State, Rows: []evidenceRow{}}
 	if i := r.latest("@integration"); i != nil {
 		out.ChecksPassed = len(r.Request.Checks) > 0 && i.Status == "done" && i.Result.Passed
 	}
 	tasks := map[string]int{}
+	retries := map[string]int{}
 	for i, a := range r.Attempts {
-		if a.Kind != "worker" {
-			continue
-		}
+		retries[a.Task]++
 		if _, ok := tasks[a.Task]; !ok {
 			tasks[a.Task] = len(tasks) + 1
 		}
@@ -67,12 +71,12 @@ func evidenceFor(r *Run) evidenceReport {
 			d := end.Sub(start).Milliseconds()
 			duration = &d
 		}
-		for _, route := range a.Result.Routes {
-			v := evidenceRow{Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Group: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
+		for seq, route := range a.Result.Routes {
+			v := evidenceRow{Kind: known(route.Kind), Node: known(a.Node), Turn: route.Turn, Sequence: seq + 1, Retry: retries[a.Task], Routed: known(route.Routed), Effective: known(route.Effective), Failure: route.Failure, Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Group: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
 			if route.Tokens > 0 {
 				v.Tokens = &route.Tokens
 			}
-			if route.Estimate > 0 {
+			if route.CostKnown {
 				v.Cost = &route.Estimate
 			}
 			out.Rows = append(out.Rows, v)
@@ -93,4 +97,119 @@ func evidenceCLI(ctx context.Context, args []string) error {
 	}
 	printJSON(evidenceFor(&r))
 	return nil
+}
+
+func sameModel(expected, observed string) bool {
+	_, name, _ := strings.Cut(expected, "/")
+	return observed == expected || observed == name
+}
+func observedEffort(s string) string {
+	if one(s, "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent") {
+		return s
+	}
+	return "unknown"
+}
+func verifyRoutes(rows []Route, model string) error {
+	if len(rows) == 0 {
+		return errors.New("missing Magpie request receipt")
+	}
+	for _, r := range rows {
+		if r.Failure != "" || r.Status != 200 {
+			return errors.New("failed Magpie request in attempt")
+		}
+		for _, observed := range []string{r.Routed, r.Served} {
+			if known(observed) != "unknown" && !sameModel(model, observed) {
+				return errors.New("unexpected Magpie model")
+			}
+		}
+	}
+	return nil
+}
+
+func enrich(ctx context.Context, c Config, rows []Route) {
+	if len(rows) == 0 {
+		return
+	}
+	sub, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	data, err := magpieRead(sub, c, "usage", "--csv", "--last", "2h")
+	if err != nil {
+		return
+	}
+	mergeUsage(rows, string(data))
+}
+
+// In Magpie usage CSV, effort describes the individual upstream try (checked
+// against the isolated replay fixture), not the classifier or provider result.
+// Never infer the served model from the group or a neighboring CSV row.
+func mergeUsage(rows []Route, raw string) {
+	data, err := csv.NewReader(strings.NewReader(raw)).ReadAll()
+	if err != nil || len(data) < 2 {
+		return
+	}
+	columns := map[string]int{}
+	for i, name := range data[0] {
+		if _, ok := columns[name]; ok {
+			return
+		}
+		columns[name] = i
+	}
+	for i, r := range rows {
+		if r.Response == "" && r.Request == "" {
+			continue
+		}
+		var match []string
+		get := func(record []string, name string) string {
+			if k, ok := columns[name]; ok {
+				return record[k]
+			}
+			return ""
+		}
+		for _, record := range data[1:] {
+			if get(record, "requested_model") != r.Model {
+				continue
+			}
+			req, res := get(record, "request_id"), get(record, "response_id")
+			if r.Request != "" && req != "" && r.Request != req || r.Response != "" && res != "" && r.Response != res {
+				continue
+			}
+			if !(req != "" && req == r.Request || res != "" && res == r.Response) {
+				continue
+			}
+			if match != nil {
+				match = nil
+				break
+			}
+			match = record
+		}
+		if match == nil {
+			continue
+		}
+		if v := get(match, "served_model"); v != "" && v != r.Model {
+			if known(r.Served) != "unknown" && r.Served != v && !sameModel(v, r.Served) && !sameModel(r.Served, v) {
+				rows[i].Failure = "conflicting served models"
+			} else {
+				rows[i].Served = v
+			}
+		}
+		if sent := get(match, "sent_model"); sent != "" {
+			rows[i].Routed = sent
+		}
+		if eff := observedEffort(get(match, "effort")); eff != "unknown" && known(rows[i].Sent) == "unknown" {
+			rows[i].Sent = eff
+		}
+		for k, ptr := range map[string]*string{"classifier_effort": &rows[i].Target, "sent_effort": &rows[i].Sent, "effective_effort": &rows[i].Effective} {
+			if value := observedEffort(get(match, k)); value != "unknown" {
+				if known(*ptr) != "unknown" && *ptr != value {
+					rows[i].Failure = "conflicting effort evidence"
+				} else {
+					*ptr = value
+				}
+			}
+		}
+		if v, err := strconv.ParseFloat(get(match, "cost_usd"), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			rows[i].Estimate = v
+			rows[i].CostKnown = true
+		}
+	}
 }

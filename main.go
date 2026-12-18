@@ -24,10 +24,10 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT [--control]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl init [--project /absolute/path] [--name NAME] [--routing FILE]
+  swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project current | project resolve NAME
   swarmctl doctor | nodes | serve | health | version
-  swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--commander codex|claude-code] [--checks name,...] [--key KEY] GOAL
+  swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--commander codex] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
   swarmctl pause|resume|cancel ID [--key KEY]
@@ -41,7 +41,6 @@ const usage = `Swarm Runtime
 
 func initConfig(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	policy := fs.String("routing", "", "isolated routing policy file")
 	p := fs.String("project", "", "Git root")
 	name := fs.String("name", "", "name")
 	if e := fs.Parse(args); e != nil {
@@ -65,15 +64,6 @@ func initConfig(args []string) error {
 	}
 	defer lock.Close()
 	c := defaults()
-	if *policy != "" {
-		b, e := os.ReadFile(*policy)
-		if e != nil {
-			return e
-		}
-		if e = decode(b, &c.Policy); e != nil {
-			return e
-		}
-	}
 	if *p != "" {
 		abs, e := filepath.Abs(expand(*p))
 		if e != nil {
@@ -121,11 +111,6 @@ func serve(ctx context.Context, c Config) error {
 		return e
 	}
 	defer ln.Close()
-	cleanup, err := startPolicy(ctx, &c)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
 	en, e := engine(c)
 	if e != nil {
 		return e
@@ -150,29 +135,17 @@ func serve(ctx context.Context, c Config) error {
 }
 func printJSON(x any) { b, _ := json.MarshalIndent(x, "", "  "); fmt.Println(string(b)) }
 func doctor(ctx context.Context, c Config) map[string]any {
-	data := map[string]any{"version": Version, "home": home(), "group": c.Group}
+	data := map[string]any{"version": Version, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup}
 	for _, bin := range []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"} {
 		p, _ := exec.LookPath(bin)
 		data[bin] = p
 	}
-	found := false
-	if gateway(c) == nil {
-		cl := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(c.Magpie, "/")+"/models", nil)
-		if v := os.Getenv("SWARM_MAGPIE_KEY"); v != "" {
-			req.Header.Set("Authorization", "Bearer "+v)
-		}
-		if res, e := cl.Do(req); e == nil {
-			defer res.Body.Close()
-			var models struct{ Data []struct{ ID string } }
-			if json.NewDecoder(res.Body).Decode(&models) == nil {
-				for _, m := range models.Data {
-					found = found || m.ID == c.Group
-				}
-			}
-		}
+	status, err := checkRoutes(ctx, c)
+	data["routing"] = status
+	data["route_available"] = err == nil
+	if err != nil {
+		data["route_error"] = err.Error()
 	}
-	data["route_available"] = found
 	data["nodes"] = c.Nodes
 	return data
 }
@@ -241,17 +214,10 @@ func runCLI(ctx context.Context, args []string) error {
 		case "serve":
 			return serve(ctx, c)
 		case "doctor", "route-check":
-			if op == "route-check" {
-				cleanup, err := startPolicy(ctx, &c)
-				if err != nil {
-					return err
-				}
-				defer cleanup()
-			}
 			data := doctor(ctx, c)
 			printJSON(data)
 			if op == "route-check" && data["route_available"] != true {
-				return errors.New("missing Magpie route")
+				return errors.New("Magpie dual-group preflight failed")
 			}
 			return nil
 		case "nodes":

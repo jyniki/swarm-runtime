@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,50 +79,95 @@ func (p *Relay) snapshot() []Route {
 	defer p.mu.Unlock()
 	return append([]Route{}, p.rows...)
 }
-func gateway(c Config) error {
-	u, e := url.Parse(c.Magpie)
-	if e != nil || !one(u.Scheme, "http", "https") || u.User != nil || !one(u.Hostname(), "localhost", "127.0.0.1", "::1") || u.RawQuery != "" || u.Fragment != "" || c.Group == "" {
-		return errors.New("Magpie must be a loopback upstream with a model or group")
+
+// Each attempt owns exactly one Agent turn. Tool rounds on the same relay
+// retain the turn id; a new prompt gets a new relay and a fresh classification.
+func relayBody(raw []byte, group string) ([]byte, string, error) {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(raw, &body) != nil || body == nil {
+		return nil, "", errors.New("invalid payload")
 	}
-	return nil
+	var model, effort string
+	if json.Unmarshal(body["model"], &model) != nil || model != group {
+		return nil, "", errors.New("unexpected model")
+	}
+	if v, ok := body["reasoning_effort"]; ok {
+		if json.Unmarshal(v, &effort) != nil {
+			return nil, "", errors.New("invalid effort")
+		}
+
+	}
+	if v, ok := body["reasoning"]; ok {
+		var reasoning map[string]json.RawMessage
+		if json.Unmarshal(v, &reasoning) != nil {
+			return nil, "", errors.New("invalid reasoning")
+		}
+		if field, ok := reasoning["effort"]; ok {
+			if effort != "" || json.Unmarshal(field, &effort) != nil {
+				return nil, "", errors.New("ambiguous effort")
+			}
+
+		}
+	}
+	// Magpie's group-level effort=auto only classifies turns when the
+	// native agent requests reasoning. Neither omission nor the literal
+	// value "auto" opts in. Forward that request; do not pick a level here.
+	if !one(effort, "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent") {
+		return nil, "", errors.New("effort override not permitted")
+	}
+	return jsonBytes(body), known(effort), nil
 }
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
-	if e := gateway(c); e != nil {
-		return nil, e
+	policy, err := checkRoutes(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if r.ModelPolicy == "" || policy.Fingerprint != r.ModelPolicy {
+		return nil, errors.New("Magpie policy changed; execution paused")
+	}
+	return serveRelay(ctx, c, r, a)
+}
+func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
+	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", workerModel
+	if one(a.Kind, "plan", "review", "selection", "handoff") {
+		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", controllerModel
 	}
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return nil, e
 	}
 	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid()}
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Header.Get("Authorization") != "Bearer "+p.token {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
 		if q.Method == "GET" && q.URL.Path == "/v1/models" {
-			fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"object":"model"}]}`, c.Group)
+			fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"object":"model"}]}`, group)
 			return
 		}
-		if q.Method != "POST" || q.URL.Path != "/v1/chat/completions" {
+		if q.Method != "POST" || q.URL.Path != path {
 			http.NotFound(w, q)
 			return
 		}
 		body, e := io.ReadAll(http.MaxBytesReader(w, q.Body, 16<<20))
-		var req struct {
-			Model  string
-			Effort string `json:"reasoning_effort"`
-		}
-		if e != nil || json.Unmarshal(body, &req) != nil || req.Model != c.Group {
-			http.Error(w, "unapproved model", 400)
+		if e != nil {
+			http.Error(w, "invalid payload", 400)
 			return
 		}
-		if e = reserve(ctx, r.ID, c.MaxRequests, 1); e != nil {
+		body, requested, e := relayBody(body, group)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		// Reserve both classification and generation before any upstream I/O.
+		// Without an explicit classifier receipt, conservatively retain both.
+		if e = reserve(ctx, r.ID, c.MaxRequests, 2); e != nil {
 			http.Error(w, "budget exhausted", 403)
 			return
 		}
-		row := Route{PolicyFingerprint: policyFingerprint(c), Model: req.Model, Requested: req.Effort, Sent: "unknown", Target: "unknown", Served: "unknown"}
+		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
 		// A client can finish its turn on [DONE] before the upstream sends
 		// EOF. Publish metadata before forwarding the corresponding bytes.
 		p.mu.Lock()
@@ -135,29 +179,52 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 			p.rows[index] = row
 			p.mu.Unlock()
 		}
-		up, e := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+"/chat/completions", bytes.NewReader(body))
+		up, e := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+strings.TrimPrefix(path, "/v1"), bytes.NewReader(body))
 		if e != nil {
 			http.Error(w, "invalid gateway", 502)
 			return
 		}
 		up.Header.Set("Content-Type", "application/json")
 		up.Header.Set("User-Agent", "swarm/"+a.ID)
-		if key := os.Getenv("SWARM_MAGPIE_KEY"); key != "" {
-			up.Header.Set("Authorization", "Bearer "+key)
-		}
+		authorizeMagpie(up)
+		up.Header.Set("X-Session-Id", a.ID)
+		up.Header.Set("Accept", q.Header.Get("Accept"))
 		p.mu.Lock()
 		if p.firstSend.IsZero() {
 			p.firstSend = time.Now()
 		}
 		p.mu.Unlock()
-		res, e := client.Do(up)
+		res, e := magpieHTTP.Do(up)
 		if e != nil {
+			row.Failure = "gateway unavailable"
+			publish()
 			http.Error(w, "gateway unreachable", 502)
 			return
 		}
 		defer res.Body.Close()
 		row.Status = res.StatusCode
 		row.Request = res.Header.Get("X-Request-Id")
+		if v := res.Header.Get("X-Magpie-Model"); v != "" {
+			row.Routed = v
+			if !sameModel(model, v) {
+				row.Failure = "unexpected Magpie model"
+				publish()
+				http.Error(w, row.Failure, 502)
+				return
+			}
+		}
+		if res.StatusCode != http.StatusOK {
+			row.Failure = "gateway rejected"
+		}
+		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
+		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
+		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
+		if res.Header.Get("X-Magpie-Classifier-Status") == "failed" {
+			row.Failure = "classification failed"
+			publish()
+			http.Error(w, row.Failure, 502)
+			return
+		}
 		publish()
 		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
 		w.WriteHeader(res.StatusCode)
@@ -169,20 +236,31 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 		for {
 			line, err := rd.ReadBytes('\n')
 			if len(line) > 0 {
-				var o struct {
-					ID    string
-					Model string
-					Usage struct {
+				type response struct {
+					ID, Model string
+					Usage     struct {
 						Tokens int `json:"total_tokens"`
 					}
 				}
+				var o struct {
+					response
+					Response *response
+				}
 				if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &o) == nil {
+					if o.Response != nil {
+						o.response = *o.Response
+					}
 					before := row
 					if o.ID != "" {
 						row.Response = o.ID
 					}
-					if o.Model != "" && o.Model != c.Group {
+					if o.Model != "" && o.Model != group {
 						row.Served = o.Model
+						if !sameModel(model, o.Model) {
+							row.Failure = "unexpected upstream model"
+							publish()
+							return
+						}
 					}
 					if o.Usage.Tokens > 0 {
 						row.Tokens = o.Usage.Tokens

@@ -95,7 +95,7 @@ func TestSharedCancellation(t *testing.T) {
 		if name == "A" {
 			sub = ctxA
 		}
-		relay, e := newRelay(sub, c, r, &Attempt{ID: name})
+		relay, e := serveRelay(sub, c, r, &Attempt{ID: name})
 		must(t, e)
 		defer relay.close()
 		go func() {
@@ -132,7 +132,7 @@ func TestSharedCancellation(t *testing.T) {
 			last = "cancel_sent"
 		}
 		var previous int64
-		for _, stage := range []string{"acquired", "admitted", "hello", "create_session", "attached", "set_reasoning_effort", "send_message", "first_send", last, "archive_sent", "returned"} {
+		for _, stage := range []string{"acquired", "admitted", "hello", "create_session", "attached", "send_message", "first_send", last, "archive_sent", "returned"} {
 			at, ok := result.trace.Offsets[stage]
 			if !ok || at < previous {
 				t.Fatalf("unexpected %s trace at %s: %+v", result.name, stage, result.trace)
