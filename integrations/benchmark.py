@@ -316,12 +316,15 @@ def shared_stages(attempts):
         trace = a['result']['shared_trace']
         times = trace['offset_us']
         stages = ['acquired', 'admitted', 'hello', 'create_session', 'attached',
-                  'send_message', 'first_send', 'turn_done', 'archive_sent', 'returned']
+                  'send_message', 'first_send', 'turn_done', 'archive_sent', 'archive_ack', 'returned']
+        if trace.get('archive') != 'acknowledged' or 'archive_ack' not in times:
+            raise RuntimeError(('unconfirmed Jcode archive', a['task'], trace))
         offsets = [times[k] for k in stages]
         if trace.get('failed_stage') or offsets != sorted(offsets):
             raise RuntimeError(('invalid shared worker trace', a['task'], trace))
         for label, begin, end in [('queue', 'acquired', 'admitted'), ('create', 'create_session', 'attached'),
-                                  ('first_send', 'send_message', 'first_send'), ('archive', 'turn_done', 'archive_sent')]:
+                                  ('first_send', 'send_message', 'first_send'), ('archive', 'turn_done', 'archive_sent'),
+                                  ('archive_ack', 'archive_sent', 'archive_ack')]:
             durations[label].append(times[end]-times[begin])
     return {label: max(values)/1000 for label,values in durations.items()}
 

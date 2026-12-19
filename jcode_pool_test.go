@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,27 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSharedArchiveCorrelation(t *testing.T) {
+	for name, tc := range map[string]struct{ frames, want string }{
+		"tail events": {`{"ev":"model_info","session_id":"A"}
+{"ev":"ok","reply_to":3}
+{"ev":"ok","reply_to":4}`, "acknowledged"},
+		"stale":     {`{"ev":"ok","reply_to":3}`, "unconfirmed"},
+		"foreign":   {`{"ev":"ok","reply_to":4,"session_id":"B"}`, "invalid_reply"},
+		"error":     {`{"ev":"error","reply_to":4}`, "rejected"},
+		"truncated": {`{"ev":"ok"`, "invalid_reply"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := archiveReply(bufio.NewScanner(strings.NewReader(tc.frames)), "A", 4); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if sharedErrorCode(jFrame{Ev: "error", Code: "internal: private text"}) != "unclassified" {
+		t.Fatal("unexpected upstream text in trace")
+	}
+}
 
 func TestSharedGate(t *testing.T) {
 	p := &jPool{key: "local"}
@@ -125,6 +147,14 @@ func TestSharedCancellation(t *testing.T) {
 	}
 	if first.trace.Failure != "send_message" || second.trace.Failure != "" {
 		t.Fatalf("incorrect stage: %+v %+v", first.trace, second.trace)
+	}
+	if first.trace.Archive != "unconfirmed" || second.trace.Archive != "acknowledged" {
+		t.Fatalf("incorrect archive results: %+v %+v", first.trace, second.trace)
+	}
+	for _, stage := range []string{"message_accepted", "archive_ack"} {
+		if _, ok := second.trace.Offsets[stage]; !ok {
+			t.Fatalf("missing %s: %+v", stage, second.trace)
+		}
 	}
 	for _, result := range []outcome{first, second} {
 		last := "turn_done"

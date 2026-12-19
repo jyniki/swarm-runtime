@@ -8,6 +8,12 @@
 
 `TestSharedCancellation` 使用两个真实会话和阻塞式模拟响应，确认只取消 A 时 B 可以继续完成，池回收到零。`TestSharedGate` 验证重复、缺失、无效标记被拒绝。两项都已通过 Go race 检测。当前取消验证覆盖在途推理，不覆盖任意用户 shell 的后台进程；共享池仍然只应用于可信合成任务。共享模式提供专有系统提示词以识别独立路由，应另外评估其对真实任务质量的影响。
 
+## 共享会话生命周期
+
+`shared_trace.offset_us.message_accepted` 仅记录本会话收到的首个接收事件。`first_send` 仍以 Relay 实际尝试发送为准。缺少任一事件都不能推断任务未产生副作用。失败仅记录固定分类 `failure_code` 和阶段，未知服务端错误码归为 `unclassified`，不保留失败输出正文或会话号。
+
+归档请求发出后，正常路径以一个 400 ms 收发窗口、最多 64 帧等待匹配请求的 `ok`，忽略尾部通知。确认后记录 `archive=acknowledged` 与 `offset_us.archive_ack`，表示桥已确认，不证明物理删除。取消时不等待确认。`timeout`、`send_failed`、`invalid_reply`、`rejected`、`unconfirmed` 均不计作确认；容量验收拒绝缺失确认的成功轮次。归档问题不能触发模型重发或把已完成任务改成待重试。
+
 ## 负载试验
 
 ### 本轮时序诊断（2026-12-18）

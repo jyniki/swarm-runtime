@@ -95,6 +95,20 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	if e != nil {
 		return ret, e
 	}
+	isJcode := t.Action == "" || t.Action == "jcode"
+	var diag JcodeDiagnostic
+	if isJcode {
+		defer func() {
+			if err != nil && diag.Stage != "" {
+				ret.Text, ret.Session = "", ""
+				if ret.SharedTrace == nil {
+					ret.JcodeDiagnostic = &diag
+				} else if ret.SharedTrace.Failure == "" {
+					ret.SharedTrace.Failure = "candidate"
+				}
+			}
+		}()
+	}
 	defer func() { err = errors.Join(err, removeWT(r, dir)) }()
 	if e = applyInputs(ctx, r, t, dir, false); e != nil {
 		return ret, e
@@ -119,22 +133,13 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 		wd = l.path
 		ret.Engine = "layerfs"
 	}
-	if t.Action == "" || t.Action == "jcode" {
+	if isJcode {
 		if os.Getenv("SWARM_JCODE_MODE") == "shared" {
 			ret.SharedTrace = &SharedTrace{Failure: "setup"}
 		}
-		var diag JcodeDiagnostic
 		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd, evidence, ret.SharedTrace, &diag)
-		if ret.SharedTrace == nil {
-			if e == nil {
-				diag.Stage = "candidate"
-			}
-			defer func() {
-				if err != nil {
-					ret.JcodeDiagnostic = &diag
-					ret.Text, ret.Session = "", ""
-				}
-			}()
+		if e == nil {
+			diag.Stage = "candidate"
 		}
 	} else {
 		var out []byte

@@ -225,6 +225,50 @@ type jFrame struct {
 type SharedTrace struct {
 	Offsets map[string]int64 `json:"offset_us"`
 	Failure string           `json:"failed_stage,omitempty"`
+	Code    string           `json:"failure_code,omitempty"`
+	Archive string           `json:"archive,omitempty"`
+}
+
+// Keep protocol diagnostics bounded. Neither a provider's error text nor an
+// arbitrary code from the bridge belongs in a persisted Run.
+func sharedErrorCode(f jFrame) string {
+	if f.Ev == "turn_stopped" {
+		return "turn_stopped"
+	}
+	switch f.Code {
+	case "internal", "invalid_request", "busy", "not_found", "session_not_found", "cancelled", "timeout":
+		return f.Code
+	}
+	return "unclassified"
+}
+
+// Unsolicited runtime_info and model_info may arrive after turn_done. Only
+// the reply to this archive request confirms that the bridge accepted it.
+func archiveReply(s *bufio.Scanner, sid string, id int) string {
+	for range 64 {
+		if !s.Scan() {
+			if e, ok := s.Err().(net.Error); ok && e.Timeout() {
+				return "timeout"
+			}
+			return "unconfirmed"
+		}
+		var f jFrame
+		if json.Unmarshal(s.Bytes(), &f) != nil || (f.SID != "" && f.SID != sid) {
+			return "invalid_reply"
+		}
+		if f.Reply != id {
+			continue
+		}
+		switch f.Ev {
+		case "ok":
+			return "acknowledged"
+		case "error":
+			return "rejected"
+		default:
+			return "invalid_reply"
+		}
+	}
+	return "unconfirmed"
 }
 
 func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string, relay *Relay, trace *SharedTrace) (string, string, []Route, error) {
@@ -289,6 +333,9 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 	}
 	expect := func(event string) (jFrame, error) {
 		for s.Scan() {
+			if err := ctx.Err(); err != nil {
+				return jFrame{}, err
+			}
 			var f jFrame
 			if e := json.Unmarshal(s.Bytes(), &f); e != nil {
 				return f, e
@@ -297,9 +344,15 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 				return f, errors.New("Jcode cross-session event")
 			}
 			if f.Ev == "error" || f.Ev == "turn_stopped" {
-				return f, fmt.Errorf("Jcode %s %s during %s", f.Ev, trim(f.Code, 120), event)
+				trace.Code = sharedErrorCode(f)
+				return f, fmt.Errorf("Jcode %s %s during %s", f.Ev, trace.Code, event)
 			}
-			if f.Ev == event && (f.Reply == id || event == "turn_done" && f.SID == sid) {
+			if event == "turn_done" && f.SID == sid && f.Ev == "message_accepted" && (f.Reply == 0 || f.Reply == id) {
+				if _, seen := trace.Offsets["message_accepted"]; !seen {
+					mark("message_accepted")
+				}
+			}
+			if f.Ev == event && (f.Reply == id || event == "turn_done" && f.Reply == 0 && f.SID == sid) {
 				return f, nil
 			}
 			if event == "turn_done" && f.SID == sid && one(f.Ev, "text_delta", "text_replace") {
@@ -343,12 +396,24 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		return "", "", nil, errors.New("Jcode attached to unexpected directory")
 	}
 	defer func() {
-		_ = conn.SetWriteDeadline(time.Now().Add(400 * time.Millisecond))
+		// Keep the slot until acknowledgement, but never retry a completed
+		// inference or turn a cleanup failure into a second execution.
+		deadline := time.Now().Add(400 * time.Millisecond)
+		_ = conn.SetWriteDeadline(deadline)
 		if ctx.Err() != nil && send("cancel", map[string]any{}) == nil {
 			mark("cancel_sent")
 		}
-		if send("archive_session", map[string]any{}) == nil {
-			mark("archive_sent")
+		if send("archive_session", map[string]any{}) != nil {
+			trace.Archive = "send_failed"
+			return
+		}
+		mark("archive_sent")
+		trace.Archive = "unconfirmed"
+		if ctx.Err() == nil && conn.SetReadDeadline(deadline) == nil {
+			trace.Archive = archiveReply(s, sid, id)
+			if trace.Archive == "acknowledged" {
+				mark("archive_ack")
+			}
 		}
 	}()
 	f, err = exchange("send_message", "turn_done", map[string]any{"content": prompt})
