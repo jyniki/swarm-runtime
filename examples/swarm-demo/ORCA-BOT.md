@@ -4,7 +4,9 @@
 
 ## 原生聊天 · 固定动作 Demo
 
-专属启动器 `swarm-demo-mcp --native-bot <测试 Bot UUID> --orca-cli <本机 Orca 绝对路径>`。先核对工具清单只有 `demo_start` 和 `demo_status`，参数中均没有 `conversation`。每次调用由宿主识别当前聊天；身份不可用时停止，不能改填代号。参见[身份预检](../../docs/native-demo.md)。
+专属启动器 `swarm-demo-mcp --native-bot <测试 Bot UUID> --orca-cli <本机 Orca 绝对路径>`。先核对工具清单只有 `demo_start` 和 `demo_status`，参数中均没有 `conversation`。每次调用由宿主识别当前聊天；身份不可用时停止，不能改填代号。
+
+在测试 Bot 的聊天上下文中用 `swarmctl orca-mcp --bot <测试 Bot UUID> --project demo --check` 只读预检。要求 A 和 B 的 `reference` 不同，回 A 后与首次一致。该命令不验证 Runtime 授权。外部终端按名称列出聊天不能替代这一步。
 
 给 Bot 的行为说明：仅在用户明确要求启动合成测试时调用 `demo_start`。用户只问进度或结果时仅发现并调用 `demo_status`，可以在本聊天用上次 `cursor` 的十进制字符串作为 `after`。只报告当前工具返回的结果。`verified=true` 表示样例及集成复验通过，`awaiting_review` 仍待人工审查。
 
