@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func simulatedGateway(t *testing.T, bin string) string {
@@ -145,5 +147,82 @@ func TestUnambiguousUsageOnly(t *testing.T) {
 	rows[0].Served = "alien"
 	if verifyRoutes(rows, workerModel) == nil {
 		t.Fatal("foreign served model")
+	}
+}
+
+func TestRouteAdmissionDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ fault, code string }{
+		{"wrong", "binding_mismatch"}, {"missing", "missing_group"}, {"cli", "cli_failed"}, {"down", "http_503"}, {"invalid", "invalid_catalog"},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			c, _ := fixture(t)
+			bin := t.TempDir()
+			c.Magpie = simulatedGateway(t, bin)
+			switch tc.fault {
+			case "cli", "wrong":
+				path := filepath.Join(bin, "magpie")
+				raw, err := os.ReadFile(path)
+				must(t, err)
+				replacement := "model=other"
+				if tc.fault == "cli" {
+					replacement = "echo PRIVATE_OUTPUT; exit 1"
+				}
+				must(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "model="+workerModel, replacement, 1)), 0700))
+			default:
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/v1/models" || r.Method != "GET" {
+						t.Error("unexpected model request")
+					}
+					switch tc.fault {
+					case "missing":
+						fmt.Fprint(w, `{"data":[]}`)
+					case "down":
+						http.Error(w, "PRIVATE_OUTPUT", 503)
+					case "invalid":
+						fmt.Fprint(w, "PRIVATE_OUTPUT")
+					}
+				}))
+				defer srv.Close()
+				c.Magpie = srv.URL + "/v1"
+			}
+			en := start(t, c)
+			run, err := en.create(t.Context(), Request{Project: "sample", Goal: "must never dispatch"}, "deny")
+			if run != nil || err == nil || !strings.Contains(err.Error(), tc.code) || strings.Contains(err.Error(), "PRIVATE_OUTPUT") {
+				t.Fatal(run, err)
+			}
+			ids, err := en.store.ids(false)
+			must(t, err)
+			if len(ids) != 0 {
+				t.Fatal("rejected preflight created run", ids)
+			}
+		})
+	}
+}
+
+func TestProbeIsolationAndDeadline(t *testing.T) {
+	c, _ := fixture(t)
+	bin := t.TempDir()
+	c.Magpie = simulatedGateway(t, bin)
+	base, err := checkRoutes(t.Context(), c)
+	must(t, err)
+	path := filepath.Join(bin, "magpie")
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	// Require the worker probe to start before the provider can finish.
+	script := strings.Replace(string(raw), "provider) echo", `provider) while [ ! -e worker_started ]; do sleep 0.02; done; echo`, 1)
+	script = strings.Replace(script, "swarm-worker) model=", "swarm-worker) touch worker_started; model=", 1)
+	must(t, os.WriteFile(path, []byte(script), 0700))
+	status, checks, err := probeRoutes(t.Context(), c)
+	must(t, err)
+	if len(checks) != 5 || status.Fingerprint != base.Fingerprint {
+		t.Fatal("diagnostics changed policy", status, checks)
+	}
+	script = strings.Replace(string(raw), "provider) echo", "provider) sleep 10; echo", 1)
+	must(t, os.WriteFile(path, []byte(script), 0700))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	status, checks, err = probeRoutes(ctx, c)
+	if err == nil || status.Fingerprint != "" || len(checks) != 5 || checks[2].Code != "timeout" || status.Worker.Status != "configured" || status.Controller.Status != "configured" {
+		t.Fatal("bad partial timeout", status, checks, err)
 	}
 }

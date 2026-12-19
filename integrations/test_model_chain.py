@@ -315,6 +315,33 @@ def verify_repair(ctl, cmd, root, rid, calls):
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
 
 
+def configure_gateway(cmd, root, upstream_port):
+    def mag(*args):
+        return cmd("magpie", *args)
+
+    if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
+        raise RuntimeError("Magpie isolation check failed")
+    for name, model in [
+        ("deepseek", "deepseek-flash"),
+        ("openai", "gpt-6.3-astra"),
+        ("jevgo", "jev-latest"),
+    ]:
+        mag(
+            "provider",
+            "add",
+            name,
+            f"url=http://127.0.0.1:{upstream_port}/v1",
+            f"responses=http://127.0.0.1:{upstream_port}/v1",
+            "key=synthetic-" + name,
+            "list=off",
+            "models=" + model,
+        )
+    for group, model in MODELS.items():
+        name = group.split("/")[1]
+        mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
+        mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
+
+
 def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False):
     if sum(map(bool, (studio_dir, t3, multica, orca, repair))) > 1:
         raise ValueError("Each test must use exactly one entry point")
@@ -341,30 +368,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         def ctl(*args):
             return json.loads(cmd(exe, *args))
 
-        def mag(*args):
-            return cmd("magpie", *args)
-
-        if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
-            raise RuntimeError("Magpie isolation check failed")
-        for name, model in [
-            ("deepseek", "deepseek-flash"),
-            ("openai", "gpt-6.3-astra"),
-            ("jevgo", "jev-latest"),
-        ]:
-            mag(
-                "provider",
-                "add",
-                name,
-                f"url=http://127.0.0.1:{server.server_port}/v1",
-                f"responses=http://127.0.0.1:{server.server_port}/v1",
-                "key=synthetic-" + name,
-                "list=off",
-                "models=" + model,
-            )
-        for group, model in MODELS.items():
-            name = group.split("/")[1]
-            mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
-            mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
+        configure_gateway(cmd, root, server.server_port)
         cmd("git", "init", "-q")
         (repo / "verify.py").write_text(CHECK)
         cmd("git", "add", "verify.py")

@@ -149,7 +149,8 @@ func doctor(ctx context.Context, c Config) map[string]any {
 		p, _ := exec.LookPath(bin)
 		data[bin] = p
 	}
-	status, err := checkRoutes(ctx, c)
+	status, probes, err := probeRoutes(ctx, c)
+	data["route_checks"] = probes
 	data["routing"] = status
 	data["route_available"] = err == nil
 	if err != nil {
@@ -236,7 +237,7 @@ func runCLI(ctx context.Context, args []string) error {
 			data := doctor(ctx, c)
 			printJSON(data)
 			if op == "route-check" && data["route_available"] != true {
-				return errors.New("Magpie dual-group preflight failed")
+				return fmt.Errorf("Magpie dual-group preflight failed: %v", data["route_error"])
 			}
 			return nil
 		case "nodes":

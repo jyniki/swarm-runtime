@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -123,32 +124,52 @@ func authorizeMagpie(q *http.Request) {
 
 var magpieHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func checkRoutes(ctx context.Context, c Config) (routeStatus, error) {
-	status := routeStatus{Classifier: classifier, Routing: "order", Stays: "turn", Effort: "auto", Controller: binding{Group: controllerGroup, Model: controllerModel, Status: "unknown"}, Worker: binding{Group: workerGroup, Model: workerModel, Status: "unknown"}}
-	if err := gateway(c); err != nil {
-		return status, err
+// Diagnostics are not policy inputs. Never include command output, URLs or
+// variable probe timings in the policy fingerprint shared by both nodes.
+type routeProbe struct {
+	Stage  string `json:"stage"`
+	Code   string `json:"code"`
+	Millis int64  `json:"elapsed_ms"`
+}
+
+func probeCode(err error, fallback string) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	default:
+		return fallback
 	}
-	sub, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(sub, "GET", strings.TrimSuffix(c.Magpie, "/")+"/models", nil)
+}
+
+func routeModels(ctx context.Context, c Config) (map[string][]string, string) {
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(c.Magpie, "/")+"/models", nil)
 	if err != nil {
-		return status, err
+		return nil, "invalid_endpoint"
 	}
 	authorizeMagpie(req)
 	res, err := magpieHTTP.Do(req)
 	if err != nil {
-		return status, errors.New("Magpie catalog unavailable")
+		return nil, probeCode(err, "unavailable")
 	}
 	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Sprintf("http_%d", res.StatusCode)
+	}
 	var catalog struct {
 		Data []struct {
 			ID     string
 			Levels []string `json:"reasoning_levels"`
 		}
 	}
-	buf, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
-	if err != nil || res.StatusCode != 200 || json.Unmarshal(buf, &catalog) != nil {
-		return status, errors.New("Magpie catalog unreadable")
+	const limit = 16 << 20
+	buf, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return nil, probeCode(err, "read_failed")
+	}
+	if len(buf) > limit || json.Unmarshal(buf, &catalog) != nil || catalog.Data == nil {
+		return nil, "invalid_catalog"
 	}
 	models := map[string][]string{}
 	for _, m := range catalog.Data {
@@ -156,50 +177,103 @@ func checkRoutes(ctx context.Context, c Config) (routeStatus, error) {
 			continue
 		}
 		if _, ok := models[m.ID]; ok {
-			return status, errors.New("duplicate Magpie model or group")
+			return nil, "duplicate_entry"
 		}
 		slices.Sort(m.Levels)
 		models[m.ID] = m.Levels
 	}
-	if v, err := magpieRead(sub, c, "--version"); err == nil && strings.HasPrefix(string(v), "magpie ") {
-		status.Version = trim(string(v), 100)
+	return models, "ok"
+}
+
+func checkRoutes(ctx context.Context, c Config) (routeStatus, error) {
+	status, _, err := probeRoutes(ctx, c)
+	return status, err
+}
+
+func probeRoutes(ctx context.Context, c Config) (routeStatus, []routeProbe, error) {
+	status := routeStatus{Classifier: classifier, Routing: "order", Stays: "turn", Effort: "auto", Controller: binding{Group: controllerGroup, Model: controllerModel, Status: "unknown"}, Worker: binding{Group: workerGroup, Model: workerModel, Status: "unknown"}}
+	if err := gateway(c); err != nil {
+		return status, nil, err
 	}
-	// Classifiers need not be public generation models in /v1/models.
-	if v, err := magpieRead(sub, c, "provider", "jevgo"); err == nil {
-		status.JevConfigured = slices.Contains(strings.Fields(string(v)), classifier)
+	sub, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	start := time.Now()
+	models, code := routeModels(sub, c)
+	checks := []routeProbe{{"catalog", code, time.Since(start).Milliseconds()}}
+	if code != "ok" {
+		return status, checks, fmt.Errorf("Magpie catalog: %s", code)
 	}
-	var defects []string
-	for _, b := range []*binding{&status.Controller, &status.Worker} {
+	// Independent read-only commands share one deadline. A slow provider
+	// inspection must not consume the worker group's entire time allowance.
+	checks = append(checks, routeProbe{Stage: "version"}, routeProbe{Stage: "classifier"}, routeProbe{Stage: controllerGroup}, routeProbe{Stage: workerGroup})
+	var wg sync.WaitGroup
+	read := func(i int, validate func(string) string, args ...string) {
+		wg.Go(func() {
+			started := time.Now()
+			raw, err := magpieRead(sub, c, args...)
+			if err != nil {
+				checks[i].Code = probeCode(err, "cli_failed")
+			} else {
+				checks[i].Code = validate(string(raw))
+			}
+			checks[i].Millis = time.Since(started).Milliseconds()
+		})
+	}
+	read(1, func(v string) string {
+		if !strings.HasPrefix(v, "magpie ") || len(strings.Fields(v)) < 2 {
+			return "invalid_version"
+		}
+		status.Version = trim(v, 100)
+		return "ok"
+	}, "--version")
+	read(2, func(v string) string {
+		status.JevConfigured = slices.Contains(strings.Fields(v), classifier)
+		if !status.JevConfigured {
+			return "classifier_missing"
+		}
+		return "ok"
+	}, "provider", "jevgo")
+	bindings := []*binding{&status.Controller, &status.Worker}
+	for i, b := range bindings {
 		levels, ok := models[b.Group]
 		b.Levels = models[b.Model]
 		switch {
 		case !ok:
-			b.Status = "missing group"
-		case len(b.Levels) == 0 || !slices.Equal(levels, b.Levels):
-			b.Status = "missing model or inconsistent reasoning levels"
+			checks[i+3].Code = "missing_group"
+		case len(b.Levels) == 0:
+			checks[i+3].Code = "missing_model_levels"
+		case !slices.Equal(levels, b.Levels):
+			checks[i+3].Code = "inconsistent_levels"
 		default:
-			v, err := magpieRead(sub, c, "group", strings.TrimPrefix(b.Group, "group/"))
-			if err != nil || !conforms(string(v), *b) {
-				b.Status = "unverified binding"
-			} else {
-				b.Status = "configured"
-			}
-		}
-		if b.Status != "configured" {
-			defects = append(defects, b.Group+": "+b.Status)
+			read(i+3, func(v string) string {
+				if !conforms(v, *b) {
+					return "binding_mismatch"
+				}
+				return "ok"
+			}, "group", strings.TrimPrefix(b.Group, "group/"))
 		}
 	}
-	if !status.JevConfigured {
-		defects = append(defects, "classifier unavailable: "+classifier)
+	wg.Wait()
+	for i, b := range bindings {
+		b.Status = checks[i+3].Code
+		if b.Status == "ok" {
+			b.Status = "configured"
+		}
 	}
-	if status.Version == "" {
-		defects = append(defects, "unknown Magpie CLI version")
+	var defects []string
+	for _, check := range checks {
+		if check.Code != "ok" {
+			defects = append(defects, check.Stage+": "+check.Code)
+		}
 	}
 	if len(defects) > 0 {
-		return status, fmt.Errorf("Magpie configuration blocked: %s", strings.Join(defects, "; "))
+		return status, checks, fmt.Errorf("Magpie configuration blocked: %s", strings.Join(defects, "; "))
+	}
+	if err := sub.Err(); err != nil {
+		return status, checks, err
 	}
 	status.Fingerprint = digest(jsonBytes(status))
-	return status, nil
+	return status, checks, nil
 }
 
 func writeCatalog(ctx context.Context, c Config, relay, path string) error {

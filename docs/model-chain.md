@@ -46,3 +46,9 @@ python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /ne
 前四条可指定 `--bin`，Multica 使用 `SWARM_TEST_BIN`。Orca 为模拟宿主身份，Studio 使用原生连接层。生产宿主未接入。`python3 -B integrations/test_model_chain.py --repair` 单独验证合成上游评审拒绝、自动修复和不变任务复用。
 
 `python3 -B integrations/live.py --execute --entry repair --output /new/repair` 为独立的真实模型返工专项（另计费，9 次执行尝试、28 个推理请求预算）。可信检查多验证一个可选分隔符参数。首次缺失时输出明确约束；只有重规划的总控收到集成缺口，各 Worker 仅执行自己的修订任务。要求同一 Run、4 次成功 Worker、两次集成、一次返工，且第 2 次修订通过验证。若首轮直接满足要求，不计为返工测试通过。
+
+### 预检诊断与冷启动复验
+
+`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时不发起 CLI 查询。任何一项失败都不生成策略指纹、不会降级派工。
+
+构建后运行 `python3 -B integrations/preflight_sweep.py --rounds 20`。脚本使用临时配置、真实 Magpie 进程和拒绝推理的回环上游。每次重启进程后立即测一次，再测一次热启动，共用同一策略。每次检查单独输出 JSON 行，任一失败、指纹漂移或上游收到生成请求均不通过。这里的冷启动指网关进程重启，不清理系统文件缓存，也不重启个人服务。
