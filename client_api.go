@@ -9,7 +9,13 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 	r := snap.Run
 	attempts := []object{}
 	for _, a := range r.Attempts {
-		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}})
+		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}
+		// Only expose the checked candidate, never a pending publication or a local path.
+		if a.Kind == "worker" && a.Node != "local" && a.Status == "done" && a.Result.Passed &&
+			a.Result.GitRef == candidateRef(r, a) && hashRE.MatchString(a.Result.Commit) {
+			result["git_ref"], result["commit"] = a.Result.GitRef, a.Result.Commit
+		}
+		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": result})
 	}
 	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": r.Requests, "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
 }
@@ -44,7 +50,12 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		out := []object{}
 		for _, g := range grants {
 			if g.valid(q.Context(), en.c) {
-				out = append(out, object{"id": g.Project, "base": g.Base, "control": g.Control})
+				project := object{"id": g.Project, "base": g.Base, "control": g.Control}
+				if g.ExecutionMode != "" {
+					names, _ := en.c.workerPolicy(g.Project)
+					project["execution_mode"], project["worker_nodes"] = g.ExecutionMode, names
+				}
+				out = append(out, project)
 			}
 		}
 		reply(w, 200, out)
@@ -115,6 +126,9 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 			}
 			req.Commander = "codex"
 			req.Mode = "local"
+			if s.ExecutionMode != "" {
+				req.Mode = s.ExecutionMode
+			}
 			if req.Policy == nil {
 				req.Policy = &GoalPolicy{}
 			}

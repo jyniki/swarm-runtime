@@ -23,6 +23,7 @@ const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
   swarmctl orca-mcp --bot UUID --project NAME [--allow-runs]
   swarmctl studio|orca|multica grant PROJECT [--control]
+  swarmctl studio grant PROJECT --control --mode hybrid|remote
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME]

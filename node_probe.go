@@ -63,7 +63,7 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 			out.Error = "candidate publication disabled"
 			return out, nil
 		}
-		if _, err := g(ctx, path, "remote", "get-url", "--push", name); err != nil {
+		if candidatePushDestination(ctx, path, name) == "" {
 			out.Error = "candidate publication remote unavailable"
 			return out, nil
 		}

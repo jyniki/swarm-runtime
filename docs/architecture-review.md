@@ -29,7 +29,7 @@
 
 ## 保留与后续
 
-保留 `deploy/swarm-node.py`，它是现有只读远端兼容路径，仍由 `integrations/dual_node.py` 使用。保留 `docs/verification.md` 引用的旧证据，按记录日期解读。`integrations/workbench.py --native` 可按三端原生 Demo 标识只读查询；旧桥接的 Thread、Issue 格式不会自动映射成原生会话。
+保留 `deploy/swarm-node.py`，它仅提供只读固定动作；`integrations/dual_node.py` 使用已安装的 Go 节点。保留 `docs/verification.md` 引用的旧证据，按记录日期解读。`integrations/workbench.py --native` 可按三端原生 Demo 标识只读查询；旧桥接的 Thread、Issue 格式不会自动映射成原生会话。
 
 1. **调度延迟**：远端恢复、人工验收和项目解析已在锁外执行，提交前再次核对幂等记录。恢复和审批还核对状态、代次、修订与事件位置。固定阻塞试验中，其他 Run 的暂停由超过 1 秒变为约 3–4 ms。仅代表本机这一组样例，后续仍需持续负载测试。
 2. **宿主身份与取消**：验证 Orca 两条真实聊天的调用上下文、Multica 正式宿主联动和长时间断线。保留显式绑定作为独立模式。

@@ -8,23 +8,62 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
 // Grant is server-side. The client descriptor never contains an administrator token.
 type Grant struct {
-	Client  string `json:"client"`
-	Project string `json:"project"`
-	Root    string `json:"root"`
-	Base    string `json:"base"`
-	Origin  string `json:"origin"`
-	Digest  string `json:"digest"`
-	Control bool   `json:"control"`
+	Client        string `json:"client"`
+	Project       string `json:"project"`
+	Root          string `json:"root"`
+	Base          string `json:"base"`
+	Origin        string `json:"origin"`
+	Digest        string `json:"digest"`
+	Control       bool   `json:"control"`
+	ExecutionMode string `json:"execution_mode,omitempty"`
+	NodePolicy    string `json:"node_policy,omitempty"`
+}
+
+// Pin the eligible peers at grant time. Changing a host or adding another
+// worker to the project must not silently expand an existing Studio grant.
+func (c Config) workerPolicy(project string) ([]string, string) {
+	peers := map[string]Node{}
+	var names []string
+	for id, n := range c.Nodes {
+		if one(project, n.Projects...) {
+			names = append(names, id)
+			peers[id] = Node{Host: n.Host, Binary: n.Binary, Fetch: map[string]string{project: n.Fetch[project]}}
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return nil, ""
+	}
+	return names, digest(jsonBytes(peers))
+}
+
+func (g Grant) validExecution(c Config) bool {
+	if g.ExecutionMode == "" {
+		return g.NodePolicy == ""
+	}
+	if g.Client != "studio" || !g.Control || c.StudioDemo || !one(g.ExecutionMode, "hybrid", "remote") || g.Origin == "" || g.NodePolicy == "" {
+		return false
+	}
+	_, fingerprint := c.workerPolicy(g.Project)
+	return g.NodePolicy == fingerprint
 }
 
 func grantClient(ctx context.Context, client string, args []string) error {
-	if len(args) < 2 || len(args) > 3 || args[0] != "grant" || (len(args) == 3 && args[2] != "--control") {
+	if !((len(args) == 2 || len(args) == 3 || len(args) == 5) && args[0] == "grant" && (len(args) == 2 || args[2] == "--control")) {
 		return errors.New("expected grant PROJECT [--control]")
+	}
+	mode := ""
+	if len(args) == 5 {
+		if client != "studio" || args[3] != "--mode" || !one(args[4], "hybrid", "remote") {
+			return errors.New("expected studio grant PROJECT --control --mode hybrid|remote")
+		}
+		mode = args[4]
 	}
 	if _, err := config(); err != nil {
 		return err
@@ -50,6 +89,13 @@ func grantClient(ctx context.Context, client string, args []string) error {
 	base, err := verifyBase(ctx, root, "")
 	if err != nil {
 		return err
+	}
+	grant := Grant{Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Control: len(args) >= 3, ExecutionMode: mode}
+	if mode != "" {
+		_, grant.NodePolicy = c.workerPolicy(project)
+		if !grant.validExecution(c) {
+			return errors.New("remote execution needs a project origin and registered worker outside demo mode")
+		}
 	}
 	var existing *Grant
 	for i := range c.Grants {
@@ -82,7 +128,8 @@ func grantClient(ctx context.Context, client string, args []string) error {
 			return errors.New("cannot save client descriptor")
 		}
 	}
-	c.Grants = append(c.Grants, Grant{Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Digest: digest([]byte(desc.Token)), Control: len(args) == 3})
+	grant.Digest = digest([]byte(desc.Token))
+	c.Grants = append(c.Grants, grant)
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err == nil {
 		err = atomicFile(filepath.Join(home(), "config.json"), b)
@@ -175,7 +222,7 @@ func (c Config) validateGrants() error {
 	for _, g := range c.Grants {
 		pair := [2]string{g.Client, g.Project}
 		_, e := hex.DecodeString(g.Digest)
-		if !one(g.Client, "orca", "studio", "multica") || !safeID.MatchString(g.Project) || !hashRE.MatchString(g.Base) || len(g.Digest) != 64 || e != nil || !filepath.IsAbs(g.Root) || seen[pair] || (owners[g.Digest] != "" && owners[g.Digest] != g.Client) || (tokens[g.Client] != "" && tokens[g.Client] != g.Digest) {
+		if !g.validExecution(c) || !one(g.Client, "orca", "studio", "multica") || !safeID.MatchString(g.Project) || !hashRE.MatchString(g.Base) || len(g.Digest) != 64 || e != nil || !filepath.IsAbs(g.Root) || seen[pair] || (owners[g.Digest] != "" && owners[g.Digest] != g.Client) || (tokens[g.Client] != "" && tokens[g.Client] != g.Digest) {
 			return errors.New("invalid or conflicting project grant")
 		}
 		seen[pair] = true

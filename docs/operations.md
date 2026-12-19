@@ -21,7 +21,7 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 ## 受限工作台
 
-各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
+各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
 
 - `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
 - `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。

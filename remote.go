@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,6 +153,13 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		if id, err := verifyBase(ctx, path, j.Base); err != nil || id != j.Base {
 			return Result{}, errors.New("git baseline mismatch")
 		}
+		var destination string
+		if len(j.Task.Write) > 0 {
+			destination = candidatePushDestination(ctx, path, c.Publish[j.Project])
+			if destination == "" {
+				return Result{}, errors.New("candidate publication requires one push destination")
+			}
+		}
 		t := j.Task
 		t.Node = "local"
 		t.Depends = nil
@@ -169,7 +177,7 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		defer cancel()
 		v, err := runLocalWorker(jobCtx, c, r, t, a, j.Previous)
 		if err == nil && len(t.Write) > 0 {
-			err = publishCandidate(jobCtx, c, r, a, &v)
+			err = publishCandidate(jobCtx, c, r, a, &v, destination)
 		}
 		v.Patch = ""
 		return v, err
@@ -182,16 +190,27 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 	return out, atomicFile(file, jsonBytes(out))
 }
 
+// A single configured Git remote may fan out to several push URLs. Check
+// before dispatch and again at publication; a Worker may have changed config.
+func candidatePushDestination(ctx context.Context, path, remote string) string {
+	if !safeID.MatchString(remote) {
+		return ""
+	}
+	urls, err := g(ctx, path, "remote", "get-url", "--push", "--all", remote)
+	if err != nil || urls == "" || strings.ContainsAny(urls, "\r\n") {
+		return ""
+	}
+	// Keep the URL (which can contain credentials) out of receipts and diagnostics.
+	return digest([]byte(urls))
+}
+
 // Both peers must explicitly opt in to an approved Git transport. Never force
 // update an existing ref. The receiving side re-diffs against the pinned parent.
 func candidateRef(r *Run, a *Attempt) string { return "refs/swarm/candidates/" + a.ID }
-func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Result) (err error) {
+func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Result, destination string) (err error) {
 	remote := c.Publish[r.Request.Project]
-	if !safeID.MatchString(remote) {
-		return errors.New("publishing not enabled")
-	}
-	b, e := os.ReadFile(res.Patch)
-	if e != nil || digest(b) != res.Hash {
+	b, e := loadPatch(res.Patch, res.Hash)
+	if e != nil {
 		return errors.New("missing patch")
 	}
 	dir, e := worktree(ctx, c, r, a)
@@ -211,6 +230,9 @@ func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Re
 		return e
 	}
 	ref := candidateRef(r, a)
+	if destination == "" || candidatePushDestination(ctx, dir, remote) != destination {
+		return errors.New("candidate push destination changed")
+	}
 	existing, err := g(ctx, dir, "ls-remote", "--refs", remote, ref)
 	if err != nil {
 		return errors.New("cannot verify unused candidate ref")
@@ -220,7 +242,7 @@ func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Re
 	}
 	res.GitRef = ref
 	res.Commit = commit
-	if _, e = g(ctx, dir, "push", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
+	if _, e = g(ctx, dir, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
 		return fmt.Errorf("publication unconfirmed; inspect %s before retry", ref)
 	}
 	return nil
@@ -249,26 +271,27 @@ func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Resu
 	}
 	// Fetch objects without updating any refs in the project. The receipt's
 	// exact commit, not a mutable local tracking reference, is the sole input.
-	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef); e != nil {
+	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef); e != nil {
 		return fmt.Errorf("%w: failed to fetch candidate", uncertain)
 	}
 	head, e := verifyBase(ctx, r.Path, res.Commit)
 	if e != nil || head != res.Commit || !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
 		return fmt.Errorf("%w: candidate changed during fetch", uncertain)
 	}
-	parents, e := g(ctx, r.Path, "show", "--no-patch", "--format=%P", head)
+	// Local refs/replace must not rewrite the parent or contents attested by the peer.
+	parents, e := g(ctx, r.Path, "--no-replace-objects", "show", "--no-patch", "--format=%P", head)
 	if e != nil || parents != r.Request.Base {
 		return errors.New("candidate not based on run SHA")
 	}
-	b, e := git(ctx, r.Path, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", r.Request.Base, head, "--")
+	b, e := git(ctx, r.Path, nil, "--no-replace-objects", "diff", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", r.Request.Base, head, "--")
 	if e != nil || len(b) == 0 || digest(b) != res.Hash {
 		return errors.New("candidate content mismatch")
 	}
-	names, e := git(ctx, r.Path, nil, "diff", "--name-only", "--no-renames", "-z", r.Request.Base, head, "--")
+	names, e := git(ctx, r.Path, nil, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", r.Request.Base, head, "--")
 	if e != nil {
 		return e
 	}
-	res.Files = nil
+	var files []string
 	for _, f := range strings.Split(string(names), "\x00") {
 		if f == "" {
 			continue
@@ -276,8 +299,15 @@ func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Resu
 		if !plan.ValidPath(f) || !plan.Within(f, t.Write) {
 			return errors.New("remote candidate outside scope")
 		}
-		res.Files = append(res.Files, f)
+		files = append(files, f)
 	}
-	res.Patch = filepath.Join(attemptDir(r, a), "candidate.patch")
-	return atomicFile(res.Patch, b)
+	if len(files) == 0 || !slices.Equal(files, res.Files) {
+		return errors.New("candidate file list mismatch")
+	}
+	patch := filepath.Join(attemptDir(r, a), "candidate.patch")
+	if err := atomicFile(patch, b); err != nil {
+		return err
+	}
+	res.Patch = patch
+	return nil
 }
