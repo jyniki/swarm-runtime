@@ -42,14 +42,18 @@ python3 -B integrations/multica/cancel_goal.py \
 
 完整历史中仅复用同一 Issue、同一 Agent、相同逻辑结果且带来源任务的回执；成员复制的同文评论不算。需要写入时再次核对活动任务、指派与取消状态，沿用 CLI 和原逻辑幂等键。只核验宿主仍可见的历史，不保证永久删除、修改或服务数据丢失后仍能还原旧评论。
 
-`python3 -B integrations/multica/test_receipts.py -v` 用回环响应模拟 8 天前的评论和不完整历史，不依赖真实时间推进。`lab.py` 默认模式与 `--goal` 分别验证两类正常指派和重投。同机串行运行这些脚本；并发启动多个临时守护进程时，实测有进程在注册前退出，原因未定。注册时仅对 0.16.1 明确在写入前拒绝的「本机尚未注册」限时重试；结果不明不重发。
+`python3 -B integrations/multica/test_receipts.py -v` 用回环响应模拟 8 天前的评论和不完整历史，不依赖真实时间推进。`lab.py` 默认模式与 `--goal` 分别验证两类正常指派和重投。注册时仅对 0.16.1 明确在写入前拒绝的「本机尚未注册」限时重试；结果不明不重发。
 
 ## 隔离复验
+
+每次 `lab.py` 运行会在临时 HOME 下创建独立的 Multica CLI Profile，并显式指定给测试 daemon。只改 HOME 和 daemon ID 仍会命中默认 Profile 的健康检查，可能在注册前退出。并发复验时可同时运行下方的 `--goal` 和 `--cancel-goal`，各自使用独立服务和工作区，无须停止个人 daemon。
 
 使用已构建的候选 `swarmctl`、本机 Multica、T3、Go、PostgreSQL 17 和干净的 Multica 0.16.1 源码目录：
 
 ```sh
 python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1
+python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --goal
+python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --cancel-goal
 ```
 
 该脚本新建临时工作区与合成 Issue。已复验裸 `SIGTERM` 后 Orca 发起的 Run 继续验收，显式成员取消只中止匹配的 Run，错误令牌、未取消任务、错误 Issue、异来源 Run、同来源异 Issue、重复签发和过期均拒绝。联调结束时临时实例与回执一起回收。

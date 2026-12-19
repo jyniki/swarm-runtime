@@ -221,8 +221,12 @@ with (
     client["MULTICA_WORKSPACE_ID"] = wid
     # The Multica daemon requires its own ephemeral login file. Neither
     # confirm_cancel nor the task Profile may use it as a credential fallback.
-    (d / ".multica").mkdir(exist_ok=True)
-    (d / ".multica/config.json").write_text(
+    # Multica checks for a live daemon by profile, even across separate HOME
+    # directories. Never share a health identity with the user's default daemon.
+    lab_profile = "swlab-" + secrets.token_hex(8)
+    login_dir = d / ".multica" / "profiles" / lab_profile
+    login_dir.mkdir(parents=True)
+    (login_dir / "config.json").write_text(
         json.dumps(dict(server_url=url, workspace_id=wid, token=tok))
     )
     proj = mc("project", "create", "--title", "Demo")
@@ -319,6 +323,8 @@ if os.getenv("MULTICA_TASK_ID"):
     agentd = start(
         "daemon.log",
         M,
+        "--profile",
+        lab_profile,
         "daemon",
         "start",
         "--foreground",
