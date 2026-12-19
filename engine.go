@@ -21,6 +21,7 @@ type slot struct {
 	cancel          context.CancelFunc
 }
 type Engine struct {
+	questions   questionService
 	coordinator coordinatorBoot // fixed before serving any request
 
 	mu         sync.Mutex
@@ -43,6 +44,10 @@ func engine(c Config) (*Engine, error) {
 		return nil, e
 	}
 	en := &Engine{store: s, probes: make(map[string]*pendingProbe), admission: make(chan struct{}, min(c.Parallel, 8)), c: c, live: map[string]slot{}, unrecorded: map[string]bool{}, wake: make(chan struct{}, 1)}
+	if err := en.recoverQuestions(); err != nil {
+		s.close()
+		return nil, err
+	}
 	ids, e := s.ids(false)
 	if e != nil {
 		s.close()
@@ -78,6 +83,7 @@ func (en *Engine) loop(ctx context.Context) {
 		case <-ctx.Done():
 			en.mu.Lock()
 			en.stop = true
+			en.questions.stop()
 			for _, s := range en.live {
 				s.cancel()
 			}

@@ -189,4 +189,16 @@ func TestInboxScopePaginationAndExpiry(t *testing.T) {
 	old.State = "paused"
 	must(t, en.store.record(old, "test.pause", nil))
 	readInbox(t, h, "?offset=100&snapshot="+snapshot, 409)
+	stopped := newRun("stopped")
+	stopped.Request.Project = "viewer"
+	stopped.State = "blocked"
+	must(t, en.store.record(stopped, "created", nil))
+	refreshed := readInbox(t, h, "", 200)
+	if refreshed.Blocked != 2 || refreshed.Active != 505 || refreshed.Decisions != 0 || refreshed.Reviews != 0 || refreshed.Items[0].ID != stopped.ID || refreshed.Items[1].ID != old.ID {
+		t.Fatal("blocked/paused mixed with actions or lost background work")
+	}
+	if refreshed.Items[0].Task != "" || refreshed.Items[0].Expires != "" {
+		t.Fatal("read-only item leaked decision")
+	}
+
 }

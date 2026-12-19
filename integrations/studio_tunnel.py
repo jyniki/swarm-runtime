@@ -48,7 +48,7 @@ def tunnel(host, instance, root):
     profile = json.loads(data)
     if (profile["address"], profile["protocol"], profile["client"], profile["instance"]) != (
         ADDRESS,
-        "swarm/2",
+        "swarm/3",
         "studio",
         instance,
     ):

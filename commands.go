@@ -21,8 +21,12 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		return nil, errors.New("coordinator stopping")
 	}
 	identity := cmd
-	identity.Epoch = 0
-	identity.Revision = 0
+	// CLI re-resolves the current snapshot before submitting a logical command.
+	// A scoped client supplies a frozen version and must replay that exact input.
+	if !strings.HasPrefix(key, "scoped:") {
+		identity.Epoch = 0
+		identity.Revision = 0
+	}
 	fp := digest(append([]byte(id), jsonBytes(identity)...))
 	if old, e := en.store.replay(key, fp); old != nil || e != nil {
 		return old, e
@@ -218,6 +222,9 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 			return err
 		}
 		if err := verifyDelivery(ctx, r); err != nil {
+			return err
+		}
+		if err := validateReviewFeedback(r, cmd); err != nil {
 			return err
 		}
 	case "accept":

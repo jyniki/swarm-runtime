@@ -17,7 +17,7 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 		}
 		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": result})
 	}
-	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": r.Requests, "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
 }
 func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	principal := grants[0]
@@ -43,7 +43,23 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	}
 	respond := func(w http.ResponseWriter, q *http.Request, id string) {
 		if r, g, ok := snapshot(w, q, id); ok {
-			reply(w, 200, scopedSnapshot(g, r))
+			body := scopedSnapshot(g, r)
+			if g.Questions && g.Control && en.questionAvailable(r.Run) {
+				body["allowed_actions"] = append(body["allowed_actions"].([]string), "ask")
+			}
+			if principal.Client == "studio" && (q.Method == "POST" || q.PathValue("key") != "") {
+				key := q.PathValue("key")
+				if key == "" {
+					key = q.Header.Get("Idempotency-Key")
+				}
+				rec, err := en.store.receipt(g.key(key))
+				if err != nil || rec.RunID != id || !g.Control || rec.OperationID != key {
+					conflict(w)
+					return
+				}
+				body["receipt"] = rec
+			}
+			reply(w, 200, body)
 		}
 	}
 	m.HandleFunc("GET /v1/projects", func(w http.ResponseWriter, q *http.Request) {
@@ -70,6 +86,12 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		return valid
 	}
 	if principal.Client == "studio" {
+		en.registerQuestions(m, principal)
+		m.HandleFunc("GET /v1/runs/{id}/turns", func(w http.ResponseWriter, q *http.Request) {
+			if _, grant, ok := snapshot(w, q, q.PathValue("id")); ok {
+				en.turnsFor(w, q, grant)
+			}
+		})
 		m.HandleFunc("GET /v1/inbox", func(w http.ResponseWriter, q *http.Request) {
 			offset, snapshot, ok := inboxCursor(q)
 			if !ok {

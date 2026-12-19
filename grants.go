@@ -14,6 +14,7 @@ import (
 
 // Grant is server-side. The client descriptor never contains an administrator token.
 type Grant struct {
+	Questions     bool   `json:"questions,omitempty"`
 	Client        string `json:"client"`
 	Project       string `json:"project"`
 	Root          string `json:"root"`
@@ -55,6 +56,10 @@ func (g Grant) validExecution(c Config) bool {
 }
 
 func grantClient(ctx context.Context, client string, args []string) error {
+	questions := client == "studio" && len(args) > 3 && args[len(args)-1] == "--questions"
+	if questions {
+		args = args[:len(args)-1]
+	}
 	if !((len(args) == 2 || len(args) == 3 || len(args) == 5) && args[0] == "grant" && (len(args) == 2 || args[2] == "--control")) {
 		return errors.New("expected grant PROJECT [--control]")
 	}
@@ -90,7 +95,10 @@ func grantClient(ctx context.Context, client string, args []string) error {
 	if err != nil {
 		return err
 	}
-	grant := Grant{Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Control: len(args) >= 3, ExecutionMode: mode}
+	if questions && (c.StudioDemo || c.DemoSessions) {
+		return errors.New("questions disabled for synthetic sessions")
+	}
+	grant := Grant{Questions: questions, Client: client, Project: project, Root: root, Base: base, Origin: origin(ctx, root), Control: len(args) >= 3, ExecutionMode: mode}
 	if mode != "" {
 		_, grant.NodePolicy = c.workerPolicy(project)
 		if !grant.validExecution(c) {
@@ -158,7 +166,7 @@ func (s *Grant) key(k string) string { return "scoped:" + s.Digest + ":" + k }
 func (s *Grant) caps() []string {
 	caps := []string{"projects", "runs", "events", "delivery"}
 	if s.Client == "studio" {
-		caps = append(caps, "inbox")
+		caps = append(caps, "inbox", "turns")
 	}
 	if s.Control {
 		caps = append(caps, "submit", "context")
@@ -245,7 +253,7 @@ func (c Config) validateGrants() error {
 	for _, g := range c.Grants {
 		pair := [2]string{g.Client, g.Project}
 		_, e := hex.DecodeString(g.Digest)
-		if !g.validExecution(c) || !one(g.Client, "orca", "studio", "multica") || !safeID.MatchString(g.Project) || !hashRE.MatchString(g.Base) || len(g.Digest) != 64 || e != nil || !filepath.IsAbs(g.Root) || seen[pair] || (owners[g.Digest] != "" && owners[g.Digest] != g.Client) || (tokens[g.Client] != "" && tokens[g.Client] != g.Digest) {
+		if (g.Questions && (g.Client != "studio" || !g.Control || c.StudioDemo || c.DemoSessions)) || !g.validExecution(c) || !one(g.Client, "orca", "studio", "multica") || !safeID.MatchString(g.Project) || !hashRE.MatchString(g.Base) || len(g.Digest) != 64 || e != nil || !filepath.IsAbs(g.Root) || seen[pair] || (owners[g.Digest] != "" && owners[g.Digest] != g.Client) || (tokens[g.Client] != "" && tokens[g.Client] != g.Digest) {
 			return errors.New("invalid or conflicting project grant")
 		}
 		seen[pair] = true

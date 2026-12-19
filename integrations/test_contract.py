@@ -30,6 +30,7 @@ def check_install(exe):
         for case in (
             "nonempty",
             "version",
+            "swarm2",
             "db",
             "evidence",
             "missing",
@@ -54,9 +55,11 @@ def check_install(exe):
                 (d / "sentinel").write_text("existing data")
             else:
                 assert run("init").returncode == 0
-                if case in ("version", "single", "unexpected"):
+                if case in ("version", "swarm2", "single", "unexpected"):
                     p = d / "config.json"
                     c = json.loads(p.read_text())
+                    if case == "swarm2":
+                        c["format"] = "swarm/2"
                     if case == "version":
                         c.pop("format")
                     if case == "single":
@@ -72,7 +75,7 @@ def check_install(exe):
 
                     with sqlite3.connect(d / "state.db") as db:
                         if case == "db":
-                            db.execute("PRAGMA user_version=1")
+                            db.execute("PRAGMA user_version=2")
                         if case == "evidence":
                             db.execute("UPDATE installation SET evidence='invalid'")
                         if case == "schema":
@@ -210,6 +213,7 @@ def check_client(exe, control):
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
         caps = health["capabilities"]
+        assert "turns" in caps and settings["protocol"] == "swarm/3"
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps
@@ -243,6 +247,7 @@ def check_client(exe, control):
             "policy": {"autonomy": "L3"},
         }
         api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})
+        api("runs", q, "swarm2", 409, {"X-Swarm-Protocol": "swarm/2"})
         api("runs", q, "wrong-contract", 409, {"X-Swarm-Protocol": "swarm/1"})
         api("runs", q, "browser", 401, {"Origin": "https://example.invalid"})
         for change in (
@@ -265,13 +270,19 @@ def check_client(exe, control):
             assert api("runs") == []
             print("PASS: scoped read-only, identity, origin and dispatch refusal")
             return
-        rid = api("runs", q, "studio-case")["id"]
+        created = api("runs", q, "studio-case")
+        rid = created["id"]
+        assert created["receipt"]["applied_revision"] == 1
+        assert created["receipt"]["operation_id"] == "studio-case"
         other = json.loads((state / "multica.json").read_text())
         other_auth = {"Authorization": "Bearer " + other["token"]}
         assert api("runs", extra=other_auth) == []
         api("runs/" + rid, expect=403, extra=other_auth)
         api("receipts/studio-case", expect=404, extra=other_auth)
-        assert api("receipts/studio-case")["id"] == rid
+        assert api("receipts/studio-case")["receipt"] == created["receipt"]
+        page = api("runs/" + rid + "/turns")
+        assert page["items"][0]["id"] == created["receipt"]["turn_id"]
+        assert "synthetic" not in json.dumps(page) and "scoped:" not in json.dumps(page)
         assert api("runs", q, "studio-case")["id"] == rid
         api("runs", {**q, "acceptance": "different"}, "studio-case", 409)
 
@@ -330,6 +341,7 @@ def check_client(exe, control):
         assert api("projects") == [] and api("runs") == []
         api(path, expect=403)
         api(path + "/events", expect=403)
+        api(path + "/turns", expect=403)
         api("receipts/studio-case", expect=403)
         print(
             "PASS: scoped synthetic delivery 1/2/1, receipt replay, conflicting intent, stale hash and changed worktree"
@@ -359,6 +371,8 @@ def check_cli(exe):
             return json.loads(run(exe, *args).stdout)
 
         rid = cli("submit", file, "--key", "cli-demo")["id"]
+        created = cli("receipt", "cli-demo")
+        assert created["run_id"] == rid and created["turn_id"] == cli("turns", rid)["items"][0]["id"]
         wait = cli("wait", rid, "20")
         assert wait["state"] == "waiting", wait["state"]
         assert len(wait["attempts"]) == 2

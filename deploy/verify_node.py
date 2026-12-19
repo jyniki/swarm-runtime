@@ -62,7 +62,7 @@ def verify(binary, local):
         assert owner['generation'] == 1 and owner['owner'] == 'local'
         transfer = ('coordinator', 'transfer', 'local', '1', 'standby')
         with serve() as initial:
-            assert initial['instance'] == owner['instance'] and initial['protocol'] == 'swarm/2'
+            assert initial['instance'] == owner['instance'] and initial['protocol'] == 'swarm/3'
             run(*transfer, success=False)
         assert json.loads(run(*transfer))['generation'] == 2
         run(*transfer, success=False)

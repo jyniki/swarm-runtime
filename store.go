@@ -114,10 +114,8 @@ func (s *Store) save(r *Run, kind string, data any, c change) error {
 		}
 	}
 	r.Updated = now()
-	if c.key != "" {
-		if _, e = tx.Exec("INSERT INTO commands VALUES(?,?,?)", c.key, c.fingerprint, r.ID); e != nil {
-			return e
-		}
+	if e = recordTurns(tx, r, kind, data, c); e != nil {
+		return e
 	}
 	source, ref := c.source, c.ref
 	if binding := c.binding; binding != nil {

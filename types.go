@@ -17,8 +17,8 @@ import (
 	"swarm/internal/plan"
 )
 
-const Version = "2.0.0-dev"
-const Protocol = "swarm/2"
+const Version = "3.0.0-dev"
+const Protocol = "swarm/3"
 const MaxPayload = 4 << 20
 
 var safeID = regexp.MustCompile(plan.IDPattern)
@@ -135,7 +135,7 @@ func config() (Config, error) {
 		return c, e
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
-		return c, errors.New("configuration requires swarm/2 format and instance; use an empty directory")
+		return c, errors.New("configuration requires swarm/3 format and instance; use an empty directory")
 	}
 	if err := c.validateGrants(); err != nil {
 		return c, err

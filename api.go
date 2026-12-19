@@ -116,6 +116,20 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, r)
 	})
 	m.HandleFunc("GET /v1/runs/{id}/events", en.stream)
+	m.HandleFunc("GET /v1/runs/{id}/turns", en.turnsPage)
+	m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
+		key := q.PathValue("key")
+		if !safeID.MatchString(key) {
+			reply(w, 400, object{"error": "invalid operation ID"})
+			return
+		}
+		rec, err := en.store.receipt(key)
+		if err != nil {
+			reply(w, 404, object{"error": "receipt not confirmed"})
+			return
+		}
+		reply(w, 200, rec)
+	})
 	scopes := map[string][]*Grant{}
 	for i := range en.c.Grants {
 		g := &en.c.Grants[i]
@@ -160,7 +174,7 @@ func (en *Engine) api(token string) http.Handler {
 	})
 }
 
-var adminCaps = []string{"runs", "events", "commands", "submit", "delivery", "admin"}
+var adminCaps = []string{"runs", "events", "commands", "submit", "delivery", "turns", "admin"}
 
 func setProtocol(q *http.Request, id string) {
 	q.Header.Set("X-Swarm-Protocol", Protocol)

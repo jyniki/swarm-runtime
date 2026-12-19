@@ -23,7 +23,7 @@ const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
   swarmctl orca-mcp --bot UUID --project NAME [--allow-runs | --check]
   swarmctl studio|orca|multica grant PROJECT [--control]
-  swarmctl studio grant PROJECT --control --mode hybrid|remote
+  swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME]
@@ -35,6 +35,7 @@ const usage = `Swarm Runtime
   swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--autonomy L0..L4] [--scope paths] [--protected paths] [--goal-id ID] [--max-repairs N] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
+  swarmctl turns ID [after [through]] | receipt KEY
   swarmctl pause|resume|cancel ID [--key KEY]
   swarmctl message|approve|accept|retry|select ID VALUE [--key KEY]
   swarmctl decide ID DECISION_ID approve|reject [--key KEY]
@@ -344,6 +345,23 @@ func runCLI(ctx context.Context, args []string) error {
 		path := "runs/" + id
 		switch op {
 		case "inspect", "status":
+			b, e = call(ctx, path, nil, "")
+		case "receipt":
+			if len(args) != 0 {
+				return errors.New(usage)
+			}
+			b, e = call(ctx, "receipts/"+id, nil, "")
+		case "turns":
+			if len(args) > 2 {
+				return errors.New(usage)
+			}
+			path += "/turns"
+			if len(args) > 0 {
+				path += "?after=" + url.QueryEscape(args[0])
+			}
+			if len(args) > 1 {
+				path += "&through=" + url.QueryEscape(args[1])
+			}
 			b, e = call(ctx, path, nil, "")
 		case "events", "artifacts":
 			path += "/" + op

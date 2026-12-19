@@ -30,6 +30,7 @@ type inboxItem struct {
 }
 
 type inboxPage struct {
+	Blocked    int         `json:"blocked"`
 	Snapshot   string      `json:"snapshot"`
 	Decisions  int         `json:"decisions"`
 	Reviews    int         `json:"reviews"`
@@ -63,7 +64,7 @@ func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapsho
 	var page inboxPage
 	rows, err := en.store.db.QueryContext(ctx, `WITH records AS (
  SELECT id,updated,CAST(body AS TEXT) AS data FROM runs
- WHERE state IN ('running','queued','revising','pausing','waiting','ready'))
+ WHERE state IN ('running','queued','revising','pausing','waiting','ready','blocked','paused'))
  SELECT g.key,records.data`+authorizedRecords+`
  JOIN goals ON goals.run=records.id AND goals.id=json_extract(data,'$.goal.id')
  ORDER BY records.updated DESC,records.id`, string(jsonBytes(grants)))
@@ -72,7 +73,7 @@ func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapsho
 	}
 	defer rows.Close()
 	at := time.Now()
-	var decisions, reviews, active []inboxItem
+	var decisions, blocked, reviews, active []inboxItem
 	for rows.Next() {
 		var index int
 		var body []byte
@@ -94,6 +95,9 @@ func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapsho
 			item.Category, item.Task, item.Expires = "decision", decision.Task, decision.Expires
 			item.deadline, _ = time.Parse(time.RFC3339Nano, decision.Expires)
 			decisions = append(decisions, item)
+		case one(r.State, "blocked", "paused"):
+			item.Category = "blocked"
+			blocked = append(blocked, item)
 		case one("accept", actions...) && r.Request.Policy != nil && r.checksMatch(en.c) && r.validateAcceptance() == nil:
 			// Only the bound evidence is inspected here. The delivery read and
 			// acceptance command independently recheck the live worktree.
@@ -109,7 +113,8 @@ func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapsho
 	}
 	slices.SortStableFunc(decisions, func(a, b inboxItem) int { return a.deadline.Compare(b.deadline) })
 	page.Decisions, page.Reviews, page.Active = len(decisions), len(reviews), len(active)
-	items := slices.Concat(decisions, reviews, active)
+	page.Blocked = len(blocked)
+	items := slices.Concat(decisions, blocked, reviews, active)
 	// Include scope as well as the complete ordered list, so expiry, changed
 	// authorization or updates outside this page invalidate continuation.
 	page.Snapshot = digest(jsonBytes([]any{en.c.Instance, grants, items}))

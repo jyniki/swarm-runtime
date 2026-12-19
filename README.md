@@ -1,6 +1,6 @@
-# Swarm Runtime 2.0.0-dev
+# Swarm Runtime 3.0.0-dev
 
-独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。开发候选仅通过隔离环境验证；[实测范围与缺口](docs/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md)。
+独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。开发候选仅通过隔离环境验证；[当前对话契约和验证范围](docs/turns.md) · [旧版历史记录](docs/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md)。
 
 ## 先在隔离环境试用
 
@@ -17,7 +17,7 @@ python3 -B integrations/studio_demo.py --bin bin/swarmctl
 只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。为示例项目配置下方可信检查后，任选入口：
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
-- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/2` 服务，不依赖其他工作台。
+- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/3` 服务，不依赖其他工作台。
 - Orca：启动服务前执行 `swarmctl orca grant sample --control`，为专用 Bot 配置 `swarmctl orca-mcp --bot UUID --project sample --allow-runs`。每次调用重新核验宿主聊天，不接收手填聊天 ID。`goal_start` 需目标和稳定键，`goal_status` 只查询。
 - T3：通过 `swarm acp --project sample --allow-runs` 和原生许可发起 `/new 目标`，`/status` 查看交付。
 - Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。参考 [隔离样例](integrations/multica/goal_probe.py)。

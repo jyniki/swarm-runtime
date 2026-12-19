@@ -46,7 +46,7 @@ def request(port, token, path, *, workspace=None, payload=None, key=None):
     # No ambient proxy, redirect following, cookies or CLI config fallback.
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
     if path.startswith("/v1/") and not workspace:
-        headers.update({"X-Swarm-Protocol": "swarm/2", "X-Swarm-Instance": hashlib.sha256(token.encode()).hexdigest()[:24]})
+        headers.update({"X-Swarm-Protocol": "swarm/3", "X-Swarm-Instance": hashlib.sha256(token.encode()).hexdigest()[:24]})
     if key:
         headers["Idempotency-Key"] = key
     if workspace:
