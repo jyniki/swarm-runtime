@@ -19,12 +19,12 @@ python3 -B integrations/dual_node.py --host rt_dev --peer-sha256 "$PEER_SHA256" 
 
 ## SW-014 · 客户端离线边界
 
-`python3 -B integrations/remote_continuity.py --host rt_dev` 使用临时 Linux 协调器与固定动作。第一条专用 SSH 会话退出后才允许第二个依赖任务启动；第二条会话复核同实例、交付、重复请求与回收。按远端单调时钟比对时间，不切断系统网络或改动电源。样本 `5085aa54312a019d6bf66100` 在客户端离开约 8 秒期间完成后续调度与验证，重连仍为原 3 次尝试。无模型请求；远端常驻、网络分区与跨机迁主仍须独立验收。
+`python3 -B integrations/remote_continuity.py --host rt_dev` 使用临时 Linux 协调器与固定动作。第一条专用 SSH 会话退出后才允许第二个依赖任务启动；第二条会话复核同实例、交付、重复请求与回收。按远端单调时钟比对时间，不切断系统网络或改动电源。样本 `5085aa54312a019d6bf66100` 在客户端离开约 8 秒期间完成后续调度与验证，重连仍为原 3 次尝试。无模型请求。常驻 Demo 见下文；网络分区与跨机迁主另验。
 
 ### SW-014 / 020 · 系统服务异常重启与交接
 
 ```sh
-python3 -B integrations/remote_continuity.py --host rt_dev --managed --peer-sha256 "$PEER_SHA256"
+python3 -B integrations/remote_continuity.py --host rt_dev --managed --release "$RELEASE" --peer-sha256 "$PEER_SHA256"
 ```
 
 仅用于已获准的隔离演练，摘要取自安装记录。要求 Linux 用户级 systemd、Python 3.10+、Git 及已安装的 `swarmctl`。脚本使用随机名称的 `systemd-run --user --collect` 临时单元，独立目录与回环端口，服务只继承测试环境。仅对该临时单元主进程注入一次异常退出。退出时等待单元卸载并核对目录回收。看门狗、单元运行时限和启动次数限制用于兜底，不更改登录、开机或电源设置。
@@ -33,7 +33,22 @@ python3 -B integrations/remote_continuity.py --host rt_dev --managed --peer-sha2
 2. 验证活跃时拒绝交接。模拟总控异常退出，以用户服务的 InvocationID、进程号和重启计数确认同代重启一次。核对原 Run 快照、原决策、原事件序列和尾游标，重投原键不增加执行。
 3. 停服交接至 `standby 2`，拒绝旧代，继续使用同一状态目录。演练脚本确认自己的合成审批后只集成一次。交回 `local 3`，旧代拒绝启动，重复审批不增加事件。验证文件、预算、证据和干净检出；未代为验收真实任务。
 
-2026-12-19：`rt_dev` 预装的 `12f8c04` 通过这一流程，代次为 `1 → 1 → 2 → 3`，使用固定动作，模型请求为零。此处代次由 `coordinator status` 核实。新版健康响应在 Mac 隔离实例单独验证；此测试不证明新版已安装到远端、用户服务已永久启用、主机重启恢复或跨主机仲裁。
+2026-12-19：`rt_dev` 预装的 `12f8c04` 通过这一流程，代次为 `1 → 1 → 2 → 3`，使用固定动作，模型请求为零。该历史样本只用 `coordinator status` 核对代次。当前脚本同时核对健康响应中的持锁身份，要求每次服务启动有不同的 `boot_id`。使用 `--release` 时锁定 `~/.local/opt/swarm/<提交>/swarmctl` 和二进制 SHA-256。`69fed1e` 的独立临时单元复验得到四个不同启动 ID，审批、预算、事件与交付核对通过。
+
+### SW-014 · 独立常驻 Demo 与 Studio 回环连接
+
+Linux 用户服务只运行固定合成任务，不使用真实项目或模型。先核对已安装的二进制、提交和独立授权。`RELEASE` 是安装目录名，`PEER_SHA256` 是已核对的可执行文件摘要（不是 tar 包摘要）。脚本只发送配置与初始化脚本。**仅在明确授权的新环境中执行一次 `enable`**；若已部署，直接从 `status` 开始。
+
+```sh
+python3 -B integrations/studio_service.py enable --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256"
+python3 -B integrations/studio_service.py status --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256"
+python3 -B integrations/studio_tunnel.py --host rt_dev --instance "$INSTANCE"
+```
+
+- `enable` 创建 `~/.local/share/swarm-studio-demo` 与 `~/.config/systemd/user/swarm-demo.service`，已有目录、单元、端口冲突或摘要错误时拒绝。保留默认命令、默认数据和登录设置。中途失败保留诊断现场，不覆盖重装。用户管理器须能在退出登录后继续运行。
+- `status` 核对单元、进程路径、摘要、实例、代次、唯一项目与授权。`INSTANCE` 取已核对的 `instance`。仅监听 `127.0.0.1:8741`。服务打开时只允许以 `demo` 授权执行指定目标“区间规范化与序列化”。
+- 隧道需要独立 SSH 别名，拒绝附加转发和本地命令。终端保持打开，在 Studio → 连接管理中选择输出路径的 `studio.json`。每次连接使用新的临时端口和私有文件，结束前先断开 Studio，再用 Ctrl-C 关闭。不要复制授权内容。**停用**：在目标用户下运行 `systemctl --user disable --now swarm-demo.service`，保留数据，核实 `is-active` / `is-enabled`。
+- 2026-12-19 实测：Mac Swift 客户端在 L2 待决时退出，重启远端这一用户服务后，第二进程经新隧道恢复同一 Run，审批前快照一致，批准后事件 7 → 10，2 个 Worker、1 次集成、3 项独立检查通过，未人工验收。窗口只读复核交付与摘要。此样本不代表跨机迁主或真实模型无人值守。
 
 ## SW-020 / R10 · 同一实例的停机交接
 
@@ -43,7 +58,7 @@ python3 -B integrations/remote_continuity.py --host rt_dev --managed --peer-sha2
 2. 原进程已经退出、无执行中或未知尝试时，可以执行 `swarmctl coordinator transfer local 1 standby`。它只更新同一实例的启动代次，保留 SQLite、预算、命令与回执。实例已占用、旧代次重放、任务尚未排空、在途结果未知均拒绝。
 3. `swarmctl serve standby 2` 重新使用原状态目录。回交也要停机并执行 `swarmctl coordinator transfer standby 2 local`，下次应显式 `swarmctl serve local 3`。旧 `serve` 不再有效，需先按实际代次同步用户服务模板。未启用常驻前不要注册模板。
 
-这是同一文件系统和状态目录的单写者保护。不能复制状态目录到多台机器后并发启动，也不能用它证明网络分区下的仲裁。跨机接管、远端常驻、Mac 关机续跑仍须独立部署与验收。
+这是同一文件系统和状态目录的单写者保护。不能复制状态目录到多台机器后并发启动，也不能用它证明网络分区下的仲裁。跨机接管、真实模型远端常驻、主机断电和重启续跑仍须独立部署与验收。
 
 ## 复验命令与证据
 

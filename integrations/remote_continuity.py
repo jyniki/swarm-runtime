@@ -3,7 +3,7 @@
 
 Run with --host rt_dev. No service installation, network changes, shared SSH
 connection, repository transfer, or model invocation. Requires Linux pidfd and
-an already installed ~/.local/bin/swarmctl. The temporary watchdog self-expires.
+an installed Runtime on PATH under ~/.local/bin or a pinned opt release. The temporary watchdog self-expires.
 """
 
 import argparse
@@ -131,6 +131,7 @@ class UserService:
     def exercise(self, cli, submit, rid, initial):
         generations = []
         usage = []
+        boots = []
 
         def ready():
             try:
@@ -154,6 +155,10 @@ class UserService:
                 generation,
                 initial["instance"],
             )
+            boot = cli("health")["coordinator"]
+            assert (boot["owner"], boot["generation"]) == (owner, generation)
+            assert re.fullmatch("[0-9a-f]{24}", boot["boot_id"]) and boot["boot_id"] not in boots
+            boots.append(boot["boot_id"])
             assert submit() == rid
             restored = cli("inspect", rid)
             assert restored == snapshot
@@ -222,6 +227,7 @@ class UserService:
             transient=True,
             automatic_restarts=1,
             generations=generations,
+            distinct_boots=len(boots),
             active_transfer_rejected=True,
             stale_launch_rejected=True,
             decision_preserved=True,
@@ -273,11 +279,16 @@ def supervise(root, binary, env, managed):
                 shutil.rmtree(root)
 
 
-def remote(tag, phase, managed, expected):
+def remote(tag, phase, managed, expected, release):
     assert re.fullmatch("[0-9a-f]{32}", tag) and sys.platform == "linux"
     os.umask(0o077)
     root = Path("/tmp") / ("swarm-continuity-" + tag)
-    binary = (Path.home() / ".local/bin/swarmctl").resolve(strict=True)
+    if release:
+        assert expected and re.fullmatch("[0-9a-f]{7,40}", release)
+        binary = Path.home() / ".local/opt/swarm" / release / "swarmctl"
+        assert binary.resolve(strict=True) == binary
+    else:
+        binary = (Path.home() / ".local/bin/swarmctl").resolve(strict=True)
     fingerprint = hashlib.sha256(binary.read_bytes()).hexdigest()
     if expected and fingerprint != expected:
         raise ValueError("unexpected installed Runtime digest")
@@ -460,8 +471,13 @@ def main():
     parser.add_argument(
         "--peer-sha256", help="Pin the installed Linux executable (required with --managed)"
     )
+    parser.add_argument(
+        "--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl instead of the default"
+    )
     args = parser.parse_args()
-    if (args.managed or args.peer_sha256 is not None) and not re.fullmatch(
+    if args.release is not None and not re.fullmatch("[0-9a-f]{7,40}", args.release):
+        parser.error("expected a 7-40 digit lowercase Git revision")
+    if (args.managed or args.release or args.peer_sha256 is not None) and not re.fullmatch(
         "[0-9a-f]{64}", args.peer_sha256 or ""
     ):
         parser.error("expected --peer-sha256 with verified lowercase SHA-256")
@@ -471,7 +487,8 @@ def main():
     source = Path(__file__).read_text()
 
     def visit(phase):
-        script = f"DRILL = {tag!r}, {phase!r}, {args.managed!r}, {args.peer_sha256!r}\n" + source
+        params = tag, phase, args.managed, args.peer_sha256, args.release
+        script = f"DRILL = {params!r}\n" + source
         return json.loads(
             subprocess.check_output(
                 [
