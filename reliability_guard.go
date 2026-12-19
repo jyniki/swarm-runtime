@@ -21,6 +21,24 @@ const guardCommand = "__swarm_process_guard_v1"
 type managedJob struct{}
 type adminCommand struct{}
 
+// Positive statuses are child exit codes. Negative statuses preserve signals
+// separately from the supervisor's own, expected SIGKILL.
+type childStatus int
+
+func (s childStatus) Error() string {
+	if s < 0 {
+		return fmt.Sprintf("signal %d", -s)
+	}
+	return fmt.Sprintf("exit status %d", s)
+}
+
+func exitStatus(exit *exec.ExitError) childStatus {
+	if code := exit.ExitCode(); code > 0 {
+		return childStatus(code)
+	}
+	return -childStatus(exit.Sys().(syscall.WaitStatus).Signal())
+}
+
 func init() {
 	if len(os.Args) < 3 || os.Args[1] != guardCommand {
 		return
@@ -44,10 +62,10 @@ func init() {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	code := 0
 	if e := cmd.Run(); e != nil {
-		code = 125
+		code = 256 // Child could not start. This is not an exit code.
 		var exit *exec.ExitError
-		if errors.As(e, &exit) && exit.ExitCode() > 0 {
-			code = exit.ExitCode()
+		if errors.As(e, &exit) {
+			code = int(exitStatus(exit))
 		}
 	}
 	_, _ = fmt.Fprintln(status, code)
@@ -104,8 +122,11 @@ func guardedRun(ctx context.Context, c *exec.Cmd) error {
 	if e != nil {
 		return e
 	}
+	if code == 256 {
+		return errors.New("worker supervisor could not start child")
+	}
 	if code != 0 {
-		return fmt.Errorf("exit status %d", code)
+		return childStatus(code)
 	}
 	return nil
 }

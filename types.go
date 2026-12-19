@@ -255,6 +255,8 @@ type Route struct {
 	Status            int     `json:"status"`
 }
 type Result struct {
+	JcodeDiagnostic *JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
+
 	SharedTrace *SharedTrace `json:"shared_trace,omitempty"`
 	GitRef      string       `json:"git_ref,omitempty"`
 	Commit      string       `json:"commit,omitempty"`
