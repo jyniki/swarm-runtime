@@ -21,7 +21,7 @@ import (
 
 const usage = `Swarm Runtime
   swarm acp --demo | swarm acp --project NAME --allow-runs
-  swarmctl orca-mcp --bot UUID --project NAME [--allow-runs]
+  swarmctl orca-mcp --bot UUID --project NAME [--allow-runs | --check]
   swarmctl studio|orca|multica grant PROJECT [--control]
   swarmctl studio grant PROJECT --control --mode hybrid|remote
   swarmctl evidence RUN_ID

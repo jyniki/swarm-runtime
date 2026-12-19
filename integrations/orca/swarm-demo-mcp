@@ -35,26 +35,29 @@ def cli(*args, data=None):
 def current_chat():
     # Keep Orca's own context only in its CLI. Never forward chat text or
     # Orca's environment to Swarm, and never guess from title or recency.
-    def read(action, *extra):
+    def read(action):
         p = subprocess.run(
-            [options.orca_cli, 'bot', action, *extra, '--environment', 'local', '--json'],
+            [options.orca_cli, 'bot', action, '--environment', 'local', '--json'],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True
         )
         out = json.loads(p.stdout)
-        if out['ok'] is not True:
+        instance = out['_meta']['runtimeId']
+        if out['ok'] is not True or str(uuid.UUID(instance)) != instance:
             raise ValueError('missing bot context')
-        return out['result']
-    bots = [b for b in read('list')['bots']
-            if uuid.UUID(b['id']) == options.native_bot]
-    if len(bots) != 1:
-        raise ValueError('unexpected bot')
-    host = read('chats', '--bot', bots[0]['name'])
-    if host.get('bot') != bots[0]['name']:
-        raise ValueError('unexpected bot')
-    chats = [c for c in host['chats'] if c.get('self') is True and c.get('closed') is False]
-    if len(chats) != 1:
-        raise ValueError('inactive or ambiguous chat')
-    return str(uuid.UUID(chats[0]['id']))
+        return instance, out['result']
+    # Selecting a bot for inventory does not establish the caller's identity.
+    instance, host = read('chats')
+    chat, = [c for c in host['chats'] if c.get('self') is True]
+    if (chat['closed'] is not False or str(uuid.UUID(chat['id'])) != chat['id']
+            or not isinstance(host['bot'], str) or not host['bot'].strip()):
+        raise ValueError('inactive chat')
+    listed_by, directory = read('list')
+    pinned = str(options.native_bot)
+    bot, = [b for b in directory['bots'] if b['name'] == host['bot'] or b['id'] == pinned]
+    if (listed_by != instance or bot['id'] != pinned or bot['name'] != host['bot']
+            or bot.get('paused') is not False):
+        raise ValueError('unexpected bot or host')
+    return chat['id']
 
 def forward(text):
     args = ['demo-mcp','orca','local-swarm-bot']

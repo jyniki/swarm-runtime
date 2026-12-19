@@ -24,6 +24,22 @@ type orcaGoal struct {
 func (o orcaGoal) chat(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	// --bot lists a selected bot; only the caller's own chat can identify it.
+	read := func(action string, result any) (string, error) {
+		out, err := exec.CommandContext(ctx, "orca", "bot", action, "--environment", "local", "--json").Output()
+		if err != nil {
+			return "", errors.New("Orca host context unavailable")
+		}
+		var envelope struct {
+			OK     bool
+			Result json.RawMessage
+			Meta   struct{ RuntimeID string } `json:"_meta"`
+		}
+		if json.Unmarshal(out, &envelope) != nil || !envelope.OK || !nativeUUID.MatchString(envelope.Meta.RuntimeID) || json.Unmarshal(envelope.Result, result) != nil {
+			return "", errors.New("invalid Orca identity")
+		}
+		return envelope.Meta.RuntimeID, nil
+	}
 	var host struct {
 		Bot   string
 		Chats []struct {
@@ -31,23 +47,9 @@ func (o orcaGoal) chat(ctx context.Context) (string, error) {
 			Self   bool
 			Closed *bool
 		}
-		Bots []struct{ ID, Name string }
 	}
-	read := func(action string) error {
-		out, err := exec.CommandContext(ctx, "orca", "bot", action, "--environment", "local", "--json").Output()
-		if err != nil {
-			return errors.New("Orca host context unavailable")
-		}
-		var envelope struct {
-			OK     bool
-			Result json.RawMessage
-		}
-		if json.Unmarshal(out, &envelope) != nil || !envelope.OK || json.Unmarshal(envelope.Result, &host) != nil {
-			return errors.New("invalid Orca identity")
-		}
-		return nil
-	}
-	if err := read("chats"); err != nil {
+	runtimeID, err := read("chats", &host)
+	if err != nil {
 		return "", err
 	}
 	var id string
@@ -59,19 +61,27 @@ func (o orcaGoal) chat(ctx context.Context) (string, error) {
 			id = c.ID
 		}
 	}
-	if id == "" || host.Bot == "" {
+	if id == "" || strings.TrimSpace(host.Bot) == "" {
 		return "", errors.New("no active chat")
 	}
-	name := host.Bot
-	host.Bots = nil
-	if err := read("list"); err != nil {
+	var directory struct {
+		Bots []struct {
+			ID, Name string
+			Paused   *bool
+		}
+	}
+	listedBy, err := read("list", &directory)
+	if err != nil {
 		return "", err
 	}
+	if listedBy != runtimeID {
+		return "", errors.New("Orca instance changed")
+	}
 	count := 0
-	for _, b := range host.Bots {
-		if b.Name == name {
-			if b.ID != o.bot {
-				return "", errors.New("wrong bot")
+	for _, b := range directory.Bots {
+		if b.Name == host.Bot || b.ID == o.bot {
+			if b.ID != o.bot || b.Name != host.Bot || b.Paused == nil || *b.Paused {
+				return "", errors.New("wrong or inactive bot")
 			}
 			count++
 		}
@@ -82,19 +92,19 @@ func (o orcaGoal) chat(ctx context.Context) (string, error) {
 	return digest(jsonBytes([]string{Protocol, "orca", o.bot, id, o.project})), nil
 }
 func (o orcaGoal) instructions() string {
-	return "Orca: use goal_status to check, never resubmit for progress. Start only a user-requested goal. Each distinct new goal needs a unique key; retries must keep the original key."
+	return "Orca: 查看进度、结果或交付时仅调用 goal_status；没有绑定就报告，不要启动任务。 Start only a user-requested goal. Each distinct new goal needs a unique key; retries must keep the original key."
 }
 func (o orcaGoal) tools() []object {
-	spec := func(name, desc string, args ...string) object {
+	spec := func(name, title, desc string, readOnly bool, args ...string) object {
 		properties := object{}
 		for _, k := range args {
 			properties[k] = object{"type": "string", "minLength": 1}
 		}
-		return object{"name": name, "description": desc, "inputSchema": object{"type": "object", "properties": properties, "required": append([]string{}, args...), "additionalProperties": false}}
+		return object{"name": name, "title": title, "description": desc, "annotations": object{"readOnlyHint": readOnly}, "inputSchema": object{"type": "object", "properties": properties, "required": append([]string{}, args...), "additionalProperties": false}}
 	}
-	list := []object{spec("goal_status", "Read the latest goal, progress and verified delivery for this chat. Never starts work.")}
+	list := []object{spec("goal_status", "查看 Swarm 进度与交付", "查看进度、状态、验收结果和交付位置。Read this chat’s latest goal and verified delivery. Never starts work.", true)}
 	if o.control {
-		list = append(list, spec("goal_start", "Start one authorized development goal in the pinned project. Reuse key for retries.", "goal", "key"))
+		list = append(list, spec("goal_start", "启动 Swarm 目标", "Start one authorized development goal in the pinned project. Reuse key for retries.", false, "goal", "key"))
 	}
 	return list
 }
@@ -151,12 +161,21 @@ func orcaMCP(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("orca-mcp", flag.ContinueOnError)
 	fs.StringVar(&o.bot, "bot", "", "bot UUID")
 	fs.StringVar(&o.project, "project", "", "authorized project")
+	check := fs.Bool("check", false, "check native chat identity only; no Runtime connection")
 	fs.BoolVar(&o.control, "allow-runs", false, "enable goal_start")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || !nativeUUID.MatchString(o.bot) || !safeID.MatchString(o.project) {
-		return fmt.Errorf("orca-mcp --bot UUID --project NAME [--allow-runs]")
+	if fs.NArg() != 0 || (*check && o.control) || !nativeUUID.MatchString(o.bot) || !safeID.MatchString(o.project) {
+		return fmt.Errorf("orca-mcp --bot UUID --project NAME [--allow-runs | --check]")
+	}
+	if *check {
+		ref, err := o.chat(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(jsonBytes(object{"identity_verified": true, "reference": ref})))
+		return nil
 	}
 	return serveMCP(ctx, o)
 }

@@ -20,14 +20,16 @@ print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
     host.chmod(0o700)
     bot, first, second = [str(uuid.uuid4()) for _ in range(3)]
 
+    meta = {"runtimeId": str(uuid.uuid4())}
+
     def context(*ids, owner=bot):
         rows = [{"self": True, "id": i, "closed": False} for i in ids]
         (root / "chats.json").write_text(
-            json.dumps({"ok": True, "result": {"bot": "demo", "chats": rows}})
+            json.dumps({"ok": True, "_meta": meta, "result": {"bot": "demo", "chats": rows}})
         )
         (root / "list.json").write_text(
             json.dumps(
-                {"ok": True, "result": {"bots": [{"id": owner, "name": "demo"}]}}
+                {"ok": True, "_meta": meta, "result": {"bots": [{"id": owner, "name": "demo", "paused": False}]}}
             )
         )
 

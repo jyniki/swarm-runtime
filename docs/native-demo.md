@@ -2,6 +2,12 @@
 
 **产品流程与联调不同**：任选一端独立使用，结果回原入口。本文的三端轮换是可选互操作实验，不能代替单端完整开发验收。见 [路线图](../ROADMAP.md) 与 [Studio 设计](studio.md)。
 
+## 当前原生身份预检（Goal 与固定 Demo）
+
+在目标 Bot 的聊天上下文内执行 `swarmctl orca-mcp --bot <固定 UUID> --project demo --check`，仅检查宿主身份，不读写 Runtime 状态、不校验项目授权、不发起模型请求。不可与 `--allow-runs` 同用。成功只显示 `identity_verified` 与脱敏 `reference`；分别在 A、B、A 核对引用不同、切回一致。外部终端可用 `orca bot chats --bot <名称>` 盘点，指定查询对象不能证明调用者身份。
+
+两个入口均逐次向本机 Orca 查询当前聊天和 Bot 清单，要求两次 `_meta.runtimeId` 相同、当前聊天唯一且未关闭、Bot 名和固定 UUID 一一对应且 `paused=false`。宿主在两次查询之间重启则拒绝，当次不自动重试；完整重启后同一身份的引用保持稳定。预检不能替代真实 MCP 子进程中的双聊天冷启动；用户只说“查看进度”时应发现只读 `goal_status`，未绑定不得改调 `goal_start`。
+
 ## 本轮增量 · 2026-12-18
 
 - **Orca**：默认仍用显式代号。分支的专属启动器可选 `swarm-demo-mcp --native-bot <本机测试 Bot UUID> --orca-cli /usr/local/bin/orca`。参数只在安装时由操作者指定，不由模型填写。此模式每次工具调用都向本机 CLI 查询当前聊天，要求恰有一条未关闭的 `self=true`，并以本机 Bot 名唯一匹配预先固定的 UUID。工具不接受 `conversation`，也不向 Runtime 转发聊天文本。原生与显式绑定分属独立命名空间，不能隐式迁移。只适用于隔离单机试点，不作为跨租户鉴权。
@@ -28,7 +34,6 @@
 - 候选包的 Demo 专属 MCP 在初始化时声明只读查询规则。`demo_status` 增加中英文检索词、“查看进度”标题和只读标记；`demo_start` 仅用于明确启动。`examples/swarm-demo/ORCA-BOT.md` 是行为建议，并未替换现有 Bot 的指令。该变更改善发现信息，不保证宿主一定检索或调用工具。
 - `python3 -B integrations/orca/test_bridge.py` 验证了工具清单、无绑定查询不建 Run、重复启动复用 ID 和异会话拒绝。无绑定时不会退回启动操作。首次自然语言查询仍须在使用新构建的真实宿主中验收。
 - 真实隔离 T3 已验证 Go ACP、同线程续聊与重启；实时取消和授权拒绝分别有协议级测试。详情见 `acp.md`。临时 Multica 实例已通过 Issue 指派、重派、取消，并与 T3 和模拟 Orca 的专属 MCP 进程完成三轮轮换。三款真实应用尚未共用同一协调器完成验收。
-- `python3 -B integrations/orca/upgrade_check.py PREVIOUS_BINARY` 需传入有 Demo 会话但没有 `session_history` 表的旧构建。相同二进制被拒。数据库结构按旧版无表、升级后有表、恢复后无表验证，且各阶段只有同一个 Run。
 
 ## 早期协议测试 / 2026-12-17（历史记录）
 
