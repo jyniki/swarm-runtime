@@ -56,13 +56,199 @@ def until(predicate, seconds):
         time.sleep(0.05)
 
 
-def supervise(root, binary, env):
+class UserService:
+    """Only operate on random transient units in this drill's namespace."""
+
+    def __init__(self, root, binary, env):
+        self.root, self.binary, self.env = root, binary, env
+        self.prefix = root.name
+
+    def ctl(self, generation, *args, check=True):
+        return subprocess.run(
+            ["systemctl", "--user", *args, f"{self.prefix}-{generation}.service"],
+            capture_output=True,
+            text=True,
+            check=check,
+            timeout=6,
+        ).stdout.strip()
+
+    def start(self, owner, generation):
+        # env -i keeps any inherited user-manager configuration out of the fixture.
+        subprocess.run(
+            [
+                "systemd-run",
+                "--user",
+                "--quiet",
+                "--collect",
+                f"--unit={self.prefix}-{generation}",
+                "--service-type=exec",
+                "-p",
+                "Restart=on-failure",
+                "-p",
+                "RestartSec=1",
+                "-p",
+                "RuntimeMaxSec=90",
+                "-p",
+                "StartLimitIntervalSec=300",
+                "-p",
+                "StartLimitBurst=2",
+                "-p",
+                "TimeoutStopSec=5",
+                "-p",
+                "UMask=0077",
+                "-p",
+                f"WorkingDirectory={self.root}",
+                "/usr/bin/env",
+                "-i",
+                *(f"{k}={v}" for k, v in self.env.items()),
+                self.binary,
+                "serve",
+                owner,
+                str(generation),
+            ],
+            check=True,
+            timeout=8,
+        )
+
+    def stop(self, generation):
+        status = self.ctl(generation, "show", "-p", "LoadState", "--value", check=False)
+        if status == "not-found":
+            return
+        if status != "loaded":
+            raise RuntimeError("cannot verify transient service state")
+        self.ctl(generation, "stop")
+        until(
+            lambda: (
+                self.ctl(generation, "show", "-p", "LoadState", "--value", check=False) == "not-found"
+            ),
+            5,
+        )
+
+    def describe(self, generation):
+        properties = self.ctl(generation, "show", "-p", "InvocationID,ActiveState,NRestarts,MainPID")
+        return dict(line.split("=", 1) for line in properties.splitlines())
+
+    def exercise(self, cli, submit, rid, initial):
+        generations = []
+        usage = []
+
+        def ready():
+            try:
+                return cli("health")["instance"] == initial["instance"]
+            except subprocess.CalledProcessError:
+                return False
+
+        def rejected(*args):
+            proc = subprocess.run(
+                [self.binary, *args], env=self.env, cwd=self.root, capture_output=True, timeout=4
+            )
+            assert proc.returncode != 0 and (
+                b"already active" in proc.stderr or b"stale coordinator" in proc.stderr
+            )
+
+        def check(owner, generation, snapshot):
+            until(ready, 5)
+            status = cli("coordinator", "status")
+            assert (status["owner"], status["generation"], status["instance"]) == (
+                owner,
+                generation,
+                initial["instance"],
+            )
+            assert submit() == rid
+            restored = cli("inspect", rid)
+            assert restored == snapshot
+            generations.append(status["generation"])
+            usage.append(restored["goal"]["attempts_used"])
+            assert cli("events", rid) == events
+            assert cli("events", rid, str(events[-2]["seq"])) == events[-1:]
+
+        pending = cli("inspect", rid)
+        assert pending["state"] == "waiting" and len(pending["attempts"]) == 2
+        goal = pending["goal"]
+        assert goal["attempts_used"] == 2 and goal["budget"]["max_attempts"] == 3
+        (decision,) = goal["decisions"]
+        assert decision["status"] == "pending" and decision["task"] == "@integration"
+        events = cli("events", rid)
+        check("local", 1, pending)
+        before = self.describe(1)
+        assert (
+            before["ActiveState"] == "active" and before["NRestarts"] == "0" and before["InvocationID"]
+        )
+        rejected("coordinator", "transfer", "local", "1", "standby")
+        # The only injected failure targets the main process of our transient unit.
+        self.ctl(1, "kill", "--kill-who=main", "--signal=SIGKILL")
+
+        def restarted():
+            info = self.describe(1)
+            return (
+                info["ActiveState"] == "active"
+                and info["NRestarts"] == "1"
+                and info["MainPID"] not in ("0", before["MainPID"])
+                and info["InvocationID"] not in ("", before["InvocationID"])
+            )
+
+        until(restarted, 8)
+        check("local", 1, pending)
+        self.stop(1)
+        assert cli("coordinator", "transfer", "local", "1", "standby")["generation"] == 2
+        rejected("serve", "local", "1")
+        self.start("standby", 2)
+        check("standby", 2, pending)
+        first_cursor = events[-1]["seq"]
+
+        def approve():
+            return cli("decide", rid, decision["id"], "approve", "--key", "demo-approval")
+
+        approve()
+        done = cli("wait", rid, "8")
+        assert done["state"] == "ready" and done["goal"]["verified"] and not done["goal"]["accepted"]
+        assert done["goal"]["attempts_used"] == 3 and done["goal"]["budget"] == goal["budget"]
+        assert done["attempts"][:2] == pending["attempts"] and len(done["attempts"]) == 3
+        assert done["goal"]["decisions"][0]["status"] == "approved"
+        assert (done["goal"]["id"], done["goal"]["revision"]) == (goal["id"], goal["revision"])
+        complete = cli("inspect", rid)
+        events = cli("events", rid)
+        assert events[-1]["seq"] > first_cursor
+        self.stop(2)
+        assert cli("coordinator", "transfer", "standby", "2", "local")["generation"] == 3
+        rejected("serve", "standby", "2")
+        rejected("serve", "local", "1")
+        self.start("local", 3)
+        check("local", 3, complete)
+        approve()
+        assert cli("inspect", rid) == complete and cli("events", rid) == events
+        return dict(
+            manager="systemd --user",
+            transient=True,
+            automatic_restarts=1,
+            generations=generations,
+            active_transfer_rejected=True,
+            stale_launch_rejected=True,
+            decision_preserved=True,
+            approval_replay_suppressed=True,
+            event_cursors=[first_cursor, events[-1]["seq"]],
+            attempts_used=usage,
+            delivery_verified=True,
+            accepted=False,
+        )
+
+
+def supervise(root, binary, env, managed):
     """Detached watchdog owns only its own process, including on client failure."""
     os.setsid()
     with open(os.devnull, "r+b") as devnull:
         for fd in range(3):
             os.dup2(devnull.fileno(), fd)
+    units = UserService(root, binary, env) if managed else None
     try:
+        if units:
+            try:
+                units.start("local", 1)
+                until((root / "stop").is_file, 65)
+            finally:
+                for generation in (1, 2, 3):
+                    units.stop(generation)
+            return
         with subprocess.Popen([binary, "serve"], cwd=root, env=env) as service:
             try:
                 deadline = time.monotonic() + 50
@@ -79,14 +265,22 @@ def supervise(root, binary, env):
                 except subprocess.TimeoutExpired:
                     service.kill()
     finally:
-        shutil.rmtree(root)
+        if not units or all(
+            units.ctl(g, "show", "-p", "LoadState", "--value", check=False) == "not-found"
+            for g in (1, 2, 3)
+        ):
+            if not root.is_symlink() and root.stat().st_uid == os.getuid():
+                shutil.rmtree(root)
 
 
-def remote(tag, phase):
+def remote(tag, phase, managed, expected):
     assert re.fullmatch("[0-9a-f]{32}", tag) and sys.platform == "linux"
     os.umask(0o077)
     root = Path("/tmp") / ("swarm-continuity-" + tag)
     binary = (Path.home() / ".local/bin/swarmctl").resolve(strict=True)
+    fingerprint = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if expected and fingerprint != expected:
+        raise ValueError("unexpected installed Runtime digest")
     src = root / "demo"
     env = dict(
         HOME=str(root),
@@ -119,6 +313,8 @@ def remote(tag, phase):
                 ),
             ],
         )
+        if managed:
+            plan["policy"] = dict(autonomy="L2", budget=dict(max_attempts=3))
         return cli("submit", "-", "--key", "continuity", body=json.dumps(plan))["id"]
 
     if phase == "start":
@@ -161,7 +357,7 @@ def remote(tag, phase):
             watchdog = os.fork()
             if not watchdog:
                 try:
-                    supervise(root, binary, env)
+                    supervise(root, binary, env, managed)
                 finally:
                     os._exit(0)
 
@@ -199,17 +395,22 @@ def remote(tag, phase):
     env["SWARM_ADDR"] = session["address"]
     watchdog_fd = os.pidfd_open(session["watchdog"])
     try:
-        timeline = {
-            key: int((root / key).read_text())
-            for key in ["first_started", "submitter_exited", "second_started", "verified"]
-        }
+        stamps = ["first_started", "submitter_exited", "second_started"]
+        if not managed:
+            stamps.append("verified")
+        timeline = {key: int((root / key).read_text()) for key in stamps}
+        assert max(timeline.values()) < reconnected
         timeline["reconnected"] = reconnected
-        assert timeline["verified"] < reconnected
         health = cli("health")
         assert health["instance"] == session["instance"]
         rid = session["id"]
+        service_evidence = {}
+        if managed:
+            service_evidence = UserService(root, binary, env).exercise(cli, submit, rid, health)
+            timeline["verified"] = int((root / "verified").read_text())
+            assert timeline["verified"] > reconnected
         result = cli("inspect", rid)
-        assert result["state"] == "awaiting_review" and result["id"] == rid
+        assert result["state"] == ("ready" if managed else "awaiting_review") and result["id"] == rid
         attempts = result["attempts"]
         assert [(a["kind"], a["task"]) for a in attempts] == [
             ("worker", "first"),
@@ -226,6 +427,8 @@ def remote(tag, phase):
         assert not run("git", "status", "--porcelain")
         return dict(
             run_id=rid,
+            installed_sha256=fingerprint,
+            service=service_evidence,
             version=health["version"],
             protocol=health["protocol"],
             timeline_ns=timeline,
@@ -249,14 +452,26 @@ def remote(tag, phase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Existing, verified SSH alias")
+    parser.add_argument(
+        "--managed",
+        action="store_true",
+        help="Exercise transient systemd user units, crash restart and two fenced handoffs",
+    )
+    parser.add_argument(
+        "--peer-sha256", help="Pin the installed Linux executable (required with --managed)"
+    )
     args = parser.parse_args()
+    if (args.managed or args.peer_sha256 is not None) and not re.fullmatch(
+        "[0-9a-f]{64}", args.peer_sha256 or ""
+    ):
+        parser.error("expected --peer-sha256 with verified lowercase SHA-256")
     if not __debug__ or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.host):
         parser.error("Require Python assertions and one SSH alias")
     tag = secrets.token_hex(16)
     source = Path(__file__).read_text()
 
     def visit(phase):
-        script = f"DRILL = {tag!r}, {phase!r}\n" + source
+        script = f"DRILL = {tag!r}, {phase!r}, {args.managed!r}, {args.peer_sha256!r}\n" + source
         return json.loads(
             subprocess.check_output(
                 [
@@ -295,12 +510,16 @@ def main():
     assert t["first_started"] < t["ready"] < t["submitter_exited"] < t["second_started"] < t["verified"]
     # Bound ready -> local disconnect by the *whole* first SSH invocation.
     # Compare durations only, not absolute clock values on two different hosts.
-    assert closed - start < t["second_started"] - t["ready"] < t["verified"] - t["ready"] < offline
+    assert closed - start < t["second_started"] - t["ready"] < offline
+    if not args.managed:
+        assert t["verified"] - t["ready"] < offline
     report.update(
         first_session_ns=closed - start,
         client_absent_ns=offline,
         host=args.host,
-        scenario="temporary Linux coordinator, two independent SSH sessions, fixed actions",
+        scenario="systemd: offline workers, crash at approval, fenced handoff and return"
+        if args.managed
+        else "temporary Linux coordinator, two independent SSH sessions, fixed actions",
     )
     print(json.dumps(report, indent=2))
 

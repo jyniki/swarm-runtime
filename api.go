@@ -43,7 +43,7 @@ func (en *Engine) api(token string) http.Handler {
 		en.mu.Lock()
 		workers, running := len(en.live), !en.stop
 		en.mu.Unlock()
-		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": instanceFor(token), "capabilities": adminCaps})
+		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": instanceFor(token), "capabilities": adminCaps, "coordinator": en.coordinator})
 	})
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request

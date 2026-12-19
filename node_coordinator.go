@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,16 +20,39 @@ type coordinatorOwner struct {
 	Generation uint64 `json:"generation"`
 }
 
+// coordinatorBoot is the public identity of one service lifetime. A restart
+// changes BootID; only an explicit handoff changes the durable generation.
+type coordinatorBoot struct {
+	Owner      string `json:"owner"`
+	Generation uint64 `json:"generation"`
+	BootID     string `json:"boot_id"`
+}
+
+type coordinatorClaim struct {
+	owner coordinatorOwner
+	lock  *os.File
+}
+
+func (claim *coordinatorClaim) release() { claim.lock.Close() }
+
 func ownerPath() string { return filepath.Join(home(), "coordinator.json") }
 func ownerFor(c Config) (coordinatorOwner, error) {
+	f, err := os.Open(ownerPath())
+	if err != nil {
+		return coordinatorOwner{}, errors.New("missing or invalid coordinator identity")
+	}
+	defer f.Close()
+	return readOwner(c, f)
+}
+func readOwner(c Config, f *os.File) (coordinatorOwner, error) {
 	var current coordinatorOwner
-	raw, err := os.ReadFile(ownerPath())
+	raw, err := io.ReadAll(f)
 	if err != nil || decode(raw, &current) != nil || current.Protocol != Protocol || current.Instance != c.Instance || !safeID.MatchString(current.Owner) || current.Generation == 0 {
 		return current, errors.New("missing or invalid coordinator identity")
 	}
 	return current, nil
 }
-func claimOwner(c Config, args []string) (func(), error) {
+func claimOwner(c Config, args []string) (*coordinatorClaim, error) {
 	// Hold this lock before reading the generation through the entire lifetime
 	// of serve(). A stale launch cannot pass the check then wait for a transfer.
 	f, err := os.Open(ownerPath())
@@ -45,7 +69,7 @@ func claimOwner(c Config, args []string) (func(), error) {
 		f.Close()
 		return nil, errors.New("coordinator ownership changed")
 	}
-	current, err := ownerFor(c)
+	current, err := readOwner(c, f)
 	if err != nil {
 		f.Close()
 		return nil, err
@@ -61,7 +85,7 @@ func claimOwner(c Config, args []string) (func(), error) {
 		f.Close()
 		return nil, errors.New("stale coordinator owner or generation")
 	}
-	return func() { f.Close() }, nil
+	return &coordinatorClaim{owner: current, lock: f}, nil
 }
 func coordinatorCLI(ctx context.Context, c Config, args []string) error {
 	if len(args) == 1 && args[0] == "status" {
@@ -75,11 +99,11 @@ func coordinatorCLI(ctx context.Context, c Config, args []string) error {
 	if len(args) != 4 || args[0] != "transfer" || !safeID.MatchString(args[3]) || args[3] == args[1] {
 		return errors.New("usage: coordinator transfer OWNER GENERATION NEW_OWNER")
 	}
-	release, err := claimOwner(c, args[1:3])
+	claim, err := claimOwner(c, args[1:3])
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer claim.release()
 	// Reuse the daemon writer lock and the original ledger, including budget and
 	// idempotency receipts. Never authorize a takeover of an unresolved action.
 	s, err := openStore()
@@ -111,6 +135,9 @@ func coordinatorCLI(ctx context.Context, c Config, args []string) error {
 	current, err := ownerFor(c)
 	if err != nil {
 		return err
+	}
+	if current != claim.owner {
+		return errors.New("coordinator ownership changed")
 	}
 	if current.Generation == ^uint64(0) {
 		return errors.New("generation exhausted")

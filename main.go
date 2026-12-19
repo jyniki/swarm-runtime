@@ -105,7 +105,7 @@ func initConfig(args []string) error {
 	fmt.Println(cfg)
 	return nil
 }
-func serve(ctx context.Context, c Config) error {
+func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 	tok, e := os.ReadFile(tokenFile())
 	if e != nil {
 		return e
@@ -124,6 +124,7 @@ func serve(ctx context.Context, c Config) error {
 		return e
 	}
 	defer en.store.close()
+	en.coordinator = coordinatorBoot{Owner: owner.Owner, Generation: owner.Generation, BootID: uid()}
 	sub, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
@@ -225,12 +226,12 @@ func runCLI(ctx context.Context, args []string) error {
 		case "coordinator":
 			return coordinatorCLI(ctx, c, args)
 		case "serve":
-			release, err := claimOwner(c, args)
+			claim, err := claimOwner(c, args)
 			if err != nil {
 				return err
 			}
-			defer release()
-			return serve(ctx, c)
+			defer claim.release()
+			return serve(ctx, c, claim.owner)
 		case "doctor", "route-check":
 			data := doctor(ctx, c)
 			printJSON(data)

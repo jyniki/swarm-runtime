@@ -9,7 +9,7 @@ import (
 func TestCoordinatorFencesAndPreservesLedger(t *testing.T) {
 	c, _ := fixture(t)
 	must(t, atomicFile(ownerPath(), jsonBytes(coordinatorOwner{Protocol, c.Instance, "local", 1})))
-	release, err := claimOwner(c, nil)
+	claim, err := claimOwner(c, nil)
 	must(t, err)
 	if _, err := claimOwner(c, nil); err == nil {
 		t.Fatal("double ownership")
@@ -20,7 +20,7 @@ func TestCoordinatorFencesAndPreservesLedger(t *testing.T) {
 	if err := transfer("local", "1", "standby"); err == nil {
 		t.Fatal("transferred active lease")
 	}
-	release()
+	claim.release()
 	en, err := engine(c)
 	must(t, err)
 	q := makeRun(task("read", "noop"))
@@ -47,7 +47,7 @@ func TestCoordinatorFencesAndPreservesLedger(t *testing.T) {
 	if err := transfer("local", "1", "other"); err == nil {
 		t.Fatal("stale handoff replayed")
 	}
-	release, err = claimOwner(c, []string{"standby", "2"})
+	claim, err = claimOwner(c, []string{"standby", "2"})
 	must(t, err)
 	en, err = engine(c)
 	must(t, err)
@@ -57,14 +57,14 @@ func TestCoordinatorFencesAndPreservesLedger(t *testing.T) {
 		t.Fatal("ledger lost on handoff")
 	}
 	en.store.close()
-	release()
+	claim.release()
 	must(t, transfer("standby", "2", "local"))
 	if _, err := claimOwner(c, nil); err == nil {
 		t.Fatal("stale local generation accepted")
 	}
-	release, err = claimOwner(c, []string{"local", "3"})
+	claim, err = claimOwner(c, []string{"local", "3"})
 	must(t, err)
-	release()
+	claim.release()
 }
 
 func TestUnknownPushConfirmedOnlyByExactRef(t *testing.T) {

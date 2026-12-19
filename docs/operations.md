@@ -6,7 +6,7 @@
 
 |方法和路径|语义|
 |---|---|
-|GET /v1/health|版本、活动作业数|
+|GET /v1/health|版本、实例、能力、`coordinator`；管理员另见活动作业数|
 |POST /v1/runs|见 `examples/request.json`。不传 tasks 自动规划|
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
@@ -20,6 +20,8 @@ MCP `swarm_events` 的 `after` 使用十进制字符串，返回结构仍是数�
 MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 tools/list。客户端配置见 `examples/mcp.json`，GUI PATH 不完整时使用绝对路径。工具包含 run、list、inspect、events、artifacts、message、pause、resume、cancel、select、retry、bind，均以 `swarm_` 开头。MCP 未开放任意 shell、任意路径加载、人工核销和批准。
 
 ## 受限工作台
+
+当前 `swarm/2` 的管理端与受限端健康响应包含同一 `coordinator`，例如 `{"owner":"local","generation":1,"boot_id":"0123456789abcdef01234567"}`。`owner` 为启动标识，不是主机名；`generation` 是持久化的正整数代次。服务持锁读取身份，`boot_id` 每次启动重新生成，不用于授权。客户端比较同一实例：同标识、同代次、更换启动 ID 表示重启；更高代次和新启动 ID 表示交接。Studio 缺字段、代次回退、同代换主或升代沿用同一启动 ID 时拒绝连接。仅记录本次工作区存活期间的观测值，跨进程的单写者保障由 Runtime 提供。旧二进制即使显示相同版本字符串，缺少字段也不能接入新 Studio。见[恢复演练](dual-node.md)。
 
 各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
 

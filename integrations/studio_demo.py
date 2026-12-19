@@ -38,7 +38,7 @@ print('3 checks passed')
 '''
 
 @contextmanager
-def demo(exe, control=True, *, configure=None):
+def demo_instance(exe, control=True, *, configure=None):
     with tempfile.TemporaryDirectory(prefix='swarm-studio-') as tmp:
         root=Path(tmp).resolve(); repo=root/'demo'; repo.mkdir(); state=root/'state'
         with socket.socket() as sock:
@@ -68,6 +68,12 @@ Path({file!r}).write_text({PROGRAMS[file]!r})'''
         path.write_text(json.dumps(cfg))
         run(exe,'studio','grant','demo',*(['--control'] if control else []))
         if configure:configure(state,repo,run)
+        yield state,repo,run,env
+
+
+@contextmanager
+def demo(exe, control=True, *, configure=None):
+    with demo_instance(exe,control,configure=configure) as (state,repo,run,env):
         p=subprocess.Popen([exe,'serve'],env=env,cwd=repo)
         try:
             for _ in range(100):

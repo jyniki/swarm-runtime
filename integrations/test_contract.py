@@ -3,9 +3,12 @@
 import hashlib
 import http.client
 import json
+import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from fixture import binary, fixture_env
@@ -85,6 +88,63 @@ def check_install(exe):
     )
 
 
+def check_coordinator(exe):
+    with tempfile.TemporaryDirectory(prefix="swarm-coordinator-") as tmp:
+        root = Path(tmp).resolve()
+        state = root / "state"
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            env = fixture_env(root, state, sock.getsockname()[1])
+
+        def run(*args, check=True):
+            return subprocess.run(
+                [exe, *args], cwd=root, env=env, capture_output=True, timeout=5, check=check
+            )
+
+        run("init")
+        checkpoint = state / "coordinator.json"
+        instance = json.loads(checkpoint.read_bytes())["instance"]
+
+        def boot(owner, generation):
+            proc = subprocess.Popen([exe, "serve", owner, str(generation)], cwd=root, env=env)
+            try:
+                for _ in range(100):
+                    assert proc.poll() is None
+                    reply = run("health", check=False)
+                    if reply.returncode == 0:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError("coordinator did not start")
+                health = json.loads(reply.stdout)
+                assert health["instance"] == instance
+                identity = health["coordinator"]
+                assert identity["owner"] == owner and identity["generation"] == generation
+                assert re.fullmatch(r"[0-9a-f]{24}", identity["boot_id"])
+                # Only test state is touched. Health must never advertise a future
+                # owner from disk while the current process holds the service lock.
+                original = checkpoint.read_bytes()
+                try:
+                    future = dict(json.loads(original), owner="future", generation=generation + 1)
+                    checkpoint.write_text(json.dumps(future))
+                    assert json.loads(run("health").stdout)["coordinator"] == identity
+                finally:
+                    checkpoint.write_bytes(original)
+                return identity["boot_id"]
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+        first = boot("local", 1)
+        restarted = boot("local", 1)
+        run("coordinator", "transfer", "local", "1", "standby")
+        stale = run("serve", "local", "1", check=False)
+        assert stale.returncode != 0 and b"stale coordinator" in stale.stderr
+        transferred = boot("standby", 2)
+        assert len({first, restarted, transferred}) == 3
+    print("PASS: locked boot identity, same-generation restart, handoff and stale launch refusal")
+
+
 def check_client(exe, control):
     def configure(state, repo, run):
         root = state.parent
@@ -145,7 +205,11 @@ def check_client(exe, control):
             finally:
                 conn.close()
 
-        caps = api("health")["capabilities"]
+        health = api("health")
+        coordinator = health["coordinator"]
+        assert set(coordinator) == {"owner", "generation", "boot_id"}
+        assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
+        caps = health["capabilities"]
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps
@@ -322,6 +386,7 @@ def check_cli(exe):
 if __name__ == "__main__":
     exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
     check_install(exe)
+    check_coordinator(exe)
     check_cli(exe)
     check_client(exe, False)
     check_client(exe, True)

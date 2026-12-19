@@ -21,6 +21,8 @@ type slot struct {
 	cancel          context.CancelFunc
 }
 type Engine struct {
+	coordinator coordinatorBoot // fixed before serving any request
+
 	mu         sync.Mutex
 	store      *Store
 	c          Config
