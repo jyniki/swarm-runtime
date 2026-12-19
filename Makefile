@@ -29,6 +29,7 @@ acceptance: verify build
 	python3 -B integrations/test_peer_pin.py
 	python3 -B integrations/test_contract.py bin/swarmctl
 	python3 -B integrations/test_workbench.py bin/swarmctl
+	python3 -B integrations/multica/test_receipts.py
 	python3 -B integrations/smoke.py bin/swarmctl
 	python3 -B integrations/orca/test_bridge.py
 	python3 -B integrations/fault_injection.py bin/swarmctl

@@ -1,0 +1,69 @@
+"""Loopback-only receipt history probes. Run with python3 -B from this file."""
+
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+from profile import previous_receipt
+
+
+class History(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if (self.path != '/api/issues/demo/comments'
+                or self.headers.get('X-Workspace-ID') != 'lab'
+                or self.headers.get('Authorization') != 'Bearer mat_fixture'):
+            self.send_error(403)
+            return
+        status, headers, body = self.server.response
+        self.send_response(status)
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class ReceiptTest(unittest.TestCase):
+    def setUp(self):
+        self.host = ThreadingHTTPServer(('127.0.0.1', 0), History)
+        self.addCleanup(self.host.server_close)
+        Thread(target=self.host.serve_forever, args=(.02,), daemon=True).start()
+        self.addCleanup(self.host.shutdown)
+        self.cfg = dict(server=f'http://127.0.0.1:{self.host.server_port}', workspace='lab', agent='agent')
+        self.old = dict(issue_id='demo', author_type='agent', author_id='agent',
+                        source_task_id='original', content='verified result',
+                        created_at=(datetime.now(timezone.utc) - timedelta(days=8)).isoformat())
+
+    def lookup(self, rows, headers=None, status=200):
+        self.host.response = status, headers or {}, json.dumps(rows).encode()
+        with patch.dict(os.environ, MULTICA_TOKEN='mat_fixture'):
+            return previous_receipt(self.cfg, 'demo', self.old['content'])
+
+    def test_expired_server_key_still_reuses_original_agent_receipt(self):
+        copied = dict(self.old, author_type='member', author_id='member')
+        self.assertEqual(self.lookup([copied, self.old]), self.old)
+        self.assertIsNone(self.lookup([copied]))
+        self.assertIsNone(self.lookup([]))
+
+    def test_ambiguous_or_incomplete_history_stops_the_write(self):
+        for fields in ({'X-Comments-Truncated': 'true'}, {'X-Multica-Next-Before': 'cursor'},
+                       {'X-Multica-Next-Before-Id': 'cursor'}, {'Content-Length': '12'}):
+            with self.subTest(fields=fields), self.assertRaises(SystemExit):
+                self.lookup([], fields)
+        for rows in (None, {}, [None], [self.old, self.old], [dict(self.old, issue_id='other')],
+                     [dict(self.old, source_task_id=None)], [dict(self.old, content_truncated=True)],
+                     [dict(self.old, content='', deleted_at='yesterday')]):
+            with self.subTest(rows=rows), self.assertRaises(SystemExit):
+                self.lookup(rows)
+        with self.assertRaises(SystemExit):
+            self.lookup([], status=401)
+
+
+if __name__ == '__main__':
+    unittest.main()

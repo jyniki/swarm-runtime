@@ -58,6 +58,8 @@ jobs:
         run: python3 -B integrations/test_contract.py bin/swarmctl
       - name: Read-only native session lookup
         run: python3 -B integrations/test_workbench.py bin/swarmctl
+      - name: Verify Multica history completeness before writing receipts
+        run: python3 -B integrations/multica/test_receipts.py
       - name: Abrupt shutdown, deduplication and evidence protection
         run: python3 -B integrations/fault_injection.py bin/swarmctl
       - name: Offline commander handoff and failure recovery

@@ -101,6 +101,51 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
                 verified=True, delivery_hash=delivery["hash"], location=location)
 
 
+def previous_receipt(cfg, issue, receipt):
+    # The CLI's --full disables folding but drops X-Comments-Truncated, even
+    # when a whole thread was omitted. Never infer completeness from length.
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:([0-9]+)", cfg["server"])
+    if not match or not 0 < int(match[1]) <= 65535:
+        raise SystemExit("expected local Multica instance")
+    conn = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=7)
+    try:
+        conn.request("GET", f"/api/issues/{issue}/comments", headers={
+            "Authorization": "Bearer " + os.environ["MULTICA_TOKEN"],
+            "X-Workspace-ID": cfg["workspace"],
+        })
+        reply = conn.getresponse()
+        if reply.status != 200 or any(reply.getheader(h) is not None for h in (
+            "X-Comments-Truncated", "X-Multica-Next-Before", "X-Multica-Next-Before-Id"
+        )):
+            raise SystemExit("incomplete Multica comment history")
+        limit = 4 << 20
+        raw = reply.read(limit + 1)
+        if len(raw) > limit or (reply.length is not None and reply.length != 0):
+            raise SystemExit("incomplete Multica comment history")
+        rows = json.loads(raw)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise SystemExit("unavailable Multica comment history") from None
+    finally:
+        conn.close()
+    if not isinstance(rows, list):
+        raise SystemExit("invalid Multica comment history")
+    prior = None
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("issue_id") != issue
+                or not isinstance(row.get("content"), str) or not row.get("author_type")
+                or not row.get("author_id") or row.get("content_truncated") or row.get("folded_count")):
+            raise SystemExit("invalid Multica comment history")
+        if row["author_type"] != "agent" or row["author_id"] != cfg["agent"]:
+            continue
+        if row.get("deleted_at"):
+            raise SystemExit("deleted Multica agent comment; receipt uncertain")
+        if row["content"] == receipt:
+            if prior is not None or not row.get("source_task_id"):
+                raise SystemExit("ambiguous Multica receipt")
+            prior = row
+    return prior
+
+
 def main():
     if sys.argv[1:] in (["version"], ["--version"], ["-v"]):
         print("Swarm Demo 1.1.0-rc.1")
@@ -338,18 +383,10 @@ def main():
         # A fresh Multica retry has a different task ID. Scope the server's
         # idempotency key to the logical Swarm result, not the delivery.
         key = hashlib.sha256(f"{sid}:{receipt}".encode()).hexdigest()
-        saved = None
-        if approval:
-            # Check the native author too: a copied receipt from another
-            # member is not proof of a previous write by this profile.
-            prior = [row for row in mc("comment", "list", issue, "--full")
-                     if row.get("author_type") == "agent" and row.get("author_id") == agent
-                     and row.get("content") == receipt]
-            if len(prior) > 1:
-                raise SystemExit("multiple agent receipts for the same result")
-            if prior:
-                saved = prior[0]
+        saved = previous_receipt(cfg, issue, receipt)
         if saved is None:
+            if check_binding().get("trigger_comment_id") or stopped:
+                raise SystemExit("task no longer eligible for receipt")
             saved = mc(
                 "comment", "add", issue, "--idempotency-key", key, "--content", receipt
             )
