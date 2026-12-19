@@ -2,14 +2,15 @@
 
 ## SW-012 / 013 / 022 · Go 节点
 
-仅在已授权测试节点运行，使用两端自建的临时 Demo。需要 Git、Python 3.10+、已验证主机密钥的非交互 SSH、两端同版 Go Runtime；远端预装 `~/.local/bin/swarmctl`，按获批安装记录提供其 SHA-256。脚本不安装包、不传凭据、不读写业务项目、不注册常驻服务。默认 CI 不调用这些双机脚本。
+仅在已授权测试节点运行，使用两端自建的临时 Demo。需要 Git、Python 3.10+、已验证主机密钥的非交互 SSH、两端同版 Go Runtime；远端预装 `~/.local/bin/swarmctl` 或 `~/.local/opt/swarm/<commit>/swarmctl`，按获批安装记录提供其 SHA-256。脚本不安装包、不传凭据、不读写业务项目、不注册常驻服务。默认 CI 不调用这些双机脚本。
 
 ```sh
 make build
 python3 -B integrations/dual_node.py --host rt_dev --peer-sha256 "$PEER_SHA256"
-python3 -B integrations/dual_node.py --host rt_dev --peer-sha256 "$PEER_SHA256" --git --models
+python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --git --models
 ```
 
+- 使用 `--release` 时只接受指定安装目录，拒绝软链和摘要漂移，不回退默认入口。Linux 初始化、探测、执行及读取回执分别打开程序、校验 SHA-256 并从同一文件描述符执行。未指定版本时仍须校验默认安装的摘要；两条示例按对应二进制分别取值。
 - 默认只跑固定只读动作。两端独立生成相同 Git 基线，核验来源、完整 SHA、版本和挑战。错来源与未知 SHA 在执行前拒绝。`swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]` 可独立预检。`--models` 核对双组策略指纹，本身不发生成请求。
 - `--git` 在此次 Linux 临时目录创建专用裸仓库。远端 Worker 仅创建 `refs/swarm/candidates/<attempt>`，本机经 SSH Git 取回，检查提交、唯一父提交、补丁摘要、文件清单及范围，再集成到 Worktree。只清理本次 Demo 的引用并校验旧值；真实通道不自动清理。新代码拒绝多个推送地址和执行期间目的地漂移，不随推标签。两端都更新后才能将发送侧限制计入跨机验收。
 - 固定故障样本在远端写完回执后断开专属 SSH 子进程。Run 阻塞、原尝试状态未知；同键重投不新增 Run，禁止直接重试，`recover` 用原尝试取回结果。固定动作日志、回执数、临时 Worktree 和双方清理独立核对。
@@ -17,9 +18,23 @@ python3 -B integrations/dual_node.py --host rt_dev --peer-sha256 "$PEER_SHA256" 
 
 2026-12-19：`rt_dev` 已安装 Linux Go 版 `12f8c04`，与开发中的 macOS 版均为 `2.0.0-dev` / `swarm/2`，构建不同。真实混合 CLI `bf1100d9bbb42bf1f3641787` 和 Studio 桥 `08f69a7d5ee106bed0ff3801` 分别通过。Studio 首次样本阻塞，未确定原因，独立重跑通过。实际生效推理强度未观测，不由发送值推断。
 
+同日补验：双端 `69fed1e`，指定安装路径，固定动作 Git 合成样本 `a40f55d3d5a493905499c8fa` 两个 Worker、一次集成；独立故障 `408bf961cbaf2081db2b1355` 恢复原尝试，未重复执行。错误来源、未知 SHA 均拒绝；双方清理通过。该轮仅预检模型策略。
+
 ## SW-014 · 客户端离线边界
 
 `python3 -B integrations/remote_continuity.py --host rt_dev` 使用临时 Linux 协调器与固定动作。第一条专用 SSH 会话退出后才允许第二个依赖任务启动；第二条会话复核同实例、交付、重复请求与回收。按远端单调时钟比对时间，不切断系统网络或改动电源。样本 `5085aa54312a019d6bf66100` 在客户端离开约 8 秒期间完成后续调度与验证，重连仍为原 3 次尝试。无模型请求。常驻 Demo 见下文；网络分区与跨机迁主另验。
+
+### SW-014 · 非登录用户服务与真实模型
+
+```sh
+python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --node-version v26.15.0
+```
+
+依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、用户目录下的 Magpie、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、双组策略、服务身份与空列表，不请求生成。若具备真实调用授权，再追加 `--execute`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
+
+首条 SSH 会话记录远端游标和时间后关闭，客户端等待 54 秒再连接。以首会话总耗时为保守下界、客户端断开时长为上界，对比远端相对于提交记录的时间差，不直接比较两台机器的绝对时间。检查两名 Worker 的执行区间重叠、最后尝试在窗口内结束、首次重连为 `ready`，再验证同键重放、受保护测试、暂存差异摘要、原检出和清理。依赖远端系统时钟在测试中没有跳变。
+
+2026-12-19：`69fed1e` 样本 `240b0ed2d02863300939e36d`，游标 2 → 11。断连期间两个 Jcode Worker 启动、一次集成、Codex 评审结束；首次重连已验证，未人工验收。六次请求分别归属规划、两个 Worker 和评审，双组出口与返回模型相符；Worker 出口分别为 high、low，分类建议与生效档位未知。该样本验证临时服务真实执行，不能替代持久服务长期运行、主机重启或分区接管验收。
 
 ### SW-014 / 020 · 系统服务异常重启与交接
 
