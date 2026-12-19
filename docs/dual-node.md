@@ -40,6 +40,19 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 2026-12-19：`69fed1e` 样本 `240b0ed2d02863300939e36d`，游标 2 → 11。断连期间两个 Jcode Worker 启动、一次集成、Codex 评审结束；首次重连已验证，未人工验收。六次请求分别归属规划、两个 Worker 和评审，双组出口与返回模型相符；Worker 出口分别为 high、low，分类建议与生效档位未知。该样本验证临时服务真实执行，不能替代持久服务长期运行、主机重启或分区接管验收。
 
+### SW-014 / 032 · 独立 24 小时常驻观察
+
+仅在授权的 Linux 用户级 systemd 节点、短测达标后运行。`--start` 创建一个独立临时单元，记下其 32 位 ID。启动响应丢失时用同一 ID 查询，禁止自动重开。`--status` 只读，只有 `state=passed` 和 `cleanup=true` 才能作为完成证据。
+
+```sh
+python3 -B integrations/managed_soak.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --start
+python3 -B integrations/managed_soak.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --status "$SOAK_ID"
+```
+
+固定同一已安装程序摘要，回环临时端口和独立状态。合成 L2 任务在集成审批点执行受控重启，复核同实例不同启动、决策与事件、同键重投、尝试预算 2 → 2 → 3。完成后连续观察 24 小时，每分钟核对健康、启动身份及原 Run；采样间隔超过 100 秒或墙钟与单调计时相差超过 5 秒即未通过。期末重放原审批和提交键，复核事件、交付与零模型调用。服务硬上限为 24 小时加 5 分钟；正常退出自动回收状态与工作树，仅在 `/tmp/swarm-soak-<ID>/report.json` 留摘要，应及时取证。异常中断或摘要丢失不视为成功。此项不验证主机重启、持续推理或跨机接管。
+
+`python3 -B integrations/test_managed_soak.py bin/swarmctl` 在本机模拟一天采样、间断拒绝和短时运行，不能替代远端 24 小时记录。
+
 ### SW-014 / 020 · 系统服务异常重启与交接
 
 ```sh
