@@ -122,7 +122,38 @@ def check_recovery(cli, root, submit, sha):
     return r
 
 
-def check_delivery(cli, git, remote_script, root, sha, live, studio, env):
+def attempt_summary(a):
+    # No prompt, error text, stderr, patch or model output in the gate report.
+    item = {k: a.get(k) for k in ("id", "task", "kind", "node", "status", "failure_class")}
+    result = a.get("result") or {}
+    for key in ("git_ref", "commit", "jcode_diagnostic"):
+        if key in result:
+            item[key] = result[key]
+    return item
+
+
+def verify_live(row, report, policy):
+    attempts = row["attempts"]
+    assert sorted(a["kind"] for a in attempts) == ["integration", "plan", "review", "worker", "worker"]
+    assert all(a["status"] == "done" and not a.get("reused_from") for a in attempts)
+    assert report["run_id"] == row["id"] and report["configured_checks_passed"]
+    assert row["goal"]["verified"] and row["revision"] == 1
+    expected = {
+        i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
+        for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
+    }
+    calls = report["calls"]
+    assert {c["attempt_index"] for c in calls} == set(expected)
+    for c in calls:
+        role, node = expected[c["attempt_index"]]
+        assert (c["kind"], c["node"]) == (role, node)
+        assert c["http_status"] == 200 and c["policy_fingerprint"] == policy["policy_fingerprint"]
+        assert c["requested_model"] == policy[role]["group"]
+        assert c["sent_model"] == policy[role]["expected_model"]
+        assert c["served_model"] == c["sent_model"].split("/")[-1]
+
+
+def check_delivery(cli, git, remote_script, root, sha, live, studio, env, evidence, normal_only):
     def submit(key, tasks, checks):
         body = dict(
             project="demo",
@@ -200,7 +231,7 @@ assert not hub('for-each-ref')
         return dict(id=name, node="peer", action="write", write=["peer.txt"], goal="write peer.txt")
 
     result = {}
-    if not studio:
+    if not studio and not normal_only:
         local = dict(
             id="mac", node="local", action="localwrite", write=["local.txt"], goal="write local.txt"
         )
@@ -234,7 +265,7 @@ assert not hub('for-each-ref')
                 "--mode",
                 "hybrid",
                 "--key",
-                "live-once",
+                "live-" + secrets.token_hex(12),
                 "--checks",
                 "model",
                 "--scope",
@@ -250,61 +281,41 @@ assert not hub('for-each-ref')
             if row["state"] in ("ready", "blocked", "cancelled", "waiting", "paused"):
                 break
             time.sleep(0.5)
-        if row["state"] != "ready" or (studio and bridge.returncode):
-            failure = dict(
-                run=rid,
-                state=row["state"],
-                reason=row.get("reason", "")[:160],
-                attempts=[
-                    {k: a.get(k) for k in ("kind", "node", "status", "failure_class")}
-                    for a in row["attempts"]
-                ],
-            )
-            if not any(a["status"] == "running" for a in row["attempts"]):
-                failure["calls"] = cli("evidence", rid)["calls"]
-            print(json.dumps(failure, indent=2), flush=True)
-            raise RuntimeError(
-                (
-                    rid,
-                    row["state"],
-                    row.get("reason", "")[:120],
-                    [
-                        (a["kind"], a["node"], a["status"], a.get("error", "")[:160])
-                        for a in row["attempts"]
-                    ],
-                )
-            )
+        evidence["observed"] = dict(
+            run=rid, state=row["state"], attempts=[attempt_summary(a) for a in row["attempts"]]
+        )
+        report = None
+        if not any(a["status"] == "running" for a in row["attempts"]):
+            report = cli("evidence", rid)
+            evidence["observed"]["calls"] = report["calls"]
+        if report is None or row["state"] != "ready" or (studio and bridge.returncode):
+            raise RuntimeError(("hybrid delivery incomplete", rid, row["state"]))
         if studio:
             assert row["goal"]["accepted"] and row["request"]["source"] == "studio"
         workers = [a for a in row["attempts"] if a["kind"] == "worker"]
         assert len(row["attempts"]) == 5 and max(a["started"] for a in workers) < min(
             a["ended"] for a in workers
         )
-        report = cli("evidence", rid)
-        assert report["configured_checks_passed"]
-        policy = cli("route-check")["routing"]
+        verify_live(row, report, cli("route-check")["routing"])
         calls = report["calls"]
-        assert {c["served_model"] for c in calls} == {"gpt-6.3-astra", "deepseek-flash"}
-        assert all(
-            c["http_status"] == 200
-            and c["policy_fingerprint"] == policy["policy_fingerprint"]
-            and c["sent_model"] == policy[c["kind"]]["expected_model"]
-            and c["requested_model"] == policy[c["kind"]]["group"]
-            for c in calls
-        )
         assert all(a["result"].get("routes") for a in workers)
         work = Path(row["delivery"])
+        assert (work / "verify.py").read_text() == VERIFY
         assert (
             subprocess.check_output(
                 [sys.executable, "-B", work / "verify.py"], text=True, cwd=work
             ).strip()
             == "verified"
         )
+        assert git("-C", str(work), "diff", "--cached", "--name-only", sha).splitlines() == [
+            "intervals.py", "serialize.py"
+        ]
         result["live"] = dict(
             inspect(row, ["local", "peer"]),
             parallel=True,
             checks_replayed=True,
             nodes=[a["node"] for a in workers],
+            attempts=evidence["observed"]["attempts"],
             calls=calls,
         )
     return result
@@ -338,7 +349,10 @@ def main():
     parser.add_argument(
         "--studio-dir", type=Path, help="Use the Studio test bridge as the only live client"
     )
+    parser.add_argument("--normal-only", action="store_true", help="Only the single live CLI Run")
     args = parser.parse_args()
+    if args.normal_only and (not args.live or args.studio_dir):
+        parser.error("--normal-only requires CLI --live")
     if args.studio_dir and not args.live:
         parser.error("--studio-dir requires --live")
     if args.live and not (args.git and args.models):
@@ -379,7 +393,8 @@ def main():
         return subprocess.check_output(ssh_args, input=header + source, text=True, timeout=25).strip()
 
     installed = False
-    evidence = {}
+    evidence = {"passed": False}
+    root = None
     try:
         remote_script("root.mkdir(mode=0o700)\n(root/'marker').write_text(root.name)\n")
         installed = True
@@ -566,6 +581,20 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     "protocol": health["protocol"],
                     "version": health["version"],
                 }
+                if args.normal_only:
+                    evidence["local_tools"] = {
+                        key: subprocess.check_output([key,"--version"], env=env, cwd=root, timeout=8,
+                                                     text=True).strip().splitlines()[0][:96]
+                        for key in ("codex", "jcode", "magpie", "git")
+                    }
+                    evidence["peer_tools"] = json.loads(remote_script("""
+import os, json, subprocess
+home = Path.home()
+env = dict(HOME=str(home), PATH=str(home/'.local/bin')+':/usr/bin:/bin')
+print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=True,
+                                             timeout=8).strip().splitlines()[0][:96]
+                  for k in ('jcode','magpie','git')}))
+"""))
                 if args.models:
                     policy = cli("route-check")["routing"]
                     assert health["model_policy"] == policy["policy_fingerprint"]
@@ -574,10 +603,10 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                 cli("nodes", "check", "peer", "demo", expect=1)
                 git("remote", "set-url", "origin", "https://example.invalid/swarm/demo.git")
                 evidence["wrong_origin"] = "rejected"
-                if args.studio_dir:
-                    evidence["entry"] = "studio-bridge"
+                if args.studio_dir or args.normal_only:
+                    evidence["entry"] = "studio-bridge" if args.studio_dir else "cli"
                     evidence["delivery"] = check_delivery(
-                        cli, git, remote_script, root, sha, args.live, args.studio_dir, env
+                        cli, git, remote_script, root, sha, args.live, args.studio_dir, env, evidence, args.normal_only
                     )
                 else:
                     share = submit("parity", ("local", "local"), ("peer", "peer"))
@@ -589,7 +618,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     evidence["parity"] = "matched"
                     if args.git:
                         evidence["delivery"] = check_delivery(
-                            cli, git, remote_script, root, sha, args.live, args.studio_dir, env
+                            cli, git, remote_script, root, sha, args.live, args.studio_dir, env, evidence, args.normal_only
                         )
                     else:
                         check_recovery(cli, root, lambda: submit("lost", ("lost", "peer")), sha)
@@ -617,7 +646,9 @@ print(json.dumps(dict(calls=log.read_text().splitlines() if log.exists() else []
                       receipts=sum((x/'receipt.json').is_file() for x in jobs))))
 """)
                 )
-                n = 0 if args.studio_dir else 2 + int(args.git)
+                if args.normal_only:
+                    assert [row["id"] for row in cli("list")] == [evidence["delivery"]["live"]["run"]]
+                n = 0 if args.studio_dir or args.normal_only else 2 + int(args.git)
                 assert counts == {
                     "calls": [sha] * n,
                     "trees": 0,
@@ -633,8 +664,10 @@ print(json.dumps(dict(calls=log.read_text().splitlines() if log.exists() else []
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=5)
-        evidence["local_cleanup"] = not root.exists()
+        evidence.pop("observed", None)
+        evidence["passed"] = True
     finally:
+        evidence["local_cleanup"] = root is not None and not root.exists()
         if installed:
             cleaned = remote_script("""
 import re,shutil
@@ -646,7 +679,7 @@ print(not root.exists())
             if cleaned != "True":
                 raise RuntimeError("remote cleanup not verified: " + remote)
             evidence["remote_cleanup"] = True
-    print(json.dumps(evidence, sort_keys=True, indent=2))
+        print(json.dumps(evidence, sort_keys=True, indent=2), flush=True)
 
 
 if __name__ == "__main__":
