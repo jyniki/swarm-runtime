@@ -56,6 +56,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         )
         self.server.records.append(call)
         if getattr(self.server, 'cancel_probe', False) and model=='gpt-6.3-astra':
+            self.server.plan_received.set()
             self.server.cancel_gate.wait(20)
             return
         rid = "demo-" + uuid.uuid4().hex
@@ -328,6 +329,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         if cancel_probe and not multica:
             raise ValueError('Multica fixture required')
         server.cancel_probe = cancel_probe
+        server.plan_received = threading.Event()
         server.cancel_gate = threading.Event()
         server.records = []
         server.repair, server.rejected = repair, False
@@ -395,12 +397,14 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                 with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
                     if multica:
                         entry = "Multica Profile"
-                        rid = multica(ctl, env, root)
                         if cancel_probe:
+                            multica(ctl, env, root, plan_received=server.plan_received)
                             assert any(row['model']=='gpt-6.3-astra' for row in server.records)
                             assert not any(row['model']=='deepseek-flash' for row in server.records)
                             assert not cmd('git','status','--porcelain')
+                            print("PASS: Multica member cancelled during controller inference; no Worker, delivery or replay")
                             return
+                        rid = multica(ctl, env, root)
                     elif orca:
                         from model_chain_orca import submit_orca
                         entry = "Orca MCP (simulated identity)"

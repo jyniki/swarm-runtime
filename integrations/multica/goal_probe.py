@@ -13,7 +13,7 @@ from test_model_chain import exercise
 def exercise_multica(
     exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None, *, cancel_member=None
 ):
-    def submit(ctl, env, root):
+    def submit(ctl, env, root, *, plan_received=None):
         # No invocation of ctl can start a run here. The only writer is
         # the installed profile in Multica's own daemon and assigned task.
         title = (
@@ -95,6 +95,10 @@ def exercise_multica(
         print("PASS: unapproved same-title issue refused before dispatch", flush=True)
         mc("issue", "assign", issue, "--to-id", agent)
         if cancel_member:
+            # A plan attempt is recorded before the controller reaches the upstream.
+            # Wait for actual receipt, not a timing guess under concurrent builds.
+            if plan_received is None or not plan_received.wait(timeout=25):
+                raise AssertionError('controller did not reach the synthetic upstream before cancellation')
             return cancel_active(ctl, mc, sandbox, root, env['SWARM_ADDR'], workspace, url, issue, cancel_member)
         first = wait(issue)[0]
         assert first["status"] == "completed", (
@@ -176,7 +180,6 @@ def cancel_active(ctl, mc, sandbox, root, address, workspace, url, issue, member
     apply(token='mat_fixture', reject='member authentication required')
     apply(reject='no explicit member cancellation')
     assert not proof.exists() and ctl('inspect',rid)['state']=='running'
-    time.sleep(1)
     mc('issue','cancel-task',task['id'])
     apply(target='0'*24,reject='local API refused')
     assert not proof.exists()
@@ -190,5 +193,4 @@ def cancel_active(ctl, mc, sandbox, root, address, workspace, url, issue, member
     assert final['state']=='cancelled' and proof.is_dir()
     assert len(final['attempts'])==1 and len(ctl('list'))==1 and not final['goal']['verified']
     assert not any(c['content'].startswith('[swarm-goal:v2]') for c in mc('issue','comment','list',issue,'--full'))
-    print('PASS: explicit Multica member cancelled the original Goal; no Worker, delivery or replay',rid,flush=True)
     return rid
