@@ -50,18 +50,33 @@ if len(sys.argv)>1:Path('peer.txt').write_text('peer\n')
 print(head)
 """
 
-NODE_WRAPPER = r"""#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys, time
-base=pathlib.Path(__file__).resolve().parent
+# Setup and each new SSH invocation must execute the inode they just checked,
+# even when a release path or the default symlink changes between requests.
+PEER_RUNNER = r"""
+import hashlib, json, os, subprocess, sys
+from pathlib import Path
+home=Path.home()
+exe=home/'.local/opt/swarm'/RELEASE/'swarmctl' if RELEASE else home/'.local/bin/swarmctl'
+def checked(*args, **kwargs):
+    if RELEASE and exe.resolve(strict=True)!=exe:raise SystemExit('unexpected release symlink')
+    with exe.open('rb') as program:
+        digest=hashlib.sha256(program.read()).hexdigest()
+        if digest!=EXPECTED:raise SystemExit('unexpected peer binary')
+        fd=program.fileno()
+        return digest,subprocess.check_output([exe,*args],executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),**kwargs)
+"""
+
+NODE_WRAPPER = r"""
+import time
+base=Path(__file__).resolve().parent
 raw=sys.stdin.buffer.read()
 job=json.loads(raw)
 op=sys.argv[1]
 if op not in ('node-probe','node-exec','node-receipt'):raise SystemExit(2)
-exe=pathlib.Path.home()/'.local/bin/swarmctl'
 env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
 if job.get('model_policy'):
-    env.update(HOME=str(pathlib.Path.home()),PATH=str(exe.parent)+':/usr/bin:/bin')
-reply=subprocess.check_output([exe,op],input=raw,env=env,cwd=base)
+    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin')
+_,reply=checked(op,input=raw,env=env,cwd=base)
 if op=='node-exec' and not job.get('model_policy') and job['Task']['id']=='lost':
     if not (base/'state/node-jobs'/job['ID']/'receipt.json').is_file():raise SystemExit(99)
     print('SWARM_SYNTHETIC_RECEIPT_DURABLE',flush=True)
@@ -295,6 +310,14 @@ assert not hub('for-each-ref')
     return result
 
 
+def peer_runner(release, expected):
+    if release is not None and not re.fullmatch("[0-9a-f]{7,40}", release):
+        raise ValueError("expected a 7-40 digit lowercase Git revision")
+    if not re.fullmatch("[0-9a-f]{64}", expected):
+        raise ValueError("expected full binary SHA-256")
+    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -310,6 +333,7 @@ def main():
         action="store_true",
         help="One bounded Codex + Jcode hybrid run (billed); requires --git --models",
     )
+    parser.add_argument("--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl on the Linux peer")
     parser.add_argument("--peer-sha256", required=True, help="Expected installed Linux swarmctl SHA-256")
     parser.add_argument(
         "--studio-dir", type=Path, help="Use the Studio test bridge as the only live client"
@@ -319,8 +343,10 @@ def main():
         parser.error("--studio-dir requires --live")
     if args.live and not (args.git and args.models):
         parser.error("--live needs --git --models")
-    if not re.fullmatch("[0-9a-f]{64}", args.peer_sha256):
-        parser.error("expected full binary SHA-256")
+    try:
+        runner = peer_runner(args.release, args.peer_sha256)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.host):
         parser.error("Expected a single SSH alias")
     exe = binary(args.bin)
@@ -357,17 +383,14 @@ def main():
     try:
         remote_script("root.mkdir(mode=0o700)\n(root/'marker').write_text(root.name)\n")
         installed = True
-        setup = f"VERIFY={VERIFY!r}\nWRAPPER={NODE_WRAPPER!r}\nACTION={IDENTIFY!r}\nCHANNEL={args.git!r}\nEXPECTED={args.peer_sha256!r}\n"
+        wrapper = "#!/usr/bin/python3 -I\n" + runner + NODE_WRAPPER
+        setup = runner + f"VERIFY={VERIFY!r}\nWRAPPER={wrapper!r}\nACTION={IDENTIFY!r}\nCHANNEL={args.git!r}\n"
         result = json.loads(
             remote_script(
                 setup
                 + BASELINE
                 + """
-import hashlib,json,sys
-exe=Path.home()/'.local/bin/swarmctl'
-sha256=hashlib.sha256(exe.read_bytes()).hexdigest()
-if sha256!=EXPECTED:raise SystemExit('unexpected peer binary')
-subprocess.run([exe,'init','--project',repo],env=dict(HOME=str(root),SWARM_HOME=str(root/'state'),PATH='/usr/bin:/bin'),cwd=root,check=True,capture_output=True)
+sha256,_=checked('init','--project',repo,env=dict(HOME=str(root),SWARM_HOME=str(root/'state'),PATH='/usr/bin:/bin'),cwd=root)
 (root/'node').write_text(WRAPPER);(root/'node').chmod(0o700)
 (root/'identify.py').write_text(ACTION)
 cmd=[sys.executable,'-I','-B',str(root/'identify.py')]
@@ -386,6 +409,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
         assert result["worker"] == args.peer_sha256
         evidence.update(
             remote_sha256=result["worker"],
+            remote_release=args.release,
             local_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
             engine="go",
             transport="ssh",

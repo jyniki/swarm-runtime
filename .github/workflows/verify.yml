@@ -50,6 +50,8 @@ jobs:
           bin/swarmctl version
       - name: Local Git isolation and release inputs
         run: python3 -B integrations/test_release_inputs.py
+      - name: Verify SSH peer identity without a network connection
+        run: python3 -B integrations/test_peer_pin.py
       - name: CLI, MCP, event stream and restart
         run: python3 -B integrations/smoke.py bin/swarmctl
       - name: Current format, scoped client and Goal delivery
