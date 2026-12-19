@@ -63,7 +63,7 @@ python3 -B examples/swarm-demo/pilot.py
 
 1. 终端打印两个独立路径，保留当前进程。Orca 只用 `orca` 行后面的绝对路径作为专属 stdio MCP 的启动命令。不能填日常通用的 `swarm-mcp`。每次启动会生成新的隔离实例和路径。
 2. 在 Orca 的 Bots 面板创建 `Swarm Demo`，不选业务项目；按 `examples/swarm-demo/ORCA-BOT.md` 明确行为。Orca 的 `bot create --offer` 也只能从已有 Bot 聊天发起提议，必须由所有者点击创建。
-3. 在新 Bot 的 Tools 中添加上述专属命令，名称 `swarm-demo`，只授予该 Bot。核对新增工具仅有两个。用试验卡的三条话术核对 ID 和结果；记录真实 Bot 是否成功读取结果。外层 Bot 可能消耗模型额度，固定 Demo 动作本身不调用模型。
+3. 在新 Bot 的 Tools 中添加上述专属命令，名称 `swarm-demo`，只授予该 Bot。核对新增工具仅有两个。临时 `pilot.py` 命令只按试验卡的「显式代号」一节核对 ID 和结果；记录真实 Bot 是否成功读取结果。外层 Bot 可能消耗模型额度，固定 Demo 动作本身不调用模型。
 4. 结束时先移除本次新增的工具，再在启动终端按 Ctrl+C。临时状态和路径随实例清理；已有正式配置不变。
 
 ## 复验与下一批工作

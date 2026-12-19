@@ -23,7 +23,7 @@ python3 -B "$trial/swarm-native-demo/integrations/orca/install_demo.py" \
   --root "$trial/pilot" --bin "$trial/swarm-runtime/bin/swarmctl"
 ```
 
-安装脚本只在新建的 `pilot` 目录准备合成 Git 仓库、私有配置、状态及工具，不改工作台。将其输出的绝对路径作为单独测试 Bot 的 stdio 命令。`examples/swarm-demo/ORCA-BOT.md` 对应显式会话代号模式。安装目录含运行时生成的令牌及回执，不应作为发布包分发。
+安装脚本只在新建的 `pilot` 目录准备合成 Git 仓库、私有配置、状态及工具，不改工作台。将其输出的绝对路径作为单独测试 Bot 的 stdio 命令。按 `examples/swarm-demo/ORCA-BOT.md` 选择固定动作试点方式。直接使用命令时需要显式代号；传入 `--native-bot` 使用宿主身份时禁止传 `conversation`。安装目录含运行时生成的令牌及回执，不应作为发布包分发。
 
 `workbench.py` 是独立的 CLI 桥接，不会自动选中上述 Demo。使用前显式指定 `SWARMCTL`、`SWARM_HOME`、`SWARM_ADDR` 及测试工作台环境；查看参数可执行 `python3 -B "$trial/swarm-native-demo/integrations/workbench.py" --help`。
 

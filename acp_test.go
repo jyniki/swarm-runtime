@@ -233,8 +233,12 @@ func TestACPDisconnectOnlyDetaches(t *testing.T) {
 
 func (c *acpTestClient) permit(yes bool) {
 	c.t.Helper()
-	req := c.read()
-	if req["method"] != "session/request_permission" {
+	c.answerPermit(c.read(), yes)
+}
+
+func (c *acpTestClient) answerPermit(req object, yes bool) {
+	c.t.Helper()
+	if req["method"] != "session/request_permission" || req["id"] == nil {
 		c.t.Fatal(req)
 	}
 	option := "reject-once"
@@ -243,6 +247,35 @@ func (c *acpTestClient) permit(yes bool) {
 	}
 	must(c.t, json.NewEncoder(c.in).Encode(object{"jsonrpc": "2.0", "id": req["id"], "result": object{"outcome": object{"outcome": "selected", "optionId": option}}}))
 }
+
+func TestACPExpiredApprovalCannotAuthorizeNextGoal(t *testing.T) {
+	_, root := fixture(t)
+	var calls atomic.Int32
+	acpServer(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected Runtime call", http.StatusForbidden)
+	}))
+	c := acpFixture(t, acpOptions{project: "sample", environment: "demo", root: root, wait: 300 * time.Millisecond})
+	r, _ := c.ask("session/new", object{"cwd": root})
+	sid := r["sessionId"].(string)
+	first := c.send("session/prompt", acpTextPrompt(sid, "/new first"))
+	expired := c.read()
+	if result, _ := c.until(first); result["stopReason"] != "cancelled" || calls.Load() != 0 {
+		t.Fatal("silent approval must expire before dispatch", result)
+	}
+	second := c.send("session/prompt", acpTextPrompt(sid, "/new second"))
+	current := c.read()
+	if current["id"] == expired["id"] {
+		t.Fatal("approval ID reused")
+	}
+	c.answerPermit(expired, true)
+	c.answerPermit(current, false)
+	if result, _ := c.until(second); result["stopReason"] != "cancelled" || calls.Load() != 0 {
+		t.Fatal("stale approval authorized another goal", result)
+	}
+	c.end()
+}
+
 func TestACPTrustedRecoveryContract(t *testing.T) {
 	// Force a lost response and assert that explicit recovery never changes
 	// the original mutation's idempotency key. No model or external services.

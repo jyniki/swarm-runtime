@@ -26,6 +26,7 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 |---|---|
 |运行中 `run.interrupt`|等待 Worker 进程实际启动，按 T3 的线程和运行编号中断。T3 为 `interrupted`，Swarm 为 `cancelled`，Worker PID 消失，无集成尝试，另一条已验收 Run 保持原状态。|
 |拒绝权限|另设临时 `approval-required` 线程和通用 ACP 进程，目标为不会执行任务的本机监听端口。确认有待处理的 `permit-` 请求，再用 `runtime-request.respond` 拒绝。原请求记录 `resolved/decline`，线程 `cancelled`，监听端口零连接，Demo 无新增 Run。|
+|审批过期（0.1.16 补验）|同一测试线程再次申请，等待超过 3 秒的试验有效期。若仍有卡片，送入迟到批准。要求线程 `cancelled`、待决归零、监听端口零连接、无新增 Run。宿主可能记录 `resolved/accept`，此记录本身不代表派工。|
 |运行中关闭 T3|用文件门闩保持 Worker 运行，关闭 T3 后 Swarm 仍为 `running`。释放门闩，完成一次 Worker 与一次集成；重开 T3 后原线程可查询同一 Run 的验收结果。|
 |同线程多 Run|在最初线程执行 `/new`、`/history`、`/use`、`/status`，验证历史包含本线程两个 Run，排除另两条线程，切换不重新执行。|
 
@@ -35,6 +36,7 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 
 - `swarm acp --demo` 仅适用于隔离的 `demo_sessions=true` 实例，须只登记 `demo`，不配置扫描根和远端。只允许预定义的合成任务。测试服务会自动提供此环境。
 - `swarm acp --project NAME --allow-runs` 是显式授权模式。仅用于受信任的本地 `swarmd`，项目必须已在同一配置显式注册，`demo_sessions` 关闭，cwd 与注册 Git 根匹配。裸 `acp` 启动失败。此模式创建 local Run，可能将上下文发送给已配置的模型，执行已配置的本地 Worker 与项目检查。新建、追加、恢复执行需要宿主回应 `session/request_permission` 中的一次性允许；缺失、拒绝、取消、超时或错误均不派工。这个授权不代替仓库审批、团队权限和系统隔离。要求逐次人工确认时应明确配置 T3 的 `approval-required`，不能假定 CLI 新建线程默认会询问。拒绝路径使用真实宿主，允许后的恢复路径使用模拟回执。
+- 一次性权限的有效期为 `min(--wait, 2m)`。超时发生在提交前，迟到的允许不能授权后续目标。`TestACPExpiredApprovalCannotAuthorizeNextGoal` 覆盖首轮静默超时、第二轮收到旧批准与当前拒绝。提交后的进度等待单独计时，超时不会终止已提交的 Run。核对实际 Run 和回执，不能只看 T3 的按钮状态。
 - 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，`commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。部署参考 `examples/swarm-demo/test_t3.py`。旧版临时 Python ACP 脚本已移除，使用 Go 入口。
 - T3 可能在启动探测时以外部目录执行 `session/new`。这仅返回探测用模型目录，无法发起任务或读取历史。仅支持文本输入，拒绝图片、附件等未声明输入。T3 的首轮宿主包装和工具提示独立剥离；不从工具上下文扫描 Demo 命令。
 
@@ -68,4 +70,4 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 
 `TestACPAndMCPDemoEventPages` 通过真实协调器验证 257 条新增事件在 ACP 和 MCP 中完整续读。`TestACPConfirmedMutationAndSnapshotBoundary` 用可控 HTTP 响应复现提交成功后首读 503、两页间出现新事件，以及恢复后补发工具终态；全程只提交一次。
 
-未验证真实 T3 权限弹窗、付费模型请求、含多模态附件的会话、跨主机共享 ACP 历史或任意生产工作区。ACP 的本地目录和关联 ID 校验不提供操作系统级租户隔离。
+隔离 T3 Web 界面已用合成上游验证一次点击批准、同线程 `/status` 与刷新恢复，交付摘要一致。首次慢审批未通过完成断言，另起样本验证成功。此界面测试不覆盖 Electron 客户端、付费模型、含多模态附件的会话、跨主机共享 ACP 历史或生产工作区。ACP 的本地目录和关联 ID 校验不提供操作系统级租户隔离。

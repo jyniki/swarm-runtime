@@ -12,6 +12,8 @@ from contextlib import closing
 
 import websocket
 
+PERMIT_SECONDS = 3
+
 
 def gated_worker(root):
     # A file barrier makes the cancellation test independent of machine speed.
@@ -44,7 +46,7 @@ def denial_provider(root, ctl, config, stack):
     subprocess.run([ctl, 'init', '--project', str(root/'demo')], env=env,
                    check=True, stdout=subprocess.DEVNULL, timeout=8)
     args = [f'SWARM_HOME={state}', f'SWARM_ADDR=127.0.0.1:{trap.getsockname()[1]}',
-            ctl, 'acp', '--project', 'demo', '--allow-runs', '--wait', '20s']
+            ctl, 'acp', '--project', 'demo', '--allow-runs', '--wait', f'{PERMIT_SECONDS}s']
     return {'driver': 'acpRegistry', 'displayName': 'Swarm denial test', 'enabled': True,
                 'config': {'source': 'local', 'enabled': True, 'commandPath': '/usr/bin/env',
                             'commandArgs': args, 'customModels': ['swarm']}}, trap
@@ -168,6 +170,24 @@ def verify(root, repo, t3, t3dir, tcp, ctl, cmd, server, stop, launch_t3, trap, 
         assert not select.select([trap], [], [], 0)[0], 'Request after explicit rejection'
         assert len(runs()) == 2
         print('PASS: T3 explicit decline resolved the ACP permission; zero runtime connections')
+
+        # T3 can still show a pending card after the provider's deadline. A
+        # recorded accept on that card is not evidence that a goal was sent.
+        dispatch('message.dispatch', denied, text='Expire before approval', attachments=[],
+                 messageId=str(uuid.uuid4()), createdBy='user', creationSource='web',
+                 dispatchMode={'type': 'start_immediately'})
+        until(lambda: thread(denied), lambda v: v['pendingRequestCount'] == 1)
+        requests = rpc('getThreadProjection', threadId=denied)['runtimeRequests']
+        pending, = [r for r in requests if r['status'] == 'pending']
+        assert pending['id'] != request['id'] and pending['nativeRequestRef']['driver'] == 'acpRegistry'
+        time.sleep(PERMIT_SECONDS + 1)
+        if thread(denied)['pendingRequestCount']:
+            dispatch('runtime-request.respond', denied, requestId=pending['id'], decision='accept')
+        done = until(lambda: thread(denied), lambda v: not v['pendingRequestCount'] and not v['activeRunId'])
+        assert done['status'] == 'cancelled'
+        assert not select.select([trap], [], [], 0)[0], 'Request after permission expiry'
+        assert len(runs()) == 2
+        print('PASS: expired T3 approval cancelled the turn; zero runtime connections')
 
     host, detached = slow_run()
     stop(server)
