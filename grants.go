@@ -157,6 +157,9 @@ func (s *Grant) matches(r *Run) bool {
 func (s *Grant) key(k string) string { return "scoped:" + s.Digest + ":" + k }
 func (s *Grant) caps() []string {
 	caps := []string{"projects", "runs", "events", "delivery"}
+	if s.Client == "studio" {
+		caps = append(caps, "inbox")
+	}
 	if s.Control {
 		caps = append(caps, "submit", "context")
 		if s.Client == "studio" {
@@ -166,9 +169,15 @@ func (s *Grant) caps() []string {
 	return caps
 }
 func (s *Grant) actions(r *Run) []string {
+	actions, _ := s.actionsAt(r, time.Now())
+	return actions
+}
+
+func (s *Grant) actionsAt(r *Run, at time.Time) ([]string, *GoalDecision) {
 	out := []string{}
+	var decision *GoalDecision
 	if s.Client != "studio" || !s.Control || r.Goal == nil || r.CancelRequested {
-		return out
+		return out, nil
 	}
 	if one(r.State, "queued", "running") {
 		out = append(out, "pause")
@@ -180,30 +189,44 @@ func (s *Grant) actions(r *Run) []string {
 		if r.State != "ready" {
 			out = append(out, "cancel")
 		}
-		uncertain := false
 		for _, a := range r.Attempts {
 			if a.Status == "unknown" {
-				uncertain = true
+				return []string{}, nil
 			}
-		}
-		if uncertain {
-			return []string{}
 		}
 		if r.Request.Commander == "codex" && !r.Goal.Accepted {
 			out = append(out, "message")
 		}
-		for _, d := range r.Goal.Decisions {
-			expiry, e := time.Parse(time.RFC3339Nano, d.Expires)
-			if e == nil && time.Now().Before(expiry) && d.Status == "pending" && d.Revision == r.Revision && one(r.State, "running", "queued", "waiting") {
-				out = append(out, "decide")
-				break
-			}
+		decision = r.nextDecision(at)
+		if decision != nil {
+			out = append(out, "decide")
 		}
 		if r.State == "ready" && r.Goal.Endpoint == "worktree" && r.Goal.Verified && !r.Goal.Accepted && r.Goal.DeliveryHash != "" {
 			out = append(out, "accept")
 		}
 	}
-	return out
+	return out, decision
+}
+
+// The inbox counts runs, not individual gates. Show the earliest open gate
+// whose inputs would still pass the decision command's binding check.
+func (r *Run) nextDecision(at time.Time) *GoalDecision {
+	var next *GoalDecision
+	var deadline time.Time
+	if r.Goal == nil || !one(r.State, "running", "queued", "waiting") {
+		return nil
+	}
+	for i := range r.Goal.Decisions {
+		d := &r.Goal.Decisions[i]
+		if d.Status != "pending" || d.Resolved != "" || d.Revision != r.Revision {
+			continue
+		}
+		expires, err := time.Parse(time.RFC3339Nano, d.Expires)
+		if err == nil && at.Before(expires) && (deadline.IsZero() || expires.Before(deadline)) && d.Binding == r.decisionBinding(d.Task) {
+			next, deadline = d, expires
+		}
+	}
+	return next
 }
 
 func (c Config) grant(client, project string) *Grant {

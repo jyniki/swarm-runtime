@@ -5,13 +5,17 @@ func (s *Store) receiptID(key string) (string, error) {
 	e := s.db.QueryRow("SELECT run FROM commands WHERE key=?", key).Scan(&id)
 	return id, e
 }
-func (s *Store) visibleRuns(grants []Grant) ([]map[string]string, error) {
-	rows, err := s.db.Query(`WITH records AS (SELECT id,state,updated,CAST(body AS TEXT) AS data FROM runs)
- SELECT records.id,state,updated,json_extract(data,'$.request.goal'),json_extract(data,'$.request.project') FROM records
+
+// A matching title or project ID alone is never enough to disclose a run.
+const authorizedRecords = ` FROM records
  JOIN json_each(?) g ON json_extract(data,'$.request.project')=json_extract(g.value,'$.project')
  AND json_extract(data,'$.request.source')=json_extract(g.value,'$.client')
  AND json_extract(data,'$.request.base')=json_extract(g.value,'$.base')
- AND json_extract(data,'$.path')=json_extract(g.value,'$.root') AND json_extract(data,'$.origin')=json_extract(g.value,'$.origin') ORDER BY updated DESC,records.id LIMIT 500`, string(jsonBytes(grants)))
+ AND json_extract(data,'$.path')=json_extract(g.value,'$.root') AND json_extract(data,'$.origin')=json_extract(g.value,'$.origin') `
+
+func (s *Store) visibleRuns(grants []Grant) ([]map[string]string, error) {
+	rows, err := s.db.Query(`WITH records AS (SELECT id,state,updated,CAST(body AS TEXT) AS data FROM runs)
+ SELECT records.id,state,updated,json_extract(data,'$.request.goal'),json_extract(data,'$.request.project')`+authorizedRecords+`ORDER BY updated DESC,records.id LIMIT 500`, string(jsonBytes(grants)))
 	if err != nil {
 		return nil, err
 	}

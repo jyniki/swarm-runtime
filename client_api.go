@@ -60,14 +60,32 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		}
 		reply(w, 200, out)
 	})
-	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
+	validGrants := func(q *http.Request) []Grant {
 		valid := []Grant{}
 		for _, g := range grants {
 			if g.valid(q.Context(), en.c) {
 				valid = append(valid, *g)
 			}
 		}
-		rows, e := en.store.visibleRuns(valid)
+		return valid
+	}
+	if principal.Client == "studio" {
+		m.HandleFunc("GET /v1/inbox", func(w http.ResponseWriter, q *http.Request) {
+			offset, snapshot, ok := inboxCursor(q)
+			if !ok {
+				reply(w, http.StatusBadRequest, object{"error": "invalid inbox cursor"})
+				return
+			}
+			page, err := en.inbox(q.Context(), validGrants(q), offset, snapshot)
+			if err != nil {
+				conflict(w)
+				return
+			}
+			reply(w, http.StatusOK, page)
+		})
+	}
+	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
+		rows, e := en.store.visibleRuns(validGrants(q))
 		if e != nil {
 			conflict(w)
 			return

@@ -27,6 +27,9 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 - `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
 - `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。
+- Studio 握手声明 `inbox`。`GET /v1/inbox?offset=0` 仅供 Studio，按当前授权、来源、项目路径、基线、origin 和 Goal 的当前 Run 筛选。`decisions`、`reviews`、`active` 分别为有有效待决、可验收、其余执行中的目标数。每个目标最多一条，多项待决取最早截止，详情重新读取快照。只读项目不计个人待办；归档、暂停和受阻状态从历史查看。列表按已存证据判断，不代表实时工作区核验。
+- 收件箱与最近 500 条历史独立。每页至多 100 条 `items`，`next_offset=0` 为末页；续页用 `?offset=N&snapshot=首屏摘要`。请求不合法返回 400，授权、事项或次序变化导致快照不符返回 409。丢弃整批并从首屏重新读取，不拼接两个快照。
+- 交付每个文件提供 `patch_hash`（该文件完整 Git patch 字节摘要，保留结尾换行）。Studio 首屏可含 `previous`：同一 Run 上次可验证交付的 `revision`、`epoch`、`goal_revision`、`hash` 及 `files` 路径到摘要映射。历史证据或补丁无法核对时省略；不得据此批准当前版本。对照仅筛选文件，正文仍是相对原项目基线的 Diff。
 - `GET /v1/runs/{id}/delivery?revision=N&offset=0` 按 `next_offset` 续页，返回基线工作区、哈希、检查清单和 Diff。二进制和过大文本只给摘要。Studio 可提交 `decide`、`accept`、`pause`、`resume`、`message`、`cancel`。人工验收 `value` 必须是当前哈希。
 
 ## 原生 Demo

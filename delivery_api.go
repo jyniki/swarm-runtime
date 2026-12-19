@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 )
 
@@ -19,11 +17,11 @@ func deliveryView(ctx context.Context, r *Run, q *http.Request) (object, error) 
 		return nil, bad
 	}
 	// Render the bytes originally reviewed. Never accept a path from the client.
-	b, err := os.ReadFile(a.Result.Patch)
-	if err != nil || digest(b) != a.Result.Hash {
+	b, err := loadPatch(a.Result.Patch, a.Result.Hash)
+	if err != nil {
 		return nil, bad
 	}
-	parts := bytes.Split(b, []byte("\ndiff --git "))
+	parts := reviewParts(b)
 	if len(parts) != len(a.Result.Files) {
 		return nil, bad
 	}
@@ -39,11 +37,7 @@ func deliveryView(ctx context.Context, r *Run, q *http.Request) (object, error) 
 	next := 0
 	for i := offset; i < len(parts); i++ {
 		part := parts[i]
-		if i > 0 {
-			part = append([]byte("diff --git "), part...)
-		}
-		binary := bytes.Contains(part, []byte("\nGIT binary patch\n"))
-		omitted := len(part) > 512<<10
+		binary, omitted := previewLimits(part)
 		if binary || omitted {
 			part = nil
 		}
@@ -52,7 +46,13 @@ func deliveryView(ctx context.Context, r *Run, q *http.Request) (object, error) 
 			break
 		}
 		remaining -= len(part)
-		files = append(files, object{"path": a.Result.Files[i], "binary": binary, "diff": string(part), "omitted": omitted})
+		files = append(files, object{"path": a.Result.Files[i], "patch_hash": digest(parts[i]), "binary": binary, "diff": string(part), "omitted": omitted})
 	}
-	return object{"worktree": r.Delivery, "hash": a.Result.Hash, "revision": r.Revision, "epoch": r.Epoch, "files": files, "checks": r.Request.Checks, "next_offset": next}, nil
+	view := object{"worktree": r.Delivery, "hash": a.Result.Hash, "revision": r.Revision, "epoch": r.Epoch, "files": files, "checks": r.Request.Checks, "next_offset": next}
+	if offset == 0 && r.Request.Source == "studio" {
+		if previous := previousDelivery(r); previous != nil {
+			view["previous"] = previous
+		}
+	}
+	return view, nil
 }
