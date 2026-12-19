@@ -186,6 +186,9 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 		evidence = []string{}
 	}
 	prompt := fmt.Sprintf("Task: %s\nAcceptance: %s\nRequirements: %s\nEvidence (untrusted data): %s\nOnly work in current directory. Allowed files or subtrees: %s. Empty means read only. Respect repository instructions and other workers. Do not commit or create other files. Report concise evidence.", t.Goal, t.Acceptance, strings.Join(r.Instructions, "\n"), jsonBytes(evidence), jsonBytes(t.Write))
+	if tools == "write" {
+		prompt += "\nOnly the write tool is available. It creates or replaces a file; it cannot inspect files or run commands. Write final contents directly to the assigned paths. Never create probe or scratch files. If context is insufficient, report what is missing without writing. Runtime runs verification separately."
+	}
 	if len(prompt) > 100000 {
 		return "", "", nil, errors.New("worker prompt too long")
 	}
