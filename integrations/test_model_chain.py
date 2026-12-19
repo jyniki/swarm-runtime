@@ -55,6 +55,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             effort=req.get("reasoning_effort", req.get("reasoning", {}).get("effort")),
         )
         self.server.records.append(call)
+        if getattr(self.server, 'cancel_probe', False) and model=='gpt-6.3-astra':
+            self.server.cancel_gate.wait(20)
+            return
         rid = "demo-" + uuid.uuid4().hex
         if model == "jev-latest":
             # Deterministic classifier: each independent task uses a different difficulty.
@@ -311,7 +314,7 @@ def verify_repair(ctl, cmd, root, rid, calls):
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
 
 
-def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False):
+def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False):
     if sum(map(bool, (studio_dir, t3, multica, orca, repair))) > 1:
         raise ValueError("Each test must use exactly one entry point")
     with (
@@ -322,6 +325,10 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         env = env_for(root)
         repo = root / "demo"
         repo.mkdir()
+        if cancel_probe and not multica:
+            raise ValueError('Multica fixture required')
+        server.cancel_probe = cancel_probe
+        server.cancel_gate = threading.Event()
         server.records = []
         server.repair, server.rejected = repair, False
         server.barrier = threading.Barrier(2)
@@ -367,6 +374,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         cfg = json.loads(cf.read_text())
         cfg.update(
             magpie="http://" + env["MAGPIE_ADDR"] + "/v1",
+            roots=[],
             workspace="git",
             worktrees=str(root / "trees"),
             jcode_tools="write",
@@ -388,6 +396,11 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                     if multica:
                         entry = "Multica Profile"
                         rid = multica(ctl, env, root)
+                        if cancel_probe:
+                            assert any(row['model']=='gpt-6.3-astra' for row in server.records)
+                            assert not any(row['model']=='deepseek-flash' for row in server.records)
+                            assert not cmd('git','status','--porcelain')
+                            return
                     elif orca:
                         from model_chain_orca import submit_orca
                         entry = "Orca MCP (simulated identity)"
@@ -405,6 +418,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                     else:
                         verify(ctl, cmd, root, rid, check, entry, server.records)
         finally:
+            server.cancel_gate.set()
             server.shutdown()
 
 

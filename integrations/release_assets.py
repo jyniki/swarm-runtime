@@ -21,6 +21,7 @@ DEMO = (
     'integrations/orca/swarm-demo-mcp',
     'integrations/multica/profile.py',
     'integrations/multica/confirm_cancel.py',
+    'integrations/multica/cancel_goal.py',
 )
 ALIASES = ('swarm', 'swarmd', 'swarm-mcp')
 
@@ -103,6 +104,7 @@ def package(root, info, binaries):
     if run(sys.executable, '-B', adapter_dir/'multica/profile.py', 'models') != 'swarm/demo':
         raise ValueError('Packaged profile did not list the Demo model')
     run(sys.executable, '-B', adapter_dir/'multica/confirm_cancel.py', '--help')
+    run(sys.executable, '-B', adapter_dir/'multica/cancel_goal.py', '--help')
     run(sys.executable, '-B', adapter_dir/'workbench.py', '--help')
     info.update(package_members=contents, unpacked_smoke_host=host)
     print(f'PASS: extracted {host} entry points, CLI smoke, synthetic MCP Run and Multica model listing')

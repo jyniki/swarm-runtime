@@ -42,11 +42,13 @@ def local_port(addr):
     return int(match[1])
 
 
-def request(port, token, path, *, workspace=None, payload=None):
+def request(port, token, path, *, workspace=None, payload=None, key=None):
     # No ambient proxy, redirect following, cookies or CLI config fallback.
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
     if path.startswith("/v1/") and not workspace:
         headers.update({"X-Swarm-Protocol": "swarm/2", "X-Swarm-Instance": hashlib.sha256(token.encode()).hexdigest()[:24]})
+    if key:
+        headers["Idempotency-Key"] = key
     if workspace:
         headers["X-Workspace-ID"] = workspace
     client = HTTPConnection("127.0.0.1", port, timeout=1)
@@ -60,6 +62,44 @@ def request(port, token, path, *, workspace=None, payload=None):
         return json.loads(raw)
     finally:
         client.close()
+
+
+def verify_member(cfg, issue, task, title, *, first_only=False):
+    workspace, agent = cfg["workspace"], cfg["agent"]
+    require(cfg["server"].startswith("http://") and os.getenv("MULTICA_SERVER_URL") == cfg["server"]
+            and os.getenv("MULTICA_WORKSPACE_ID") == workspace, "unexpected Multica instance")
+    mc_port, sw_port = local_port(cfg["server"][7:]), local_port(cfg["addr"])
+    require(mc_port != sw_port and not os.getenv("MULTICA_TASK_ID") and not os.getenv("MULTICA_AGENT_ID"),
+            "independent member client required")
+    require(not sys.stdin.isatty(), "pipe a dedicated member token on stdin")
+    member = sys.stdin.readline(8193).strip()
+    require(member and len(member) <= 8192 and not member.startswith(("mat_", "mdt_")),
+            "member authentication required")
+    def mc(path):
+        return request(mc_port, member, "/api/" + path, workspace=workspace)
+
+    me = mc("me")["id"]
+    require(UUID.fullmatch(me), "unverified member identity")
+    info = mc("issues/" + issue)
+    require(info["id"] == issue and info["workspace_id"] == workspace and info["project_id"] == cfg["project"]
+            and info["title"] == title and info["assignee_type"] == "agent"
+            and info["assignee_id"] == agent, "issue is not assigned to this demo")
+    history = mc(f"issues/{issue}/task-runs")
+    require(not first_only or len(history) == 1, "ambiguous goal task history")
+    rows = [x for x in history if x["id"] == task]
+    require(len(rows) == 1, "task not found on issue")
+    row = rows[0]
+    require(row["workspace_id"] == workspace and row["agent_id"] == agent and row["issue_id"] == issue
+            and row["started_at"]
+            and row["status"] == "cancelled" and row["cancelled_by"]["type"] == "member"
+            and row["cancelled_by"]["id"] == me and not any(row.get(k) for k in (
+                "reassigned_to_task_id", "reassigned_to_agent_id", "trigger_comment_id",
+                "cancelled_by_comment_change", "failure_reason", "error")),
+            "no explicit member cancellation for this task")
+    completed = datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))
+    require(completed.tzinfo and 0 <= time.time() - completed.timestamp() < 5,
+            "stale or invalid member cancellation")
+    return sw_port, completed
 
 
 def main():
@@ -89,40 +129,10 @@ def main():
             and settings["worktrees"] == str(root / "trees")
             and all(UUID.fullmatch(s) for s in (workspace, agent, cfg["project"])),
             "not an isolated demo instance")
-    require(cfg["server"].startswith("http://") and os.getenv("MULTICA_SERVER_URL") == cfg["server"]
-            and os.getenv("MULTICA_WORKSPACE_ID") == workspace, "unexpected Multica instance")
-    mc_port, sw_port = local_port(cfg["server"][7:]), local_port(cfg["addr"])
-    require(mc_port != sw_port and not os.getenv("MULTICA_TASK_ID") and not os.getenv("MULTICA_AGENT_ID"),
-            "independent member client required")
-    require(not sys.stdin.isatty(), "pipe a dedicated member token on stdin")
-    member = sys.stdin.readline(8193).strip()
-    require(member and len(member) <= 8192 and not member.startswith(("mat_", "mdt_")),
-            "member authentication required")
+    sw_port, completed = verify_member(cfg, issue, task, "SWARM_DEMO_CHECK")
     swarm = private_read(state / "api.token").decode().strip()
     require(re.fullmatch(r"[0-9a-f]{48}", swarm), "invalid demo token")
 
-    def mc(path):
-        return request(mc_port, member, "/api/" + path, workspace=workspace)
-
-    me = mc("me")["id"]
-    require(UUID.fullmatch(me), "unverified member identity")
-    info = mc("issues/" + issue)
-    require(info["id"] == issue and info["workspace_id"] == workspace and info["project_id"] == cfg["project"]
-            and info["title"] == "SWARM_DEMO_CHECK" and info["assignee_type"] == "agent"
-            and info["assignee_id"] == agent, "issue is not assigned to this demo")
-    rows = [x for x in mc(f"issues/{issue}/task-runs") if x["id"] == task]
-    require(len(rows) == 1, "task not found on issue")
-    row = rows[0]
-    require(row["workspace_id"] == workspace and row["agent_id"] == agent and row["issue_id"] == issue
-            and row["started_at"]
-            and row["status"] == "cancelled" and row["cancelled_by"]["type"] == "member"
-            and row["cancelled_by"]["id"] == me and not any(row.get(k) for k in (
-                "reassigned_to_task_id", "reassigned_to_agent_id", "trigger_comment_id",
-                "cancelled_by_comment_change", "failure_reason", "error")),
-            "no explicit member cancellation for this task")
-    completed = datetime.fromisoformat(row["completed_at"].replace("Z", "+00:00"))
-    require(completed.tzinfo and 0 <= time.time() - completed.timestamp() < 5,
-            "stale or invalid member cancellation")
     # Keep the marker after consumption, even when the Run has since stopped.
     proof = root / f"cancel-{task}"
     require(not proof.exists(), "receipt already issued")

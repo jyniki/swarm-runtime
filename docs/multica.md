@@ -17,6 +17,18 @@ python3 -B integrations/multica/confirm_cancel.py \
 
 这里的文件描述符 3 由调用方预先连接到只提供一行临时成员令牌的管道。用 Python 调用时，可直接使用 `subprocess.run(..., input=token + "\n", text=True, check=True, env=...)`。完整示例见源码包 `integrations/multica/lab.py` 的 `confirm()`。未传令牌或传入任务令牌、守护进程令牌均拒绝；不会读取日常登录态。Profile 仅接受 Multica 注入的 `mat_` 任务令牌。原始绑定由协调器计算，要求 `origin_session=true`，缺少此字段的旧服务不会签发证明。
 
+## Goal 模式的成员取消
+
+Goal 模式由 Multica 成员在原 Issue 上发起取消后，使用独立的本地确认命令向原始 Swarm Run 发送一次 `cancel`。命令先核对唯一历史任务、成员身份、Issue 标题和工作区，再核对 `source=multica`、原始 `reference`、项目基线、目标、代次、修订及当前 Run。它只允许活动的原始 Goal，禁止 Worker 已开始、未知尝试、重复任务、错误 Run、过期取消或另一 Issue 借用回执。它不接受任务令牌、守护进程令牌或日常登录态，也不重试不确定的取消。
+
+```sh
+python3 -B integrations/multica/cancel_goal.py \
+  --root "$MULTICA_DEMO" --runtime "$RUNTIME_DEMO" \
+  --address "$SWARM_ADDR" --issue "$ISSUE" --task "$TASK" --run "$RUN"
+```
+
+成员客户端需要把临时成员令牌通过标准输入提供给命令；命令只返回已送达 Runtime 的确认，调用方仍需读取原 Run 的最终 `cancelled` 状态。取消不会生成交付、评论或新 Run。本机 `lab.py --cancel-goal` 使用回环 Multica 与 Runtime Demo 验证了错误成员、未取消任务、错误 Run、重复签发和成功成员取消。
+
 ## 适用范围
 
 - 仅接受 `lab.py` 布局：当前用户的 `0700` 实例根目录、`demo/` 和 `state/`，`0600` 的 `adapter.json`、`state/config.json` 和 `state/api.token`，明确启用 `cancel_receipts` 和 `demo_sessions`，只配置独立的 `demo` 项目、无扫描根目录或远端节点。两个 API 都必须在不同的 IPv4 回环端口。命令不调用配置中的可执行文件，不跟随 API 重定向，也不使用代理。

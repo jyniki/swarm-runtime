@@ -3,6 +3,7 @@
 import json
 import pathlib
 import subprocess
+import sys
 import time
 
 from fixture import git_env
@@ -10,7 +11,7 @@ from test_model_chain import exercise
 
 
 def exercise_multica(
-    exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None
+    exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None, *, cancel_member=None
 ):
     def submit(ctl, env, root):
         # No invocation of ctl can start a run here. The only writer is
@@ -57,6 +58,10 @@ def exercise_multica(
             "goals": {issue: approval},
             "write_receipts": True,
         }
+        if cancel_member:
+            assert not live_output
+            approval['member_cancel'] = True
+            config['addr'] = env['SWARM_ADDR']
         (sandbox / "adapter.json").write_text(json.dumps(config))
 
         def wait(issue_id, count=1):
@@ -89,6 +94,8 @@ def exercise_multica(
         assert unauthorized[0]["status"] == "failed" and ctl("list") == []
         print("PASS: unapproved same-title issue refused before dispatch", flush=True)
         mc("issue", "assign", issue, "--to-id", agent)
+        if cancel_member:
+            return cancel_active(ctl, mc, sandbox, root, env['SWARM_ADDR'], workspace, url, issue, cancel_member)
         first = wait(issue)[0]
         assert first["status"] == "completed", (
             first["status"],
@@ -137,4 +144,51 @@ def exercise_multica(
 
         run_live(exe, live_output, entry="multica", multica=submit)
     else:
-        exercise(exe, multica=submit)
+        exercise(exe, multica=submit, cancel_probe=bool(cancel_member))
+
+
+def cancel_active(ctl, mc, sandbox, root, address, workspace, url, issue, member):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        rows = ctl('list')
+        if len(rows)==1:
+            run = ctl('inspect', rows[0]['id'])
+            if run['state']=='running' and run.get('attempts') and run['attempts'][0]['kind']=='plan':
+                break
+        time.sleep(.1)
+    else:
+        raise AssertionError('no active Goal')
+    task, = mc('issue','runs',issue)
+    assert task['status']=='running'
+    rid = run['id']
+    proof = sandbox / ('cancel-'+task['id'])
+
+    def apply(target=rid, token=member, reject=None):
+        result = subprocess.run([sys.executable,'-B',pathlib.Path(__file__).with_name('cancel_goal.py'),
+                    '--root',sandbox,'--runtime',root,'--address',address,'--issue',issue,
+                    '--task',task['id'],'--run',target], input=token+'\n', text=True,
+                    capture_output=True,timeout=5,env={'MULTICA_SERVER_URL':url,'MULTICA_WORKSPACE_ID':workspace})
+        if reject:
+            assert result.returncode and reject in result.stderr, result.stderr[:120]
+        else:
+            assert result.returncode==0, result.stderr[:120]
+
+    apply(token='mat_fixture', reject='member authentication required')
+    apply(reject='no explicit member cancellation')
+    assert not proof.exists() and ctl('inspect',rid)['state']=='running'
+    time.sleep(1)
+    mc('issue','cancel-task',task['id'])
+    apply(target='0'*24,reject='local API refused')
+    assert not proof.exists()
+    apply()
+    apply(reject='receipt already claimed')
+    for _ in range(80):
+        final=ctl('inspect',rid)
+        if final['state']=='cancelled':
+            break
+        time.sleep(.1)
+    assert final['state']=='cancelled' and proof.is_dir()
+    assert len(final['attempts'])==1 and len(ctl('list'))==1 and not final['goal']['verified']
+    assert not any(c['content'].startswith('[swarm-goal:v2]') for c in mc('issue','comment','list',issue,'--full'))
+    print('PASS: explicit Multica member cancelled the original Goal; no Worker, delivery or replay',rid,flush=True)
+    return rid
