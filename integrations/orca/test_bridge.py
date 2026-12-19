@@ -61,7 +61,11 @@ with tempfile.TemporaryDirectory() as tmp:
     host.write_text("""#!/usr/bin/env python3
 import sys
 from pathlib import Path
-assert sys.argv[1] == 'bot' and sys.argv[3:] == ['--environment', 'local', '--json']
+assert sys.argv[1] == 'bot'
+args = sys.argv[3:]
+assert args[-3:] == ['--environment', 'local', '--json']
+if sys.argv[2] == 'chats':
+    assert args[0:2] == ['--bot', 'demo']
 print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
 """)
     host.chmod(0o700)

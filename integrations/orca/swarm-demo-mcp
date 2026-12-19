@@ -35,21 +35,26 @@ def cli(*args, data=None):
 def current_chat():
     # Keep Orca's own context only in its CLI. Never forward chat text or
     # Orca's environment to Swarm, and never guess from title or recency.
-    def read(action):
-        p = subprocess.run([options.orca_cli, 'bot', action, '--environment', 'local', '--json'],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+    def read(action, *extra):
+        p = subprocess.run(
+            [options.orca_cli, 'bot', action, *extra, '--environment', 'local', '--json'],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True
+        )
         out = json.loads(p.stdout)
         if out['ok'] is not True:
             raise ValueError('missing bot context')
         return out['result']
-    host = read('chats')
-    chat, = [c for c in host['chats'] if c.get('self') is True]
-    if chat['closed'] is not False or not host['bot']:
-        raise ValueError('inactive chat')
-    bot, = [b for b in read('list')['bots'] if b['name'] == host['bot']]
-    if uuid.UUID(bot['id']) != options.native_bot:
+    bots = [b for b in read('list')['bots']
+            if uuid.UUID(b['id']) == options.native_bot]
+    if len(bots) != 1:
         raise ValueError('unexpected bot')
-    return str(uuid.UUID(chat['id']))
+    host = read('chats', '--bot', bots[0]['name'])
+    if host.get('bot') != bots[0]['name']:
+        raise ValueError('unexpected bot')
+    chats = [c for c in host['chats'] if c.get('self') is True and c.get('closed') is False]
+    if len(chats) != 1:
+        raise ValueError('inactive or ambiguous chat')
+    return str(uuid.UUID(chats[0]['id']))
 
 def forward(text):
     args = ['demo-mcp','orca','local-swarm-bot']
