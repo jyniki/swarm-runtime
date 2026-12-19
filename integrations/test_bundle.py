@@ -13,12 +13,16 @@ from fixture import binary
 SCRIPT=Path(__file__).resolve().with_name('bundle.py')
 
 
-def exercise(root,ctl):
+def exercise(root,ctl,peer=None):
     state=root/'state'
     with socket.socket() as temp:
         temp.bind(('127.0.0.1',0));port=temp.getsockname()[1]
     env=dict(HOME=str(root),PATH=os.environ['PATH'],SWARMCTL=ctl,SWARM_HOME=str(state),
              SWARM_ADDR=f'127.0.0.1:{port}',GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null')
+
+    if peer and os.getenv('SSH_AUTH_SOCK'):
+        env['SSH_AUTH_SOCK'] = os.environ['SSH_AUTH_SOCK']
+    env.update(GIT_AUTHOR_DATE='2020-01-01T00:00:00Z', GIT_COMMITTER_DATE='2020-01-01T00:00:00Z')
 
     def command(*args,cwd=root):
         return subprocess.check_output(args,cwd=cwd,env=env,text=True,timeout=20).strip()
@@ -41,12 +45,23 @@ def exercise(root,ctl):
         task=dict(id='edit',action='produce',goal='update fixture schema',write=['schema.txt'])
         repos[name]=dict(base=git('rev-parse','HEAD'),depends=[] if name=='contracts' else ['contracts'],
                          request=dict(goal='demo',commander='manual',tasks=[task],checks=['verify']))
+    if peer:
+        host, remote, base = peer
+        assert base == repos['api']['base']
+        command('git','remote','add','origin','https://example.invalid/swarm/api.git',cwd=root/'api')
+        command('git','remote','add','hub',host+':'+remote+'/hub.git',cwd=root/'api')
+        cfg.update(nodes={'peer':dict(host=host,binary=remote+'/node',projects=['api'],slots=1,
+                                     candidate_fetch_remote={'api':'hub'})})
+        cfg['actions']['peerwrite']=['false']
+        repos['api']['peer']='peer'
+        repos['api']['request']['tasks'][0]['action']='peerwrite'
     cf.write_text(json.dumps(cfg))
     spec=dict(bundle='example',repositories=repos,contracts=[{k:'schema.txt' for k in repos}]);f=root/'manifest.json'
 
-    def bundle(expected,*args,doc=spec):
+    def bundle(expected,*args,doc=spec,allow=bool(peer)):
         f.write_text(json.dumps(doc))
-        r=subprocess.run([sys.executable,'-B',SCRIPT,f,*args],cwd=root,env=env,text=True,capture_output=True,timeout=40)
+        options=['--allow-peer','api=peer'] if allow else []
+        r=subprocess.run([sys.executable,'-B',SCRIPT,f,*options,*args],cwd=root,env=env,text=True,capture_output=True,timeout=40)
         assert r.returncode==expected,(r.stdout,r.stderr)
         data=json.loads(r.stdout)
         assert data['status']==('blocked' if expected==1 else 'pending' if expected==2 else 'verified' if args else 'ready'),data
@@ -76,6 +91,17 @@ def exercise(root,ctl):
         bundle(1,doc=cycle)
         bad=json.loads(json.dumps(spec));bad['repositories']['api']['base']='0'*40
         bundle(1,doc=bad);assert json.loads(command(ctl,'list'))==[]
+        denied=json.loads(json.dumps(spec));denied['repositories']['api']['peer']='other'
+        assert 'remote scope mismatch' in bundle(1,doc=denied)['reason']
+        denied['repositories']['api']['peer']='peer'
+        assert 'remote scope mismatch' in bundle(1,doc=denied,allow=False)['reason']
+        denied['repositories']['api']['request']['tasks'][0]['node']='local'
+        assert 'node overrides' in bundle(1,doc=denied,allow=True)['reason']
+        if peer:
+            command('git','remote','set-url','origin','https://example.invalid/other.git',cwd=root/'api')
+            assert 'nodes failed' in bundle(1)['reason']
+            command('git','remote','set-url','origin','https://example.invalid/swarm/api.git',cwd=root/'api')
+        assert json.loads(command(ctl,'list'))==[]
         pending=bundle(2);assert set(pending['runs'])=={'contracts'}
         # Recreate a journal with a receipt lost after the server committed it.
         j=journal('example');log=json.loads(j.read_text());log['runs']={};j.write_text(json.dumps(log))
@@ -87,6 +113,14 @@ def exercise(root,ctl):
         receipt=Path(ready['delivery']);original=receipt.read_text()
         assert bundle(0,'--verify')['sha256']==ready['sha256']==bundle(0)['sha256']
         assert len(json.loads(command(ctl,'list')))==3
+        if peer:
+            assert set(json.loads(original)['peer_instances'])=={'api'}
+            saved=journal('example').read_text()
+            stale=json.loads(saved);stale['identities']['api']['instance']='0'*24
+            journal('example').write_text(json.dumps(stale))
+            assert 'project mapping changed' in bundle(1,'--verify')['reason']
+            journal('example').write_text(saved)
+            assert len(json.loads(command(ctl,'list')))==3
         receipt.write_text('{}');bundle(1,'--verify');receipt.write_text(original)
         edit=json.loads(json.dumps(spec));edit['repositories']['client']['request']['goal']='different'
         bundle(1,doc=edit)
@@ -103,6 +137,12 @@ def exercise(root,ctl):
         assert set(json.loads(journal('failed').read_text())['runs'])=={'contracts'}
         assert not (journal('failed').parent/'delivery.json').exists()
         for p in cfg['projects'].values():assert command('git','status','--porcelain',cwd=p)==''
+        if peer:
+            proof=json.loads(original)['candidates']['api']
+            assert proof['peer']=='peer' and len(proof['receipts'])==1
+            return dict(sha256=ready['sha256'],runs=remaining['runs'],api=proof['receipts'][0],
+                        recovered=True,instance_drift_rejected=True,wrong_origin_rejected=True,drift_rejected=True,
+                        contract_mismatch_rejected=True,failed_dependency_rejected=True,clean=True)
         print('PASS: 3-repo bundle, DAG, restart, missing receipt dedup, candidate hashes, contract mismatch, drift and fail-closed')
     finally:
         proc.terminate();proc.wait(timeout=15)
