@@ -52,3 +52,5 @@ python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /ne
 `swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时不发起 CLI 查询。任何一项失败都不生成策略指纹、不会降级派工。
 
 构建后运行 `python3 -B integrations/preflight_sweep.py --rounds 20`。脚本使用临时配置、真实 Magpie 进程和拒绝推理的回环上游。每次重启进程后立即测一次，再测一次热启动，共用同一策略。每次检查单独输出 JSON 行，任一失败、指纹漂移或上游收到生成请求均不通过。这里的冷启动指网关进程重启，不清理系统文件缓存，也不重启个人服务。
+
+`usage --csv` 首次读取失败或尚未找到记录时，仅对已成功响应、有请求或响应标识、实际模型仍未知的条目，在 200 ms 后再读一次（每次最多 4 秒，总计最多 8 秒，服从外层截止时间）。不会重发推理请求。第一次已匹配或有歧义的条目不参加补查；未获得唯一匹配时保留未知，真实模型验收仍要求逐条核实。

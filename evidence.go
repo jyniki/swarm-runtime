@@ -130,30 +130,71 @@ func enrich(ctx context.Context, c Config, rows []Route) {
 	if len(rows) == 0 {
 		return
 	}
-	sub, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// Usage can lag a completed stream. Retry only the read, once, when an
+	// identified successful request is missing a receipt. Never retry inference.
+	sub, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	data, err := magpieRead(sub, c, "usage", "--csv", "--last", "2h")
+	fetch := func() ([]byte, error) {
+		read, stop := context.WithTimeout(sub, 4*time.Second)
+		defer stop()
+		return magpieRead(read, c, "usage", "--csv", "--last", "2h")
+	}
+	data, err := fetch()
+	var pending []int
+	if err == nil {
+		pending = mergeUsage(rows, string(data))
+	} else {
+		for i, r := range rows {
+			if needsReceipt(r) {
+				pending = append(pending, i)
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	select {
+	case <-sub.Done():
+		return
+	case <-time.After(200 * time.Millisecond):
+	}
+	data, err = fetch()
 	if err != nil {
 		return
 	}
-	mergeUsage(rows, string(data))
+	// Do not revisit an earlier ambiguous or already matched receipt.
+	late := make([]Route, len(pending))
+	for i, index := range pending {
+		late[i] = rows[index]
+	}
+	mergeUsage(late, string(data))
+	for i, index := range pending {
+		rows[index] = late[i]
+	}
+}
+
+func needsReceipt(r Route) bool {
+	return r.Status == 200 && r.Failure == "" && (r.Request != "" || r.Response != "") && known(r.Served) == "unknown"
 }
 
 // In Magpie usage CSV, effort describes the individual upstream try (checked
 // against the isolated replay fixture), not the classifier or provider result.
 // Never infer the served model from the group or a neighboring CSV row.
-func mergeUsage(rows []Route, raw string) {
+// Return indices with missing, potentially late rows, never ambiguous ones.
+func mergeUsage(rows []Route, raw string) []int {
+	var pending []int
 	data, err := csv.NewReader(strings.NewReader(raw)).ReadAll()
-	if err != nil || len(data) < 2 {
-		return
+	if err != nil || len(data) == 0 {
+		return nil
 	}
 	columns := map[string]int{}
 	for i, name := range data[0] {
 		if _, ok := columns[name]; ok {
-			return
+			return nil
 		}
 		columns[name] = i
 	}
+routes:
 	for i, r := range rows {
 		if r.Response == "" && r.Request == "" {
 			continue
@@ -177,12 +218,14 @@ func mergeUsage(rows []Route, raw string) {
 				continue
 			}
 			if match != nil {
-				match = nil
-				break
+				continue routes
 			}
 			match = record
 		}
 		if match == nil {
+			if needsReceipt(r) {
+				pending = append(pending, i)
+			}
 			continue
 		}
 		if v := get(match, "served_model"); v != "" && v != r.Model {
@@ -212,4 +255,5 @@ func mergeUsage(rows []Route, raw string) {
 			rows[i].CostKnown = true
 		}
 	}
+	return pending
 }
