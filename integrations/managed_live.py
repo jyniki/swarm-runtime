@@ -15,6 +15,23 @@ import sys
 import time
 
 
+WINDOWS = (54, 120, 300)
+CLOCK_TOLERANCE_NS = 250_000_000
+
+
+def lifetimes(window):
+    if window not in WINDOWS:
+        raise ValueError("unsupported offline window")
+    # Leave the Run's own budget unchanged. Reserve the full first SSH deadline,
+    # then the observation window or Run deadline, then verification/cleanup.
+    watchdog = 90 + max(210, window) + 90
+    return watchdog, watchdog + 35 + 40  # service startup and stop grace
+
+
+def clock_offset():
+    return time.time_ns() - time.monotonic_ns()
+
+
 def wait_for(predicate, seconds):
     end = time.monotonic() + seconds
     while not predicate():
@@ -29,7 +46,7 @@ def publish(path, record):
     staging.replace(path)
 
 
-def host_service(root, exe, expected, service):
+def host_service(root, exe, expected, service, watchdog):
     # Executed inside the user manager, without a login shell, SSH env or operator CLI settings.
     try:
         if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
@@ -44,6 +61,7 @@ def host_service(root, exe, expected, service):
         with service(exe, root, None) as (ctl, _, env, policy):
             health = ctl("health")
             assert health["protocol"] == "swarm/2" and health["coordinator"]["generation"] == 1
+            offset = clock_offset()
             publish(
                 root / "ready.json",
                 dict(
@@ -55,7 +73,16 @@ def host_service(root, exe, expected, service):
                     sha256=expected,
                 ),
             )
-            wait_for((root / "stop").exists, 275)
+
+            def stopped():
+                # Sample only the clock, never poll the Runtime for the client.
+                if abs(clock_offset() - offset) > CLOCK_TOLERANCE_NS:
+                    marker = root / "clock-changed"
+                    if not marker.exists():
+                        marker.touch()
+                return (root / "stop").exists()
+
+            wait_for(stopped, watchdog)
     except Exception as e:
         publish(root / "failed.json", dict(failure=type(e).__name__))
         raise
@@ -108,9 +135,11 @@ def submit(ctl):
 
 def finish(root, exe, ready, session):
     observed = time.time_ns()
+    elapsed = time.monotonic_ns() - session["ready_mono_ns"]
     ctl, env = client(root, exe, ready)
     rid = session["run"]
     row = ctl("inspect", rid)
+    assert row["id"] == rid and row["event_cursor"] >= session["cursor"]
     if row["state"] not in ("ready", "blocked", "cancelled", "paused", "waiting") or any(
         a["status"] == "running" for a in row["attempts"]
     ):
@@ -122,6 +151,12 @@ def finish(root, exe, ready, session):
         state=row["state"],
         evidence=evidence,
         observed_ns=observed,
+        elapsed_ns=elapsed,
+        clock_stable=(
+            elapsed > 0
+            and abs(observed - session["ready_ns"] - elapsed) <= CLOCK_TOLERANCE_NS
+            and not (root / "clock-changed").exists()
+        ),
         attempts=[
             {k: a.get(k) for k in ("kind", "status", "started", "ended", "failure_class", "id")}
             for a in attempts
@@ -129,13 +164,10 @@ def finish(root, exe, ready, session):
     )
     if row["state"] != "ready":
         return result
+    assert row["event_cursor"] > session["cursor"]
     assert [x["id"] for x in ctl("list")] == [rid]
-    workers = [a for a in attempts if a["kind"] == "worker"]
-    assert (
-        len(workers) == 2
-        and len(attempts) == 5
-        and sum(a["kind"] == "integration" for a in attempts) == 1
-    )
+    assert len({a["id"] for a in attempts}) == 5
+    assert [a["kind"] for a in attempts] == ["plan", "worker", "worker", "integration", "review"]
     assert all(a["status"] == "done" for a in attempts)
 
     def stamp(a, key):
@@ -146,13 +178,17 @@ def finish(root, exe, ready, session):
             fraction.ljust(9, "0")
         )
 
-    start = min(stamp(a, "started") for a in workers)
-    assert max(stamp(a, "started") for a in workers) < min(stamp(a, "ended") for a in workers)
+    starts = [stamp(a, "started") for a in attempts]
+    ends = [stamp(a, "ended") for a in attempts]
+    assert all(s <= e for s, e in zip(starts, ends))
+    assert ends[0] <= min(starts[1:3]) and max(starts[1:3]) < min(ends[1:3])
+    assert max(ends[1:3]) <= starts[3] and ends[3] <= starts[4]
     assert (
         row["goal"]["verified"] and not row["goal"]["accepted"] and evidence["configured_checks_passed"]
     )
     assert row["request"]["commander"] == "codex" and row["request"]["mode"] == "local"
     assert submit(ctl) == rid and ctl("inspect", rid) == row
+    assert [x["id"] for x in ctl("list")] == [rid]
     delivery = Path(row["delivery"]).resolve(strict=True)
     assert (
         delivery.is_relative_to(root / "trees")
@@ -202,14 +238,16 @@ def finish(root, exe, ready, session):
         original_clean=True,
         duplicate_suppressed=True,
         parallel=True,
-        first_worker_ns=start,
-        last_end_ns=max(stamp(a, "ended") for a in attempts),
+        plan_end_ns=ends[0],
+        first_worker_ns=min(starts[1:3]),
+        last_end_ns=ends[4],
         cursor=row["event_cursor"],
     )
     return result
 
 
-def remote(phase, tag, release, expected, node, script):
+def remote(phase, tag, release, expected, node, script, window):
+    watchdog, hard_limit = lifetimes(window)
     assert __debug__ and sys.platform == "linux" and os.getuid() != 0
     assert phase in ("preflight", "start", "finish") and re.fullmatch("[0-9a-f]{32}", tag)
     assert re.fullmatch("[0-9a-f]{7,40}", release) and re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", node)
@@ -231,7 +269,7 @@ def remote(phase, tag, release, expected, node, script):
         try:
             harness = root / "harness.py"
             harness.write_text(
-                script + "\nhost_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],service)\n"
+                script + f"\nhost_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],service,{watchdog})\n"
             )
             env = dict(
                 HOME=str(home),
@@ -253,7 +291,7 @@ def remote(phase, tag, release, expected, node, script):
                     "-p",
                     "UMask=0077",
                     "-p",
-                    "RuntimeMaxSec=340",
+                    f"RuntimeMaxSec={hard_limit}",
                     "-p",
                     "TimeoutStopSec=35",
                     "-p",
@@ -294,6 +332,7 @@ def remote(phase, tag, release, expected, node, script):
                 instance=ready["instance"],
                 cursor=ctl("inspect", rid)["event_cursor"],
                 ready_ns=time.time_ns(),
+                ready_mono_ns=time.monotonic_ns(),
             )
             publish(root / "session.json", session)
             cleanup = False
@@ -338,6 +377,37 @@ def routes_verified(report):
     )
 
 
+def assess_offline(report, first, first_duration, gap, window, reconnect_index):
+    assert report["run"] == first["run"] and report["runtime"]["instance"] == first["instance"]
+    ready = reconnect_index == 0 and report["state"] == "ready"
+    report.update(
+        first_session=first, first_session_ns=first_duration, client_absent_ns=gap,
+        offline_seconds=window, first_reconnect_ready=ready, reconnect_count=reconnect_index + 1,
+    )
+    if report["state"] == "ready":
+        # Compare durations, never absolute times from separate hosts. Do not
+        # credit extra delay from SSH setup, slow reconnection or a sleeping Mac.
+        lower = first["ready_ns"] + first_duration + CLOCK_TOLERANCE_NS
+        upper = first["ready_ns"] + window * 10**9 - CLOCK_TOLERANCE_NS
+        valid = (
+            report["clock_stable"] and gap >= window * 10**9
+            and report["elapsed_ns"] + CLOCK_TOLERANCE_NS >= gap
+        )
+        report.update(
+            plan_finished_offline=valid and lower < report["plan_end_ns"] < upper,
+            workers_started_offline=valid and lower < report["first_worker_ns"] < upper,
+            delivered_offline=valid and ready and lower < report["last_end_ns"] < upper,
+            routes_verified=routes_verified(report),
+        )
+    return all(
+        report.get(k)
+        for k in (
+            "verified", "workers_started_offline", "delivered_offline", "routes_verified",
+            "duplicate_suppressed", "original_clean", "checks_replayed", "cleanup",
+        )
+    )
+
+
 def main():
     import inspect
     import fixture
@@ -346,6 +416,10 @@ def main():
 
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--host", required=True)
+    p.add_argument(
+        "--offline-seconds", choices=WINDOWS, type=int, default=54,
+        help="Observation window after closing SSH (default: 54); does not extend Run budget",
+    )
     p.add_argument("--release", required=True)
     p.add_argument("--peer-sha256", required=True)
     p.add_argument("--node-version", required=True, help="Installed NVM Node version, e.g. v26.15.0")
@@ -358,10 +432,12 @@ def main():
     validate("status", args.release, args.peer_sha256)
     tag = secrets.token_hex(16)
     host_code = "import hashlib, json, os, shutil, socket, subprocess, sys, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
-    host_code += f"VERIFY={live.VERIFY!r}\n"
+    host_code += f"VERIFY={live.VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
     host_code += "\n".join(
         inspect.getsource(fn)
-        for fn in [fixture.git_env, fixture.fixture_env, live.service, wait_for, publish, host_service]
+        for fn in [
+            fixture.git_env, fixture.fixture_env, live.service, wait_for, publish, clock_offset, host_service
+        ]
     )
     source = Path(__file__).read_text()
 
@@ -373,6 +449,7 @@ def main():
             args.peer_sha256,
             args.node_version,
             host_code if phase != "finish" else None,
+            args.offline_seconds,
         )
         code = f"DRILL={params!r}\nGOAL={live.GOAL!r}\nVERIFY={live.VERIFY!r}\n" + source
         return json.loads(subprocess.check_output(ssh(args.host), input=code, text=True, timeout=90))
@@ -384,29 +461,20 @@ def main():
     first = visit("start")
     closed = time.monotonic_ns()
     print("Submitted", first["run"], "; disconnected", file=sys.stderr, flush=True)
-    time.sleep(54)
+    time.sleep(args.offline_seconds)
     gap = time.monotonic_ns() - closed
     for attempt in range(11):
         report = visit("finish")
         if not report.get("pending"):
             break
+        if time.monotonic_ns() - closed > 235 * 10**9:
+            raise TimeoutError("Run exceeded its completion deadline; unit cleanup is bounded")
         time.sleep(18)
     else:
         raise TimeoutError("run did not finish; unit has a bounded lifetime")
-    assert report["run"] == first["run"] and report["runtime"]["instance"] == first["instance"]
-    report.update(first_session=first, first_session_ns=closed - begin, client_absent_ns=gap)
-    if report["state"] == "ready":
-        # Bound the window conservatively using durations, not a Mac-to-Linux clock offset.
-        report.update(
-            workers_started_offline=closed - begin < report["first_worker_ns"] - first["ready_ns"] < gap,
-            delivered_offline=attempt == 0 and report["last_end_ns"] - first["ready_ns"] < gap,
-            routes_verified=routes_verified(report),
-        )
+    passed = assess_offline(report, first, closed - begin, gap, args.offline_seconds, attempt)
     print(json.dumps(report, indent=2), flush=True)
-    if not all(
-        report.get(k)
-        for k in ("verified", "workers_started_offline", "delivered_offline", "routes_verified")
-    ):
+    if not passed:
         raise SystemExit("not a passing offline sample")
 
 
