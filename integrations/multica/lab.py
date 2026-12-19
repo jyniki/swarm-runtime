@@ -334,21 +334,24 @@ if os.getenv("MULTICA_TASK_ID"):
         "2s",
         ev=client,
     )
-    time.sleep(2)
-    say("daemon", agentd.poll())
-    prof = mc(
-        "runtime",
-        "profile",
-        "create",
-        "--display-name",
-        "Swarm Demo",
-        "--command-name",
-        "swarm-multica-demo",
-        "--runtime-type",
-        "opencode",
-        "--daemon-id",
-        did,
-    )
+    # A busy host can take more than two seconds to register this daemon.
+    # Retry only the explicit pre-insert refusal from Multica 0.16.1.
+    deadline = time.monotonic() + 15
+    while True:
+        if agentd.poll() is not None:
+            raise RuntimeError("Multica daemon exited before registration")
+        try:
+            prof = mc(
+                "runtime", "profile", "create", "--display-name", "Swarm Demo",
+                "--command-name", "swarm-multica-demo", "--runtime-type", "opencode",
+                "--daemon-id", did,
+            )
+            break
+        except RuntimeError as err:
+            if ("daemon_id must select a registered local machine" not in str(err)
+                    or time.monotonic() >= deadline):
+                raise
+            time.sleep(.35)
     say("custom profile created")
     for i in range(12):
         runtimes = mc("runtime", "list")
