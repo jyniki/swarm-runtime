@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,7 +123,19 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 		if os.Getenv("SWARM_JCODE_MODE") == "shared" {
 			ret.SharedTrace = &SharedTrace{Failure: "setup"}
 		}
-		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd, evidence, ret.SharedTrace)
+		var diag JcodeDiagnostic
+		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd, evidence, ret.SharedTrace, &diag)
+		if ret.SharedTrace == nil {
+			if e == nil {
+				diag.Stage = "candidate"
+			}
+			defer func() {
+				if err != nil {
+					ret.JcodeDiagnostic = &diag
+					ret.Text, ret.Session = "", ""
+				}
+			}()
+		}
 	} else {
 		var out []byte
 		out, e = execute(ctx, wd, baseEnv(), nil, c.Actions[t.Action]...)
@@ -163,16 +173,19 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	ret.Passed = true
 	return ret, nil
 }
-func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace) (string, string, []Route, error) {
+func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *JcodeDiagnostic) (string, string, []Route, error) {
+	diag.Stage = "setup"
 	h := filepath.Join(attemptDir(r, a), "jcode")
 	if e := os.Mkdir(h, 0700); e != nil {
 		return "", "", nil, e
 	}
+	diag.Stage = "preflight"
 	proxy, e := newRelay(ctx, c, r, a)
 	if e != nil {
 		return "", "", nil, e
 	}
 	defer proxy.close()
+	diag.Stage = "setup"
 	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, c.WorkerGroup)
 	if e = atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
 		return "", "", nil, e
@@ -200,22 +213,17 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
 	rows := proxy.snapshot()
 	enrich(ctx, c, rows)
-	if e == nil {
-		e = verifyRoutes(rows, workerModel)
-	}
+	text, session := diag.observe(b, e)
 	if e != nil {
 		return "", "", rows, e
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(b))
-	scanner.Buffer(make([]byte, 8192), 16<<20)
-	for scanner.Scan() {
-		var ev struct {
-			Type, Text string
-			Session    string `json:"session_id"`
-		}
-		if json.Unmarshal(scanner.Bytes(), &ev) == nil && ev.Type == "done" && len(rows) > 0 {
-			return trim(ev.Text, 8000), ev.Session, rows, nil
-		}
+	if e = verifyRoutes(rows, workerModel); e != nil {
+		diag.Stage = "route"
+		return "", "", rows, e
 	}
-	return "", "", rows, errors.New("no Jcode done event via configured gateway")
+	if diag.DoneEvents == 0 {
+		diag.Stage = "missing_done"
+		return "", "", rows, errors.New("no Jcode done event via configured gateway")
+	}
+	return text, session, rows, nil
 }
