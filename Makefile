@@ -9,6 +9,7 @@ build:
 test:
 	$(GO) test -race ./...
 verify: test
+	python3 -B integrations/test_boundaries.py "$(GO)"
 	$(GO) vet ./...
 	$(GO) mod verify
 smoke: build

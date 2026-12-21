@@ -1,22 +1,21 @@
 package engine
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
 // The goals row points at the sole current run. All counters live in its
 // transactional snapshot, so claiming a new run and inheriting its
 // allowance cannot race the commit of a receipt or an idempotency key.
-func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
+func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	g := r.Goal
-	var current string
-	err := tx.QueryRow("SELECT run FROM goals WHERE id=?", g.ID).Scan(&current)
-	if errors.Is(err, sql.ErrNoRows) && creating {
-		_, err = tx.Exec("INSERT INTO goals(id,run) VALUES(?,?)", g.ID, r.ID)
-		return err
+	current, err := tx.GoalRun(g.ID)
+	if err == nil && current == "" && creating {
+		return tx.ClaimGoal(g.ID, r.ID, "")
 	}
 	if err != nil {
 		return err
@@ -28,7 +27,7 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 		return nil
 	}
 	var body []byte
-	if err = tx.QueryRow("SELECT body FROM runs WHERE id=?", current).Scan(&body); err != nil {
+	if err = tx.RunBody(current, &body); err != nil {
 		return err
 	}
 	var old Run
@@ -63,8 +62,7 @@ func reserveGoal(tx *sql.Tx, r *Run, creating bool) error {
 	for i := range g.Decisions {
 		g.Decisions[i].Expires = minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour)).UTC().Format(time.RFC3339Nano)
 	}
-	_, err = tx.Exec("UPDATE goals SET run=? WHERE id=? AND run=?", r.ID, g.ID, current)
-	return err
+	return tx.ClaimGoal(g.ID, r.ID, current)
 }
 
 // A new, explicitly submitted target revision may change its outcome criteria,

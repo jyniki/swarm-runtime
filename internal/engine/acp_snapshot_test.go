@@ -18,7 +18,7 @@ func TestACPAndMCPDemoEventPages(t *testing.T) {
 	session, _ := c.ask("session/new", object{"cwd": opts.root})
 	sid := session["sessionId"].(string)
 	c.ask("session/prompt", acpTextPrompt(sid, "/check"))
-	ids, err := en.store.ids(false)
+	ids, err := en.store.db.IDs(false)
 	must(t, err)
 	row, err := en.store.get(ids[0])
 	must(t, err)

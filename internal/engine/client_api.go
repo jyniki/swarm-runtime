@@ -52,7 +52,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				if key == "" {
 					key = q.Header.Get("Idempotency-Key")
 				}
-				rec, err := en.store.receipt(g.key(key))
+				rec, err := en.store.db.Receipt(g.key(key))
 				if err != nil || rec.RunID != id || !g.Control || rec.OperationID != key {
 					conflict(w)
 					return
@@ -107,7 +107,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		})
 	}
 	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
-		rows, e := en.store.visibleRuns(validGrants(q))
+		rows, e := en.store.db.VisibleRuns(jsonBytes(validGrants(q)))
 		if e != nil {
 			conflict(w)
 			return
@@ -142,7 +142,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	})
 	if principal.Control {
 		m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
-			id, e := en.store.receiptID(principal.key(q.PathValue("key")))
+			id, e := en.store.db.ReceiptID(principal.key(q.PathValue("key")))
 			if e != nil {
 				reply(w, 404, object{"error": "receipt not confirmed"})
 				return
@@ -202,7 +202,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				return
 			}
 			key := s.key(q.Header.Get("Idempotency-Key"))
-			if _, err := en.store.receiptID(key); err != nil {
+			if _, err := en.store.db.ReceiptID(key); err != nil {
 				if !one(cmd.Op, s.actions(snap.Run)...) {
 					deny(w)
 					return

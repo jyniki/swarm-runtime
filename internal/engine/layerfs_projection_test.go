@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/workspace"
 )
 
 // Opt-in: replay exactly the same single-file edit on a synthetic dependency
@@ -44,7 +46,7 @@ func TestLayerFSProjectionCost(t *testing.T) {
 			a := &Attempt{ID: uid(), Node: "local"}
 			must(t, os.MkdirAll(attemptDir(r, a), 0700))
 			start := time.Now()
-			res, err := runWorker(ctx, c, r, task("edit", "one", "a"), a)
+			res, err := localWorker(ctx, c, r, task("edit", "one", "a"), a)
 			elapsed := time.Since(start)
 			must(t, err)
 			if hash == "" {
@@ -71,7 +73,7 @@ func TestDetachedProjection(t *testing.T) {
 	tree, err := g(ctx, dir, "write-tree")
 	must(t, err)
 	output := t.TempDir()
-	must(t, copyTree(dir, output))
+	must(t, workspace.CopyTree(dir, output))
 	must(t, os.WriteFile(filepath.Join(output, "start"), []byte("edit\n"), 0600))
 	must(t, os.WriteFile(filepath.Join(output, "extra"), []byte("new"), 0600))
 	if _, _, err := diff(ctx, dir, output, tree, []string{"start"}); err == nil || !strings.Contains(err.Error(), "outside task scope") {
@@ -125,7 +127,7 @@ func TestLayerFSProjectionParity(t *testing.T) {
 	run := func(job Task) (*Attempt, error) {
 		a := &Attempt{ID: uid(), Node: "local", Task: job.ID}
 		must(t, os.MkdirAll(attemptDir(r, a), 0700))
-		res, err := runWorker(ctx, c, r, job, a)
+		res, err := localWorker(ctx, c, r, job, a)
 		a.Result = res
 		if err == nil {
 			a.Status = "done"

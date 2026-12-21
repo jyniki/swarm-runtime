@@ -152,7 +152,7 @@ func TestInboxScopePaginationAndExpiry(t *testing.T) {
 		r.Goal.Decisions = nil
 		must(t, en.store.record(r, "created", nil))
 	}
-	recent, err := en.store.visibleRuns(c.Grants)
+	recent, err := en.store.db.VisibleRuns(jsonBytes(c.Grants))
 	must(t, err)
 	if len(recent) != 500 || slices.ContainsFunc(recent, func(row map[string]string) bool { return row["id"] == old.ID }) {
 		t.Fatal("bad recent history fixture")

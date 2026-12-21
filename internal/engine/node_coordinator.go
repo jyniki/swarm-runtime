@@ -111,7 +111,7 @@ func coordinatorCLI(ctx context.Context, c Config, args []string) error {
 		return err
 	}
 	defer s.close()
-	ids, err := s.ids(false)
+	ids, err := s.db.IDs(false)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
@@ -38,29 +39,8 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 	if e != nil {
 		return nil, e
 	}
-	if cmd.Epoch != r.Epoch || cmd.Revision != r.Revision {
-		return nil, errors.New("stale commander epoch or task revision")
-	}
-	if one(r.State, "cancelled", "cancelling") && cmd.Op != "bind" {
-		return nil, errors.New("cancelled run")
-	}
-	if r.Goal != nil {
-		if r.State == "ready" && !one(cmd.Op, "accept", "bind", "message") {
-			return nil, errors.New("goal already delivered")
-		}
-		if r.CancelRequested && !one(cmd.Op, "reconcile", "recover", "bind") {
-			return nil, errors.New("goal cancellation in progress")
-		}
-		if cmd.Op == "switch" || cmd.Op == "approve" {
-			return nil, errors.New("unsupported goal command")
-		}
-	}
-	if !one(cmd.Op, "reconcile", "recover", "bind") && !(r.Goal != nil && one(cmd.Op, "decide", "cancel")) {
-		for _, a := range r.Attempts {
-			if a.Status == "unknown" {
-				return nil, errors.New("resolve unknown outcome first")
-			}
-		}
+	if err := r.lifecycle().Allow(cmd.Op, cmd.Epoch, cmd.Revision); err != nil {
+		return nil, err
 	}
 	bad := errors.New("command not valid in current state")
 	switch cmd.Op {
@@ -91,7 +71,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		r.State = "queued"
 		r.Reason = ""
 	case "cancel":
-		r.resetGoal()
+		r.Goal.Reset(time.Now())
 		r.State = "cancelling"
 		r.CancelRequested = true
 		r.Pending = ""
@@ -111,7 +91,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 			}
 			r.archivePlan("user_revision")
 			r.Goal.Revision++
-			r.resetGoal()
+			r.Goal.Reset(time.Now())
 		}
 		r.Instructions = append(r.Instructions, cmd.Value)
 		r.State = "revising"

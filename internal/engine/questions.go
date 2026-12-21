@@ -2,13 +2,14 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
 var questionID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -58,25 +59,7 @@ func (s *questionService) stop() {
 }
 
 func (en *Engine) recoverQuestions() error {
-	_, err := en.store.db.Exec(`UPDATE questions SET status='unknown',result=? WHERE status='running'`, jsonBytes(questionResult{Error: "interrupted"}))
-	return err
-}
-
-func questionKeyUsed(tx *sql.Tx, key string) (bool, error) {
-	var used bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM question_keys WHERE key=?)`, key).Scan(&used)
-	return used, err
-}
-
-func bindQuestionKey(tx *sql.Tx, key, id, op string) error {
-	result, err := tx.Exec(`INSERT INTO question_keys(key,question,op) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM commands WHERE key=?)`, key, id, op, key)
-	if err != nil {
-		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return errQuestionConflict
-	}
-	return nil
+	return en.store.db.InterruptQuestions(jsonBytes(questionResult{Error: "interrupted"}))
 }
 
 // A side question consumes at most one turn (classification + generation).
@@ -98,10 +81,7 @@ func (en *Engine) questionAvailable(r *Run) bool {
 	if !questionsAllowed(en.c, r) {
 		return false
 	}
-	var allowed bool
-	err := en.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?) AND count(*) < 3
- AND count(*) FILTER (WHERE status IN ('running','unknown'))=0 FROM questions WHERE goal=?`, r.Goal.ID, r.ID, r.Goal.ID).Scan(&allowed)
-	return err == nil && allowed
+	return en.store.db.QuestionAvailable(r.Goal.ID, r.ID)
 }
 
 func (en *Engine) questionGrant(ctx context.Context, principal *Grant, id string) *Grant {
@@ -118,14 +98,13 @@ func (en *Engine) questionGrant(ctx context.Context, principal *Grant, id string
 
 func (en *Engine) questionByID(id, owner string) (questionReceipt, string, error) {
 	var out questionReceipt
-	var payload []byte
-	var fp string
-	err := en.store.db.QueryRow(`SELECT id,run,epoch,revision,goal_revision,status,result,fingerprint FROM questions WHERE id=? AND owner=?`, id, owner).Scan(&out.ID, &out.RunID, &out.Epoch, &out.Revision, &out.GoalRevision, &out.Status, &payload, &fp)
-	if err == nil {
-		out.Reserved = 2
-		err = decode(payload, &out.questionResult)
+	row, err := en.store.db.Question(id, owner)
+	if err != nil {
+		return out, "", err
 	}
-	return out, fp, err
+	out = questionReceipt{ID: id, RunID: row.RunID, Epoch: row.Epoch, Revision: row.Revision, GoalRevision: row.GoalRevision, Status: row.Status, Reserved: 2}
+	err = decode(row.Payload, &out.questionResult)
+	return out, row.Fingerprint, err
 }
 
 func (en *Engine) registerQuestions(m *http.ServeMux, principal *Grant) {
@@ -192,7 +171,7 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 			return out, errQuestionConflict
 		}
 		return old, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if !errors.Is(err, store.ErrNotFound) {
 		return out, err
 	}
 	r, err := en.store.get(id)
@@ -210,15 +189,12 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 	if err != nil {
 		return out, err
 	}
-	tx, err := en.store.db.BeginTx(ctx, nil)
+	tx, err := en.store.db.BeginWriteContext(ctx)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	if err = bindQuestionKey(tx, g.key(key), key, "ask"); err != nil {
-		return out, err
-	}
-	_, err = tx.Exec(`INSERT INTO questions VALUES(?,?,?,?,?,?,?,?,'running',?)`, key, g.Digest, id, r.Goal.ID, fp, r.Epoch, r.Revision, r.Goal.Revision, jsonBytes(questionResult{}))
+	err = tx.StartQuestion(g.key(key), key, g.Digest, r.Goal.ID, store.Question{RunID: id, Fingerprint: fp, Epoch: r.Epoch, Revision: r.Revision, GoalRevision: r.Goal.Revision, Payload: jsonBytes(questionResult{})})
 	if err != nil {
 		return out, err
 	}
@@ -259,26 +235,14 @@ func (en *Engine) cancelQuestion(g *Grant, id, key string) (questionReceipt, err
 	if err != nil {
 		return out, err
 	}
-	var previous string
-	err = en.store.db.QueryRow(`SELECT question FROM question_keys WHERE key=? AND op='cancel'`, g.key(key)).Scan(&previous)
+	previous, err := en.store.db.Cancellation(g.key(key))
 	if err == nil && previous == id {
 		return out, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) || out.Status != "running" {
+	if !errors.Is(err, store.ErrNotFound) || out.Status != "running" {
 		return out, errQuestionConflict
 	}
-	tx, err := en.store.db.Begin()
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	if err = bindQuestionKey(tx, g.key(key), id, "cancel"); err != nil {
-		return out, err
-	}
-	if _, err = tx.Exec(`UPDATE questions SET status='cancelled' WHERE id=? AND status='running'`, id); err != nil {
-		return out, err
-	}
-	if err = tx.Commit(); err != nil {
+	if err = en.store.db.CancelQuestion(g.key(key), id); err != nil {
 		return out, err
 	}
 	if job, ok := en.questions.active[id]; ok {
@@ -312,23 +276,20 @@ func (en *Engine) answerQuestion(ctx context.Context, g *Grant, r *Run, prompt q
 	if err := en.store.finishQuestion(r, prompt.ID, turn, status, result); err != nil {
 		// A failed answer commit must never leave a locally finished job
 		// reporting "running" indefinitely, or cause another paid request.
-		if _, e := en.store.db.Exec(`UPDATE questions SET status='unknown',result=? WHERE id=? AND status='running'`, jsonBytes(questionResult{Error: "receipt_unavailable"}), prompt.ID); e != nil {
+		if e := en.store.db.MarkUnknown(prompt.ID, jsonBytes(questionResult{Error: "receipt_unavailable"})); e != nil {
 			log.Print("question receipt unavailable; reconciliation required")
 		}
 	}
 }
 
 func (s *Store) finishQuestion(r *Run, id, turn, status string, result questionResult) error {
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginWrite()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	changed, err := tx.Exec(`UPDATE questions SET status=?,result=? WHERE id=? AND status='running'`, status, jsonBytes(result), id)
-	if err != nil {
-		return err
-	}
-	if n, err := changed.RowsAffected(); err != nil || n != 1 {
+	changed, err := tx.FinishQuestion(id, status, jsonBytes(result))
+	if err != nil || !changed {
 		return err // A durable cancellation wins against a late response.
 	}
 	if status == "answered" {

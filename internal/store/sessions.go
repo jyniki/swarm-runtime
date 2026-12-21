@@ -1,8 +1,10 @@
-package engine
+package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Empty IDs denote a missing binding. Other database errors are never
@@ -15,22 +17,22 @@ func optionalID(row *sql.Row) (string, error) {
 	}
 	return id, err
 }
-func (s *Store) sessionRun(ref string) (string, error) {
-	return optionalID(s.db.QueryRow("SELECT run FROM sessions WHERE ref=?", ref))
+func (s *Database) SessionRun(ref string) (string, error) {
+	return optionalID(s.conn.QueryRow("SELECT run FROM sessions WHERE ref=?", ref))
 }
-func (s *Store) commandRun(key string) (string, error) {
-	return optionalID(s.db.QueryRow("SELECT run FROM commands WHERE key=?", key))
+func (s *Database) CommandRun(key string) (string, error) {
+	return optionalID(s.conn.QueryRow("SELECT run FROM commands WHERE key=?", key))
 }
-func (s *Store) sessionAction(ref, event string) (string, string, error) {
+func (s *Database) SessionAction(ref, event string) (string, string, error) {
 	var op, id string
-	err := s.db.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, event).Scan(&op, &id)
+	err := s.conn.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, event).Scan(&op, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
 	return op, id, err
 }
-func (s *Store) sessionHistory(ref string) ([]string, error) {
-	rows, err := s.db.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
+func (s *Database) SessionHistory(ref string) ([]string, error) {
+	rows, err := s.conn.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
 	if err != nil {
 		return nil, err
 	}
@@ -45,18 +47,19 @@ func (s *Store) sessionHistory(ref string) ([]string, error) {
 	}
 	return out, rows.Err()
 }
-func (s *Store) bindSession(ref, source, id, op, event string) error {
-	tx, e := s.db.Begin()
+func (s *Database) BindSession(ref, source, id, op, event string) error {
+	tx, e := s.BeginWrite()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if e = bindTx(tx, ref, source, id, op, event); e != nil {
+	if e = tx.Bind(ref, source, id, op, event); e != nil {
 		return e
 	}
 	return tx.Commit()
 }
-func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
+func (t *Tx) Bind(ref, source, id, op, event string) error {
+	tx := t.tx
 	if op == "use" {
 		var owned string
 		if err := tx.QueryRow("SELECT run FROM session_history WHERE ref=? AND run=?", ref, id).Scan(&owned); err != nil {
@@ -64,7 +67,7 @@ func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
 		}
 	}
 	query := "INSERT INTO sessions(ref,run) VALUES(?,?)"
-	if one(op, "new", "use") {
+	if op == "new" || op == "use" {
 		query += " ON CONFLICT(ref) DO UPDATE SET run=excluded.run"
 	}
 	if _, e := tx.Exec(query, ref, id); e != nil {
@@ -78,9 +81,16 @@ func bindTx(tx *sql.Tx, ref, source, id, op, event string) error {
 			return e
 		}
 	}
-	if _, e := tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, id); e != nil {
-		return e
+	if err := t.Link(source, ref, id); err != nil {
+		return err
 	}
-	_, e := tx.Exec("INSERT INTO events(run,time,type,data) VALUES(?,?,?,?)", id, now(), "session.bound", jsonBytes(object{"source": source, "op": op}))
-	return e
+	data, err := json.Marshal(map[string]string{"source": source, "op": op})
+	if err != nil {
+		return err
+	}
+	return t.event(id, time.Now().UTC().Format(time.RFC3339Nano), "session.bound", data)
+}
+func (t *Tx) Link(source, ref, id string) error {
+	_, err := t.tx.Exec("INSERT OR IGNORE INTO links VALUES(?,?,?)", source, ref, id)
+	return err
 }

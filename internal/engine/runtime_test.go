@@ -117,9 +117,9 @@ func TestDAGAndReplay(t *testing.T) {
 	}
 	_, e = en.command(r.ID, Command{Op: "approve", Epoch: 1, Revision: 1, Value: "verified"}, "ok")
 	must(t, e)
-	events, e := en.store.events(r.ID, 0)
+	events, e := en.store.db.Events(r.ID, 0)
 	must(t, e)
-	later, e := en.store.events(r.ID, events[1].Seq)
+	later, e := en.store.db.Events(r.ID, events[1].Seq)
 	must(t, e)
 	if len(later) != len(events)-2 {
 		t.Fatal("cursor replay")

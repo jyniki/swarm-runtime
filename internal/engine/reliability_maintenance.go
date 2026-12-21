@@ -2,13 +2,11 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/recovery"
+	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
 const admissionPrefix = "disk admission: "
@@ -160,7 +159,6 @@ func inspectAttempt(ctx context.Context, c Config, r *Run, a *Attempt, preview b
 func inspectMaintenance(ctx context.Context, c Config, mode, filter string) (maintenanceReport, error) {
 	report := maintenanceReport{Mode: mode, ReadOnly: true, Attempts: []inspection{}}
 	var e error
-	sqlite := url.URL{Scheme: "file", Path: filepath.Join(home(), "state.db"), RawQuery: "mode=ro&_pragma=busy_timeout%285000%29"}
 	statePath := filepath.Join(home(), "state.db")
 	if _, statErr := os.Stat(statePath); os.IsNotExist(statErr) {
 		report.Integrity = "not_initialized"
@@ -169,43 +167,24 @@ func inspectMaintenance(ctx context.Context, c Config, mode, filter string) (mai
 	} else if statErr != nil {
 		return report, statErr
 	}
-	db, e := sql.Open("sqlite", sqlite.String())
-	if e != nil {
-		return report, e
-	}
-	defer db.Close()
-	if mode == "doctor" {
-		if e = db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&report.Integrity); e != nil {
-			return report, e
-		}
-	}
 	if report.Available, e = freeBytes(home()); e != nil {
 		return report, e
 	}
-	rows, e := db.QueryContext(ctx, "SELECT id,body FROM runs WHERE ?='' OR id=? ORDER BY id", filter, filter)
-	if e != nil {
-		return report, e
-	}
-	defer rows.Close()
 	var runs []Run
 	known := map[string]bool{}
-	for rows.Next() {
-		var id string
-		var b []byte
+	report.Integrity, e = store.Inspect(ctx, home(), filter, mode == "doctor", func(id string, b []byte) error {
 		var r Run
-		if e = rows.Scan(&id, &b); e != nil {
-			return report, e
-		}
-		if e = json.Unmarshal(b, &r); e != nil {
-			return report, e
+		if err := json.Unmarshal(b, &r); err != nil {
+			return err
 		}
 		if id != r.ID || !safeID.MatchString(id) {
-			return report, errors.New("invalid run identity")
+			return errors.New("invalid run identity")
 		}
 		known[id] = true
 		runs = append(runs, r)
-	}
-	if e = rows.Err(); e != nil {
+		return nil
+	})
+	if e != nil {
 		return report, e
 	}
 	report.Runs = len(runs)

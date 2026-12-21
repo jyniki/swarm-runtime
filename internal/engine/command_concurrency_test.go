@@ -166,7 +166,7 @@ func TestConcurrentAdmissionAndCancelledFollower(t *testing.T) {
 	if a.run.ID != b.run.ID {
 		t.Fatal("double dispatch")
 	}
-	ids, err := en.store.ids(false)
+	ids, err := en.store.db.IDs(false)
 	must(t, err)
 	if len(ids) != 2 {
 		t.Fatal(ids)

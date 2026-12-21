@@ -62,7 +62,7 @@ func TestDurableReceiptRecovery(t *testing.T) {
 				} else if r.State != "blocked" || r.Attempts[0].Status != "unknown" {
 					t.Fatalf("corrupt receipt accepted: %+v", r.Attempts[0])
 				}
-				events, e := en.store.events(r.ID, 0)
+				events, e := en.store.db.Events(r.ID, 0)
 				must(t, e)
 				num := 0
 				for _, ev := range events {
@@ -97,13 +97,14 @@ func TestAccountingFailureRetriesReceiptOnly(t *testing.T) {
 	x.Result.Passed = true
 	must(t, atomicFile(filepath.Join(dir, "receipt.json"), jsonBytes(x)))
 	// A synthetic database fault simulates the interval between durable receipt and SQLite commit.
-	_, e = en.store.db.Exec(`CREATE TEMP TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+	db := fixtureDB(t)
+	_, e = db.Exec(`CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	must(t, e)
 	en.finish(r.ID, &x)
 	if !en.unrecorded[r.ID] {
 		t.Fatal("failed accounting was dropped")
 	}
-	_, e = en.store.db.Exec(`DROP TRIGGER no_events`)
+	_, e = db.Exec(`DROP TRIGGER no_events`)
 	must(t, e)
 	en.repairUnrecorded()
 	r, e = en.store.get(r.ID)
@@ -133,7 +134,7 @@ func TestReadOnlyMaintenanceAndAdmission(t *testing.T) {
 	normal, e := en.create(ctx, makeRun(task("edit", "one", "a")), uid())
 	must(t, e)
 	normal = waitFor(t, en, normal.ID, "awaiting_review")
-	events, e := en.store.events(normal.ID, 0)
+	events, e := en.store.db.Events(normal.ID, 0)
 	must(t, e)
 	p, e := inspectMaintenance(ctx, c, "preview", normal.ID)
 	must(t, e)
@@ -141,7 +142,7 @@ func TestReadOnlyMaintenanceAndAdmission(t *testing.T) {
 		t.Fatalf("bad preview %+v", p)
 	}
 	must(t, verifyDelivery(ctx, normal))
-	after, e := en.store.events(normal.ID, 0)
+	after, e := en.store.db.Events(normal.ID, 0)
 	must(t, e)
 	if len(after) != len(events) {
 		t.Fatal("read-only audit changed the event log")

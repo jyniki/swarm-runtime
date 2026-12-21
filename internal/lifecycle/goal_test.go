@@ -1,0 +1,37 @@
+package lifecycle
+
+import (
+	"testing"
+	"time"
+)
+
+func TestGoalDecisionExpiryAndRevision(t *testing.T) {
+	at := time.Unix(2000, 0).UTC()
+	g := GoalState{Verified: true, Accepted: true, DeliveryHash: "old", Decisions: []GoalDecision{
+		{Status: "pending", Expires: at.Format(time.RFC3339Nano)},
+		{Status: "pending", Expires: at.Add(time.Second).Format(time.RFC3339Nano)},
+		{Status: "approved"},
+		{Status: "pending", Expires: "invalid"},
+	}}
+	if !g.Expire(at) || g.Expire(at) || g.Decisions[0].Status != "expired" || g.Decisions[3].Status != "expired" || g.Decisions[1].Status != "pending" {
+		t.Fatal(g.Decisions)
+	}
+	g.Reset(at)
+	if g.Accepted || g.Verified || g.DeliveryHash != "" || g.Evidence == nil || g.Decisions[1].Status != "superseded" || g.Decisions[2].Status != "approved" {
+		t.Fatal(g)
+	}
+}
+func TestRepairScopeAndLimits(t *testing.T) {
+	g := GoalState{Revision: 2, Budget: GoalBudget{MaxRepairs: 1, MaxAttempts: 3}, RepairLog: []GoalRepair{{GoalRevision: 1, Key: "gap"}}}
+	if g.RepairAction("gap", "worker") != "retry_worker" || g.RepairAction("gap", "integration") != "replan" {
+		t.Fatal("prior target prevented repair")
+	}
+	g.Repairs = 1
+	if g.RepairAction("gap", "worker") != "stop_budget" {
+		t.Fatal("budget ignored")
+	}
+	g.RepairLog = append(g.RepairLog, GoalRepair{GoalRevision: 2, Key: "gap"})
+	if g.RepairAction("gap", "review") != "stop_no_progress" {
+		t.Fatal("gap repeated")
+	}
+}

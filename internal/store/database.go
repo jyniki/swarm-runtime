@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,7 +11,7 @@ import (
 )
 
 type Database struct {
-	*sql.DB
+	conn *sql.DB
 	lock *os.File
 }
 
@@ -38,4 +39,34 @@ func Open(dir string) (*Database, error) {
 	return s, nil
 }
 
-func (db *Database) Close() error { return errors.Join(db.DB.Close(), db.lock.Close()) }
+func (db *Database) Close() error { return errors.Join(db.conn.Close(), db.lock.Close()) }
+
+func Inspect(ctx context.Context, dir, filter string, check bool, visit func(string, []byte) error) (string, error) {
+	db, err := sql.Open("sqlite", dbURI(dir, "mode=ro&_pragma=busy_timeout%285000%29"))
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var integrity string
+	if check {
+		if err = db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&integrity); err != nil {
+			return "", err
+		}
+	}
+	rows, err := db.QueryContext(ctx, "SELECT id,body FROM runs WHERE ?='' OR id=? ORDER BY id", filter, filter)
+	if err != nil {
+		return integrity, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return integrity, err
+		}
+		if err := visit(id, body); err != nil {
+			return integrity, err
+		}
+	}
+	return integrity, rows.Err()
+}
