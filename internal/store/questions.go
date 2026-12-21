@@ -9,22 +9,22 @@ type Question struct {
 }
 
 func (s *Database) InterruptQuestions(payload []byte) error {
-	_, err := s.Exec(`UPDATE questions SET status='unknown',result=? WHERE status='running'`, payload)
+	_, err := s.conn.Exec(`UPDATE questions SET status='unknown',result=? WHERE status='running'`, payload)
 	return err
 }
 func (s *Database) MarkUnknown(id string, payload []byte) error {
-	_, err := s.Exec(`UPDATE questions SET status='unknown',result=? WHERE id=? AND status='running'`, payload, id)
+	_, err := s.conn.Exec(`UPDATE questions SET status='unknown',result=? WHERE id=? AND status='running'`, payload, id)
 	return err
 }
 func (s *Database) QuestionAvailable(goal, run string) bool {
 	var allowed bool
-	err := s.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?) AND count(*) < 3
+	err := s.conn.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?) AND count(*) < 3
  AND count(*) FILTER (WHERE status IN ('running','unknown'))=0 FROM questions WHERE goal=?`, goal, run, goal).Scan(&allowed)
 	return err == nil && allowed
 }
 func (s *Database) Question(id, owner string) (Question, error) {
 	var q Question
-	err := s.QueryRow(`SELECT run,epoch,revision,goal_revision,status,result,fingerprint FROM questions WHERE id=? AND owner=?`, id, owner).Scan(&q.RunID, &q.Epoch, &q.Revision, &q.GoalRevision, &q.Status, &q.Payload, &q.Fingerprint)
+	err := s.conn.QueryRow(`SELECT run,epoch,revision,goal_revision,status,result,fingerprint FROM questions WHERE id=? AND owner=?`, id, owner).Scan(&q.RunID, &q.Epoch, &q.Revision, &q.GoalRevision, &q.Status, &q.Payload, &q.Fingerprint)
 	return q, err
 }
 func (t *Tx) bindQuestionKey(key, id, op string) error {
@@ -50,7 +50,7 @@ func (t *Tx) StartQuestion(key, id, owner, goal string, q Question) error {
 }
 func (s *Database) Cancellation(key string) (string, error) {
 	var id string
-	err := s.QueryRow(`SELECT question FROM question_keys WHERE key=? AND op='cancel'`, key).Scan(&id)
+	err := s.conn.QueryRow(`SELECT question FROM question_keys WHERE key=? AND op='cancel'`, key).Scan(&id)
 	return id, err
 }
 func (s *Database) CancelQuestion(key, id string) error {

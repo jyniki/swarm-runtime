@@ -11,7 +11,7 @@ import (
 )
 
 type Database struct {
-	*sql.DB
+	conn *sql.DB
 	lock *os.File
 }
 
@@ -39,7 +39,7 @@ func Open(dir string) (*Database, error) {
 	return s, nil
 }
 
-func (db *Database) Close() error { return errors.Join(db.DB.Close(), db.lock.Close()) }
+func (db *Database) Close() error { return errors.Join(db.conn.Close(), db.lock.Close()) }
 
 func Inspect(ctx context.Context, dir, filter string, check bool, visit func(string, []byte) error) (string, error) {
 	db, err := sql.Open("sqlite", dbURI(dir, "mode=ro&_pragma=busy_timeout%285000%29"))

@@ -97,13 +97,14 @@ func TestAccountingFailureRetriesReceiptOnly(t *testing.T) {
 	x.Result.Passed = true
 	must(t, atomicFile(filepath.Join(dir, "receipt.json"), jsonBytes(x)))
 	// A synthetic database fault simulates the interval between durable receipt and SQLite commit.
-	_, e = en.store.db.Exec(`CREATE TEMP TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+	db := fixtureDB(t)
+	_, e = db.Exec(`CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	must(t, e)
 	en.finish(r.ID, &x)
 	if !en.unrecorded[r.ID] {
 		t.Fatal("failed accounting was dropped")
 	}
-	_, e = en.store.db.Exec(`DROP TRIGGER no_events`)
+	_, e = db.Exec(`DROP TRIGGER no_events`)
 	must(t, e)
 	en.repairUnrecorded()
 	r, e = en.store.get(r.ID)

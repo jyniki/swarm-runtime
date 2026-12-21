@@ -15,7 +15,7 @@ type Tx struct{ tx *sql.Tx }
 
 func (s *Database) BeginWrite() (*Tx, error) { return s.BeginWriteContext(context.Background()) }
 func (s *Database) BeginWriteContext(ctx context.Context) (*Tx, error) {
-	tx, err := s.BeginTx(ctx, nil)
+	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -35,16 +35,16 @@ func (t *Tx) event(id, updated, kind string, data []byte) error {
 	return err
 }
 func (s *Database) RunBody(id string, body *[]byte) error {
-	return s.QueryRow("SELECT body FROM runs WHERE id=?", id).Scan(body)
+	return s.conn.QueryRow("SELECT body FROM runs WHERE id=?", id).Scan(body)
 }
 func (t *Tx) RunBody(id string, body *[]byte) error {
 	return t.tx.QueryRow("SELECT body FROM runs WHERE id=?", id).Scan(body)
 }
 func (s *Database) Snapshot(id string, body *[]byte, cursor *int64) error {
-	return s.QueryRow(`SELECT body, COALESCE((SELECT MAX(seq) FROM events WHERE run=runs.id),0) FROM runs WHERE id=?`, id).Scan(body, cursor)
+	return s.conn.QueryRow(`SELECT body, COALESCE((SELECT MAX(seq) FROM events WHERE run=runs.id),0) FROM runs WHERE id=?`, id).Scan(body, cursor)
 }
 func (s *Database) Command(key string) (fp, id string, err error) {
-	err = s.QueryRow("SELECT fingerprint,run FROM commands WHERE key=?", key).Scan(&fp, &id)
+	err = s.conn.QueryRow("SELECT fingerprint,run FROM commands WHERE key=?", key).Scan(&fp, &id)
 	return
 }
 func (t *Tx) GoalRun(goal string) (string, error) {
@@ -75,7 +75,7 @@ func (s *Database) IDs(active bool) ([]string, error) {
 		q += " WHERE state IN ('queued','running','cancelling','pausing','switching','revising','waiting')"
 	}
 	q += " ORDER BY updated"
-	rows, e := s.Query(q)
+	rows, e := s.conn.Query(q)
 	if e != nil {
 		return nil, e
 	}
@@ -98,7 +98,7 @@ func (s *Database) CheckCursor(id string, seq int64) error {
 		return nil
 	}
 	var ok bool
-	if err := s.QueryRow("SELECT EXISTS(SELECT 1 FROM events WHERE run=? AND seq=?)", id, seq).Scan(&ok); err != nil {
+	if err := s.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM events WHERE run=? AND seq=?)", id, seq).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
@@ -108,7 +108,7 @@ func (s *Database) CheckCursor(id string, seq int64) error {
 }
 
 func (s *Database) Events(id string, after int64) ([]protocol.Event, error) {
-	rows, e := s.Query("SELECT seq,run,time,type,data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 256", id, after)
+	rows, e := s.conn.Query("SELECT seq,run,time,type,data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 256", id, after)
 	if e != nil {
 		return nil, e
 	}
@@ -129,7 +129,7 @@ func (s *Database) Events(id string, after int64) ([]protocol.Event, error) {
 }
 
 func (s *Database) ListRuns(source, ref string) ([]map[string]string, error) {
-	rows, e := s.Query(`SELECT id,state,updated,json_extract(CAST(body AS TEXT),'$.request.project'),json_extract(CAST(body AS TEXT),'$.request.goal') FROM runs WHERE ( ?='' OR id IN (SELECT run FROM links WHERE source=? AND ref=?)) ORDER BY updated DESC LIMIT 500`, source, source, ref)
+	rows, e := s.conn.Query(`SELECT id,state,updated,json_extract(CAST(body AS TEXT),'$.request.project'),json_extract(CAST(body AS TEXT),'$.request.goal') FROM runs WHERE ( ?='' OR id IN (SELECT run FROM links WHERE source=? AND ref=?)) ORDER BY updated DESC LIMIT 500`, source, source, ref)
 	if e != nil {
 		return nil, e
 	}

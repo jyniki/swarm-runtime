@@ -39,7 +39,7 @@ func (t *Tx) RecordCommand(key, fp string, receipt protocol.Receipt) error {
 func (s *Database) Receipt(key string) (protocol.Receipt, error) {
 	var b []byte
 	var v protocol.Receipt
-	if err := s.QueryRow("SELECT receipt FROM commands WHERE key=?", key).Scan(&b); err != nil {
+	if err := s.conn.QueryRow("SELECT receipt FROM commands WHERE key=?", key).Scan(&b); err != nil {
 		return v, err
 	}
 	err := json.Unmarshal(b, &v)
@@ -53,7 +53,7 @@ const visibleTurnSQL = ` FROM turns WHERE run=? AND (owner='' OR owner=? OR ?)`
 func (s *Database) VisibleTurns(id string, after, through int64, owner string, admin bool) (protocol.TurnPage, error) {
 	page := protocol.TurnPage{Items: []protocol.Turn{}}
 	if through == 0 {
-		if err := s.QueryRow("SELECT COALESCE(MAX(seq),0)"+visibleTurnSQL, id, owner, admin).Scan(&through); err != nil {
+		if err := s.conn.QueryRow("SELECT COALESCE(MAX(seq),0)"+visibleTurnSQL, id, owner, admin).Scan(&through); err != nil {
 			return page, err
 		}
 	}
@@ -63,13 +63,13 @@ func (s *Database) VisibleTurns(id string, after, through int64, owner string, a
 	for _, cursor := range []int64{after, through} {
 		if cursor != 0 {
 			var n int
-			if err := s.QueryRow("SELECT 1"+visibleTurnSQL+" AND seq=?", id, owner, admin, cursor).Scan(&n); err != nil {
+			if err := s.conn.QueryRow("SELECT 1"+visibleTurnSQL+" AND seq=?", id, owner, admin, cursor).Scan(&n); err != nil {
 				return page, err
 			}
 		}
 	}
 	page.Through = through
-	rows, err := s.Query("SELECT seq,body"+visibleTurnSQL+" AND seq>? AND seq<=? ORDER BY seq LIMIT 100", id, owner, admin, after, through)
+	rows, err := s.conn.Query("SELECT seq,body"+visibleTurnSQL+" AND seq>? AND seq<=? ORDER BY seq LIMIT 100", id, owner, admin, after, through)
 	if err != nil {
 		return page, err
 	}

@@ -198,7 +198,7 @@ func TestQuestionCancelAndRestart(t *testing.T) {
 		t.Fatal("cancel affected execution")
 	}
 	// Simulate a durable reservation left behind after an interrupted service.
-	_, err = en.store.db.Exec(`UPDATE questions SET status='running' WHERE id=?`, askID)
+	_, err = fixtureDB(t).Exec(`UPDATE questions SET status='running' WHERE id=?`, askID)
 	must(t, err)
 	en.store.close()
 	restarted, err := engine(en.c)

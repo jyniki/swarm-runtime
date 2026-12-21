@@ -1,6 +1,20 @@
 package engine
 
-import "testing"
+import (
+	"database/sql"
+	"net/url"
+	"path/filepath"
+	"testing"
+)
+
+func fixtureDB(t *testing.T) *sql.DB {
+	t.Helper()
+	uri := url.URL{Scheme: "file", Path: filepath.Join(home(), "state.db"), RawQuery: "mode=rw&_pragma=busy_timeout%285000%29"}
+	db, err := sql.Open("sqlite", uri.String())
+	must(t, err)
+	t.Cleanup(func() { must(t, db.Close()) })
+	return db
+}
 
 func TestFailedCreationRollsBackEveryProjection(t *testing.T) {
 	c, q := goalDemo(t)
@@ -10,7 +24,8 @@ func TestFailedCreationRollsBackEveryProjection(t *testing.T) {
 	q.Source, q.Reference = "studio", "chat"
 	const key = "atomic-creation"
 	binding := &sessionBinding{op: "new", event: "first"}
-	_, err = en.store.db.Exec(`CREATE TEMP TRIGGER reject_creation BEFORE INSERT ON events WHEN NEW.type='created' BEGIN SELECT RAISE(ABORT,'created failed'); END`)
+	db := fixtureDB(t)
+	_, err = db.Exec(`CREATE TRIGGER reject_creation BEFORE INSERT ON events WHEN NEW.type='created' BEGIN SELECT RAISE(ABORT,'created failed'); END`)
 	must(t, err)
 	create := func() (*Run, error) {
 		en.mu.Lock()
@@ -22,12 +37,12 @@ func TestFailedCreationRollsBackEveryProjection(t *testing.T) {
 	}
 	for _, table := range []string{"runs", "events", "commands", "sessions", "session_history", "session_actions", "links", "goals", "turns"} {
 		var n int
-		must(t, en.store.db.QueryRow("SELECT count(*) FROM "+table).Scan(&n))
+		must(t, db.QueryRow("SELECT count(*) FROM "+table).Scan(&n))
 		if n != 0 {
 			t.Fatalf("%s: %d leaked rows", table, n)
 		}
 	}
-	_, err = en.store.db.Exec(`DROP TRIGGER reject_creation`)
+	_, err = db.Exec(`DROP TRIGGER reject_creation`)
 	must(t, err)
 	first, err := create()
 	must(t, err)
@@ -38,7 +53,7 @@ func TestFailedCreationRollsBackEveryProjection(t *testing.T) {
 	}
 	for _, table := range []string{"runs", "commands", "sessions", "session_history", "session_actions", "links", "goals", "turns"} {
 		var n int
-		must(t, en.store.db.QueryRow("SELECT count(*) FROM "+table).Scan(&n))
+		must(t, db.QueryRow("SELECT count(*) FROM "+table).Scan(&n))
 		if n != 1 {
 			t.Fatalf("%s: expected one row, got %d", table, n)
 		}

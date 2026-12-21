@@ -7,7 +7,7 @@ import (
 
 func (s *Database) ReceiptID(key string) (string, error) {
 	var id string
-	e := s.QueryRow("SELECT run FROM commands WHERE key=?", key).Scan(&id)
+	e := s.conn.QueryRow("SELECT run FROM commands WHERE key=?", key).Scan(&id)
 	return id, e
 }
 
@@ -19,7 +19,7 @@ const authorizedRecords = ` FROM records
  AND json_extract(data,'$.path')=json_extract(g.value,'$.root') AND json_extract(data,'$.origin')=json_extract(g.value,'$.origin') `
 
 func (s *Database) VisibleRuns(grants json.RawMessage) ([]map[string]string, error) {
-	rows, err := s.Query(`WITH records AS (SELECT id,state,updated,CAST(body AS TEXT) AS data FROM runs)
+	rows, err := s.conn.Query(`WITH records AS (SELECT id,state,updated,CAST(body AS TEXT) AS data FROM runs)
  SELECT records.id,state,updated,json_extract(data,'$.request.goal'),json_extract(data,'$.request.project')`+authorizedRecords+`ORDER BY updated DESC,records.id LIMIT 500`, string(grants))
 	if err != nil {
 		return nil, err
@@ -38,11 +38,11 @@ func (s *Database) VisibleRuns(grants json.RawMessage) ([]map[string]string, err
 
 // A later status update of an earlier Run must not switch a chat's current goal.
 func (s *Database) LatestOrca(ref string) (string, error) {
-	return optionalID(s.QueryRow(`SELECT run FROM links WHERE source='orca' AND ref=? ORDER BY rowid DESC LIMIT 1`, ref))
+	return optionalID(s.conn.QueryRow(`SELECT run FROM links WHERE source='orca' AND ref=? ORDER BY rowid DESC LIMIT 1`, ref))
 }
 
 func (s *Database) Inbox(ctx context.Context, grants json.RawMessage, visit func(int, []byte) error) error {
-	rows, err := s.QueryContext(ctx, `WITH records AS (
+	rows, err := s.conn.QueryContext(ctx, `WITH records AS (
  SELECT id,updated,CAST(body AS TEXT) AS data FROM runs
  WHERE state IN ('running','queued','revising','pausing','waiting','ready','blocked','paused'))
  SELECT g.key,records.data`+authorizedRecords+`

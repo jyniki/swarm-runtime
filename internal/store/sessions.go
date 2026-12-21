@@ -18,21 +18,21 @@ func optionalID(row *sql.Row) (string, error) {
 	return id, err
 }
 func (s *Database) SessionRun(ref string) (string, error) {
-	return optionalID(s.QueryRow("SELECT run FROM sessions WHERE ref=?", ref))
+	return optionalID(s.conn.QueryRow("SELECT run FROM sessions WHERE ref=?", ref))
 }
 func (s *Database) CommandRun(key string) (string, error) {
-	return optionalID(s.QueryRow("SELECT run FROM commands WHERE key=?", key))
+	return optionalID(s.conn.QueryRow("SELECT run FROM commands WHERE key=?", key))
 }
 func (s *Database) SessionAction(ref, event string) (string, string, error) {
 	var op, id string
-	err := s.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, event).Scan(&op, &id)
+	err := s.conn.QueryRow("SELECT op,run FROM session_actions WHERE ref=? AND event=?", ref, event).Scan(&op, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
 	return op, id, err
 }
 func (s *Database) SessionHistory(ref string) ([]string, error) {
-	rows, err := s.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
+	rows, err := s.conn.Query("SELECT run FROM session_history WHERE ref=? ORDER BY seq DESC", ref)
 	if err != nil {
 		return nil, err
 	}
