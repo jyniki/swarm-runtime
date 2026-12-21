@@ -1,0 +1,42 @@
+---
+config:
+  theme: base
+  themeVariables:
+    background: '#ffffff'
+    primaryColor: '#f8fafc'
+    primaryTextColor: '#0f172a'
+    primaryBorderColor: '#64748b'
+    lineColor: '#64748b'
+    secondaryColor: '#eef2ff'
+    tertiaryColor: '#ecfdf5'
+    fontFamily: 'Arial, Helvetica, sans-serif'
+    fontSize: '16px'
+---
+flowchart TD
+    A[用户提交目标] --> B[解析项目身份与 Git 基线]
+    B --> C{协议、授权、路由和检查是否通过}
+    C -- 否 --> X[返回诊断<br/>零业务读写、零派工、零推理]
+    C -- 是 --> D[创建 Goal 与 Run<br/>固定当前修订和授权快照]
+    D --> E[Codex 调查与规划]
+    E --> F[Jcode 按任务和文件范围并行执行]
+    F --> G[集成 Worktree]
+    G --> H[运行注册检查与证据核验]
+    H --> I{Goal Judge}
+    I -- 达标 --> J[生成交付哈希与 Worktree]
+    I -- 缺口且有预算 --> K[创建修订并有限重规划]
+    K --> F
+    I -- 必须由用户决定 --> L[Decision Inbox<br/>暂停相关依赖，其他任务继续]
+    L --> M{用户决定}
+    M -- 批准 --> G
+    M -- 拒绝 --> K
+    I -- 结果未知或预算耗尽 --> N[blocked<br/>保留现场，等待核销]
+    J --> O[工作台读取回执、证据和交付]
+
+    classDef input fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
+    classDef control fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
+    classDef success fill:#ecfdf5,stroke:#059669,stroke-width:1.5px,color:#064e3b
+    classDef blocked fill:#fff7ed,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12
+    class A,B input
+    class C,D,E,F,G,H,I,K,L,M control
+    class J,O success
+    class X,N blocked

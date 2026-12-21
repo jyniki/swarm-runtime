@@ -1,0 +1,71 @@
+---
+config:
+  theme: base
+  themeVariables:
+    background: '#ffffff'
+    primaryColor: '#f8fafc'
+    primaryTextColor: '#0f172a'
+    primaryBorderColor: '#64748b'
+    lineColor: '#64748b'
+    secondaryColor: '#eef2ff'
+    tertiaryColor: '#ecfdf5'
+    fontFamily: 'Arial, Helvetica, sans-serif'
+    fontSize: '16px'
+---
+flowchart LR
+    subgraph Clients[工作台与接入端]
+        CLI[swarmctl CLI]
+        Studio[Swarm Studio]
+        Orca[Orca Bot / MCP]
+        T3[T3 Code / ACP]
+        Multica[Multica Agent]
+    end
+
+    subgraph Runtime[Swarm Runtime · Go · swarm/3]
+        API[HTTP / SSE / ACP / MCP]
+        Auth[项目身份与授权]
+        Engine[单协调器 Engine]
+        Goal[Goal / Run / Revision]
+        Scheduler[任务图与并行调度]
+        Recovery[回执核销与恢复]
+        Evidence[证据、审查与交付]
+        Store[(SQLite 状态库)]
+        Worktree[(Git Worktree)]
+        LayerFS[(LayerFS 可选隔离层)]
+    end
+
+    subgraph Models[模型执行链]
+        Magpie[Magpie + Jev]
+        Controller[Codex Controller<br/>group/swarm-controller<br/>openai/gpt-6.3-astra]
+        Worker[Jcode Workers<br/>group/swarm-worker<br/>deepseek/deepseek-flash]
+    end
+
+    CLI --> API
+    Studio --> API
+    Orca --> API
+    T3 --> API
+    Multica --> API
+    API --> Auth --> Engine
+    Engine --> Goal
+    Engine --> Scheduler
+    Engine --> Recovery
+    Engine --> Evidence
+    Goal --> Store
+    Recovery --> Store
+    Evidence --> Store
+    Scheduler --> Worktree
+    Scheduler -. parallel isolation .-> LayerFS
+    Engine --> Magpie
+    Magpie --> Controller
+    Magpie --> Worker
+    Controller --> Engine
+    Worker --> Scheduler
+
+    classDef client fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
+    classDef runtime fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
+    classDef storage fill:#ecfdf5,stroke:#059669,stroke-width:1.5px,color:#064e3b
+    classDef model fill:#fff7ed,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12
+    class CLI,Studio,Orca,T3,Multica client
+    class API,Auth,Engine,Goal,Scheduler,Recovery,Evidence runtime
+    class Store,Worktree,LayerFS storage
+    class Magpie,Controller,Worker model
