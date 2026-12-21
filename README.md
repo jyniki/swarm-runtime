@@ -53,11 +53,11 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 本机需 Git、Go 1.26+、Python 3.11+。开发者可以直接安装当前 Go module：
 
 ```sh
-go install github.com/jyniki/swarm-runtime@latest
+go install github.com/jyniki/swarm-runtime/cmd/swarmctl@latest
 swarm-runtime version
 ```
 
-Go 安装会生成名为 `swarm-runtime` 的命令。Release 压缩包同时提供 `swarmctl`、`swarmd` 和 `swarm-mcp` 别名。`cmd/swarmctl` 的标准命令目录拆分列入下一批结构化重构，在此之前以上两种入口都由同一个 Runtime 二进制实现。
+Go 安装会生成名为 `swarmctl` 的命令。Release 压缩包同时提供 `swarmctl`、`swarmd` 和 `swarm-mcp` 别名。`cmd/swarmctl` 是标准命令入口；Release 压缩包同时提供 `swarmctl`、`swarmd` 和 `swarm-mcp` 别名。
 
 源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 

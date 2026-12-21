@@ -2,7 +2,7 @@ GO ?= go
 BIN ?= $(HOME)/.local/bin
 .PHONY: build test verify install smoke linux
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl .
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl ./cmd/swarmctl
 	ln -sf swarmctl bin/swarm
 	ln -sf swarmctl bin/swarmd
 	ln -sf swarmctl bin/swarm-mcp
@@ -14,7 +14,7 @@ verify: test
 smoke: build
 	python3 integrations/smoke.py bin/swarmctl
 linux:
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl-linux-amd64 .
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
 install: build
 	mkdir -p "$(BIN)"
 	test ! -e "$(BIN)/swarm" && test ! -e "$(BIN)/swarmctl" && test ! -e "$(BIN)/swarmd" && test ! -e "$(BIN)/swarm-mcp"

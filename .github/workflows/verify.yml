@@ -44,9 +44,9 @@ jobs:
       - name: Build native and cross-platform command
         run: |
           mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl .
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 .
+          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl ./cmd/swarmctl
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
           bin/swarmctl version
       - name: Local Git isolation and release inputs
         run: python3 -B integrations/test_release_inputs.py
