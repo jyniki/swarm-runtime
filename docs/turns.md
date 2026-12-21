@@ -18,7 +18,7 @@ Studio 必须使用私有 `studio.json` 和当前实例握手，具备 `turns` �
 
 ## 侧问
 
-在首次授权时显式执行 `swarmctl studio grant sample --control --questions`。已有授权不自动扩权。没有 `ask` 动作、合成实例、只读授权、失效项目、绑定无效、未知结果、超限或无法保证指定的硬金额上限均不执行。固定 Codex 总控路由，发起前复查双组与原策略指纹，单次无工具 Responses 请求，禁止续轮和回退。只传问题及有限目标状态、任务与已验证检查投影；不会创建 Run、Attempt、执行指令或审批。每个 Goal 最多 3 问、同时 1 问，每问不超过 60 秒及剩余期限。预留分类和生成两个请求，另给执行主线保留两个请求；不因中断或取消退还预留。这是请求上限，不是金额保证。实际出口、服务模型和费用按可得回执核验，未知不推断。无法核实模型或费用时不交付回答。
+在首次授权时显式执行 `swarmctl studio grant sample --control --questions`。已有授权不自动扩权。没有 `ask` 动作、合成实例、只读授权、失效项目、绑定无效、未知结果或请求额度不足均不执行。固定 Codex 总控路由，发起前复查双组与原策略指纹，单次无工具 Responses 请求，禁止续轮和回退。只传问题及有限目标状态、任务与已验证检查投影；不会创建 Run、Attempt、执行指令或审批。每个 Goal 最多 3 问、同时 1 问，每问不超过 60 秒及剩余期限。预留分类和生成两个请求，另给执行主线保留两个请求；不因中断或取消退还预留。这是请求上限；达到 Codex 或 Runtime 可观测请求额度就停止。实际出口和服务模型按可得回执核验，未知不推断。当前契约没有金额预算字段。
 
 - `POST /v1/runs/{id}/questions`：`Idempotency-Key` 必须是 UUID，正文例如 `{"text":"哪个检查覆盖倒序？","epoch":1,"revision":1,"goal_revision":1}`，最多 4096 字节问题文本。问答只对原授权且仍有问答权限的 Studio 可见。
 - `GET /v1/questions/{uuid}` 查原问题；`POST /v1/questions/{uuid}/cancel` 用独立新 UUID，正文 `{}`。取消只作用于该问题，不保证上游免计费。`running`、`answered`、`failed`、`cancelled`、`unknown` 分开；重启时未完成者转 `unknown`，停止后续侧问。断线仅查原 ID。回答 `parent_id` 绑定问题；出处只允许 `state`、`task:…`、`check:…`。回答不是验收证据。仅明确确认的修改走 `message`。

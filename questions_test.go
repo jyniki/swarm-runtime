@@ -160,6 +160,13 @@ func TestQuestionReplayAfterRevision(t *testing.T) {
 	callQuestion(t, h, ask, askID, in, 403)
 }
 
+func TestGoalRejectsRemovedMonetaryField(t *testing.T) {
+	var budget GoalBudget
+	if err := decode([]byte(`{"max_usd":0.01,"max_requests":4,"max_attempts":4,"max_seconds":60,"max_repairs":0}`), &budget); err == nil {
+		t.Fatal("removed monetary field accepted")
+	}
+}
+
 func TestQuestionCancelAndRestart(t *testing.T) {
 	en, r := questionFixture(t)
 	h := en.api("test-local-token")
@@ -216,7 +223,6 @@ func TestQuestionBounds(t *testing.T) {
 	}
 	h := en.api("test-local-token")
 	for _, change := range []func(*Run){
-		func(r *Run) { r.Goal.Budget.MaxUSD = new(float64) },
 		func(r *Run) { r.Goal.Budget.MaxRequests = 3 },
 		func(r *Run) { r.Goal.PriorRequests = r.Goal.Budget.MaxRequests - 3 },
 		func(r *Run) { r.Deadline = 0 },

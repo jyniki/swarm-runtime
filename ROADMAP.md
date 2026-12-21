@@ -41,7 +41,7 @@
 |Codex 总控：规划、决策、验收|`group/swarm-controller`|`openai/gpt-6.3-astra`|
 |Jcode 并行：开发、测试、修复|`group/swarm-worker`|`deepseek/deepseek-flash`|
 
-两组均为 `classifier=jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。职责固定模型，Jev 只按当前轮任务判断强度。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。目标模型不可用时明确阻塞。请求档位、Jev 建议、网关发送、可核实的生效档位、实际服务模型和费用分别记录；无观测记 `unknown`/`null`。策略校准留给稳定后的 SW-017。
+两组均为 `classifier=jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。职责固定模型，Jev 只按当前轮任务判断强度。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。目标模型不可用时明确阻塞。请求档位、Jev 建议、网关发送、可核实的生效档位和实际服务模型分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 

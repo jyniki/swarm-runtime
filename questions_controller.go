@@ -171,7 +171,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	rows := []Route{row}
 	enrich(ctx, c, rows)
 	row = rows[0]
-	if verifyRoutes(rows, controllerModel) != nil || !sameModel(controllerModel, row.Served) || !row.CostKnown {
+	if verifyRoutes(rows, controllerModel) != nil || !sameModel(controllerModel, row.Served) {
 		return result, errQuestionUnknown
 	}
 	var text string
