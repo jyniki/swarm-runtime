@@ -58,8 +58,9 @@ def snapshot(src, repo=ROOT):
 
 def copy_preflight_inputs(repo, src):
     """A dirty checkout or unpacked source can run the same checks, not claim a release."""
-    for pattern in ('*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go', 'integrations/*.py',
-                    'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp',
+    for pattern in ('cmd/swarmctl/**/*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go',
+                    'pkg/**/*.go', 'integrations/*.py',
+                    'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp', 'integrations/multica/**/*.py',
                     *DEMO):
         for path in repo.glob(pattern):
             relative = path.relative_to(repo)
@@ -92,7 +93,7 @@ def verify(root, go):
     other, = (t for t in TARGETS if t != host)
     system, arch = other.split('-')
     cross = src/'bin'/('swarmctl-'+other)
-    subprocess.run([go, 'build', '-trimpath', '-ldflags=-s -w', '-o', cross, '.'],
+    subprocess.run([go, 'build', '-trimpath', '-ldflags=-s -w', '-o', cross, './cmd/swarmctl'],
                    cwd=src, env=dict(env, GOOS=system, GOARCH=arch, CGO_ENABLED='0'), check=True)
     return info, {'swarmctl-'+host: native, cross.name: cross}
 

@@ -39,15 +39,25 @@ jobs:
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...
+      - name: Keep public packages independent of engine and SQLite
+        run: |
+          go list -deps ./pkg/... > "$RUNNER_TEMP/public-deps.txt"
+          if grep -Ex 'modernc.org/sqlite|github.com/jyniki/swarm-runtime/internal/(engine|store)' "$RUNNER_TEMP/public-deps.txt"; then
+            exit 1
+          fi
       - name: Race detection and synthetic repository tests
         run: go test -count=1 -race -timeout=5m ./...
       - name: Build native and cross-platform command
         run: |
           mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl .
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 .
+          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl ./cmd/swarmctl
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
           bin/swarmctl version
+      - name: Verify Go install entry point
+        run: |
+          GOBIN="$RUNNER_TEMP/swarm-bin" go install github.com/jyniki/swarm-runtime/cmd/swarmctl
+          test "$(bin/swarmctl version)" = "$("$RUNNER_TEMP/swarm-bin/swarmctl" version)"
       - name: Local Git isolation and release inputs
         run: python3 -B integrations/test_release_inputs.py
       - name: Verify SSH peer identity without a network connection

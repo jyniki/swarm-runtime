@@ -1,0 +1,317 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/recovery"
+)
+
+// The coordinator sends only the approved step, never a checkout, credential or binary.
+type dispatch struct {
+	Version                        string `json:"version"`
+	Instance                       string `json:"instance"`
+	Protocol                       string `json:"protocol"`
+	ID, Run, Project, Base, Origin string
+	ModelPolicy                    string `json:"model_policy,omitempty"`
+	Task                           Task
+	Timeout, Requests              int
+	Instructions                   []string
+	Previous                       []string
+}
+type receipt struct {
+	Protocol    string `json:"protocol"`
+	ID          string
+	Fingerprint string
+	Result      Result
+	Error       string
+}
+
+func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
+	n := c.Nodes[a.Node]
+	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
+		return Result{}, errors.New("missing project authorization, origin or read-only scope")
+	}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
+	for _, d := range t.Depends {
+		prev := r.latest(d)
+		if prev == nil || prev.Result.Patch != "" {
+			return Result{}, errors.New("remote task requires published dependency baseline")
+		}
+		job.Previous = append(job.Previous, trim(prev.Result.Text, 2000))
+	}
+	action := t.Action
+	if one(action, "", "jcode") {
+		if !hashRE.MatchString(r.ModelPolicy) || len(r.ModelPolicy) != 64 {
+			return Result{}, errors.New("model policy required for remote execution")
+		}
+		action = ""
+		job.ModelPolicy = r.ModelPolicy
+	}
+	if len(t.Write) > 0 {
+		if _, err := g(ctx, r.Path, "remote", "get-url", n.Fetch[r.Request.Project]); err != nil {
+			return Result{}, errors.New("candidate fetch remote unavailable")
+		}
+	}
+	peer, err := verifyPeer(ctx, n, job.Project, job.Base, job.Origin, job.ModelPolicy, action, len(t.Write) > 0)
+	if err != nil {
+		return Result{}, err
+	}
+	job.Instance = peer.Instance
+	job.Version = peer.Version
+	if job.ModelPolicy != "" {
+		job.Requests = 4
+		if e := reserve(ctx, r.ID, c.MaxRequests, job.Requests); e != nil {
+			return Result{}, e
+		}
+	}
+	raw := jsonBytes(job)
+	if e := atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw); e != nil {
+		return Result{}, e
+	}
+	result, e := sshCall(ctx, n, "node-exec", raw)
+	if e == nil {
+		e = receiveCandidate(ctx, n, r, a, &result)
+	}
+	return result, e
+}
+func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error) {
+	var job dispatch
+	if decode(raw, &job) != nil || job.Protocol != Protocol {
+		return Result{}, errors.New("incompatible node dispatch")
+	}
+	b, e := nodeTransport(ctx, n, op, raw)
+	if e != nil {
+		return Result{}, fmt.Errorf("%w: %v", recovery.ErrUnknown, e)
+	}
+	var out receipt
+	if e = decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
+		return Result{}, recovery.ErrUnknown
+	}
+	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.Valid()) {
+		return Result{}, recovery.ErrUnknown
+	}
+	if out.Error != "" {
+		if strings.Contains(out.Error, "publication unconfirmed") {
+			return Result{}, fmt.Errorf("%w: %s", recovery.ErrUnknown, out.Error)
+		}
+		return out.Result, errors.New(out.Error)
+	}
+	if !out.Result.Passed {
+		return Result{}, fmt.Errorf("%w: missing pass evidence", recovery.ErrUnknown)
+	}
+	return out.Result, nil
+}
+func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, error) {
+	var j dispatch
+	if e := decode(raw, &j); e != nil {
+		return receipt{}, e
+	}
+	if j.Protocol != Protocol {
+		return receipt{}, errors.New("incompatible node protocol")
+	}
+	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 || j.Requests < 1 {
+		return receipt{}, errors.New("invalid remote job")
+	}
+	dir := filepath.Join(home(), "node-jobs", j.ID)
+	file := filepath.Join(dir, "receipt.json")
+	out := receipt{Protocol: Protocol, ID: j.ID, Fingerprint: digest(raw)}
+	if b, e := os.ReadFile(file); e == nil {
+		var prev receipt
+		if decode(b, &prev) != nil || prev.Protocol != Protocol || prev.ID != j.ID || prev.Fingerprint != out.Fingerprint {
+			return out, errors.New("job id mismatch")
+		}
+		if inspect && strings.Contains(prev.Error, "publication unconfirmed") && len(j.Task.Write) > 0 {
+			path, err := resolve(ctx, c, j.Project)
+			if err != nil || origin(ctx, path) != j.Origin || !confirmPublication(ctx, path, c.Publish[j.Project], j.ID, prev.Result) {
+				return out, recovery.ErrUnknown
+			}
+			prev.Error = ""
+		}
+		return prev, nil
+	}
+	if inspect {
+		return out, recovery.ErrUnknown
+	}
+	if e := os.MkdirAll(filepath.Dir(dir), 0700); e != nil {
+		return out, e
+	}
+	if e := os.Mkdir(dir, 0700); e != nil {
+		return out, recovery.ErrUnknown
+	}
+	runJob := func() (Result, error) {
+		path, e := resolve(ctx, c, j.Project)
+		if e != nil {
+			return Result{}, e
+		}
+		if origin(ctx, path) != j.Origin {
+			return Result{}, errors.New("origin mismatch")
+		}
+		if id, err := verifyBase(ctx, path, j.Base); err != nil || id != j.Base {
+			return Result{}, errors.New("git baseline mismatch")
+		}
+		var destination string
+		if len(j.Task.Write) > 0 {
+			destination = candidatePushDestination(ctx, path, c.Publish[j.Project])
+			if destination == "" {
+				return Result{}, errors.New("candidate publication requires one push destination")
+			}
+		}
+		t := j.Task
+		t.Node = "local"
+		t.Depends = nil
+		req := Request{Project: j.Project, Base: j.Base, Mode: "local"}
+		if e = validatePlan(c, req, []Task{t}, false); e != nil {
+			return Result{}, e
+		}
+		a := &Attempt{ID: j.ID, Node: "local"}
+		r := &Run{ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
+		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
+			return Result{}, e
+		}
+		c.MaxRequests = min(c.MaxRequests, j.Requests)
+		jobCtx, cancel := context.WithTimeout(ctx, time.Duration(min(c.Timeout, j.Timeout))*time.Second)
+		defer cancel()
+		v, err := runLocalWorker(jobCtx, c, r, t, a, j.Previous)
+		if err == nil && len(t.Write) > 0 {
+			err = publishCandidate(jobCtx, c, r, a, &v, destination)
+		}
+		v.Patch = ""
+		return v, err
+	}
+	result, e := runJob()
+	out.Result = result
+	if e != nil {
+		out.Error = trim(e.Error(), 500)
+	}
+	return out, atomicFile(file, jsonBytes(out))
+}
+
+// A single configured Git remote may fan out to several push URLs. Check
+// before dispatch and again at publication; a Worker may have changed config.
+func candidatePushDestination(ctx context.Context, path, remote string) string {
+	if !safeID.MatchString(remote) {
+		return ""
+	}
+	urls, err := g(ctx, path, "remote", "get-url", "--push", "--all", remote)
+	if err != nil || urls == "" || strings.ContainsAny(urls, "\r\n") {
+		return ""
+	}
+	// Keep the URL (which can contain credentials) out of receipts and diagnostics.
+	return digest([]byte(urls))
+}
+
+// Both peers must explicitly opt in to an approved Git transport. Never force
+// update an existing ref. The receiving side re-diffs against the pinned parent.
+func candidateRef(r *Run, a *Attempt) string { return "refs/swarm/candidates/" + a.ID }
+func publishCandidate(ctx context.Context, c Config, r *Run, a *Attempt, res *Result, destination string) (err error) {
+	remote := c.Publish[r.Request.Project]
+	b, e := loadPatch(res.Patch, res.Hash)
+	if e != nil {
+		return errors.New("missing patch")
+	}
+	dir, e := worktree(ctx, c, r, a)
+	if e != nil {
+		return e
+	}
+	defer func() { err = errors.Join(err, removeWT(r, dir)) }()
+	if _, e = git(ctx, dir, b, "apply", "--index", "--binary", "-"); e != nil {
+		return e
+	}
+	tree, e := g(ctx, dir, "write-tree")
+	if e != nil {
+		return e
+	}
+	commit, e := g(ctx, dir, "-c", "user.name=Swarm Worker", "-c", "user.email=swarm@example.invalid", "commit-tree", tree, "-p", r.Request.Base, "-m", "Swarm candidate "+a.ID)
+	if e != nil {
+		return e
+	}
+	ref := candidateRef(r, a)
+	if destination == "" || candidatePushDestination(ctx, dir, remote) != destination {
+		return errors.New("candidate push destination changed")
+	}
+	existing, err := g(ctx, dir, "ls-remote", "--refs", remote, ref)
+	if err != nil {
+		return errors.New("cannot verify unused candidate ref")
+	}
+	if existing != "" {
+		return errors.New("candidate ref already exists")
+	}
+	res.GitRef = ref
+	res.Commit = commit
+	if _, e = g(ctx, dir, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+ref+":", remote, commit+":"+ref); e != nil {
+		return fmt.Errorf("publication unconfirmed; inspect %s before retry", ref)
+	}
+	return nil
+}
+func confirmPublication(ctx context.Context, path, remote, id string, res Result) bool {
+	if !safeID.MatchString(remote) || res.GitRef != "refs/swarm/candidates/"+id || !hashRE.MatchString(res.Commit) || !res.Passed || !hashRE.MatchString(res.Hash) || len(res.Hash) != 64 {
+		return false
+	}
+	row, err := g(ctx, path, "ls-remote", "--refs", remote, res.GitRef)
+	return err == nil && row == res.Commit+"\t"+res.GitRef
+}
+func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
+	t := r.task(a.Task)
+	if len(t.Write) == 0 {
+		if res.GitRef != "" || res.Commit != "" || res.Hash != "" || len(res.Files) > 0 {
+			return errors.New("unexpected output for read task")
+		}
+		return nil
+	}
+	remote := n.Fetch[r.Request.Project]
+	if !safeID.MatchString(remote) || res.GitRef != candidateRef(r, a) || !hashRE.MatchString(res.Commit) {
+		return errors.New("invalid candidate reference")
+	}
+	if !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
+		return fmt.Errorf("%w: published candidate not confirmed", recovery.ErrUnknown)
+	}
+	// Fetch objects without updating any refs in the project. The receipt's
+	// exact commit, not a mutable local tracking reference, is the sole input.
+	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef); e != nil {
+		return fmt.Errorf("%w: failed to fetch candidate", recovery.ErrUnknown)
+	}
+	head, e := verifyBase(ctx, r.Path, res.Commit)
+	if e != nil || head != res.Commit || !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
+		return fmt.Errorf("%w: candidate changed during fetch", recovery.ErrUnknown)
+	}
+	// Local refs/replace must not rewrite the parent or contents attested by the peer.
+	parents, e := g(ctx, r.Path, "--no-replace-objects", "show", "--no-patch", "--format=%P", head)
+	if e != nil || parents != r.Request.Base {
+		return errors.New("candidate not based on run SHA")
+	}
+	b, e := git(ctx, r.Path, nil, "--no-replace-objects", "diff", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", r.Request.Base, head, "--")
+	if e != nil || len(b) == 0 || digest(b) != res.Hash {
+		return errors.New("candidate content mismatch")
+	}
+	names, e := git(ctx, r.Path, nil, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", r.Request.Base, head, "--")
+	if e != nil {
+		return e
+	}
+	var files []string
+	for _, f := range strings.Split(string(names), "\x00") {
+		if f == "" {
+			continue
+		}
+		if !plan.ValidPath(f) || !plan.Within(f, t.Write) {
+			return errors.New("remote candidate outside scope")
+		}
+		files = append(files, f)
+	}
+	if len(files) == 0 || !slices.Equal(files, res.Files) {
+		return errors.New("candidate file list mismatch")
+	}
+	patch := filepath.Join(attemptDir(r, a), "candidate.patch")
+	if err := atomicFile(patch, b); err != nil {
+		return err
+	}
+	res.Patch = patch
+	return nil
+}

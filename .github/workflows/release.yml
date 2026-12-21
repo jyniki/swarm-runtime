@@ -47,7 +47,7 @@ jobs:
           for target in linux-amd64 darwin-arm64; do
             os=${target%-*}
             arch=${target#*-}
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o "dist/swarmctl-$target" .
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o "dist/swarmctl-$target" ./cmd/swarmctl
           done
           (cd dist && shasum -a 256 swarmctl-* > SHA256SUMS)
       - name: Publish GitHub release

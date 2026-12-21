@@ -51,6 +51,7 @@ def check_archives(root):
 def main():
     if not __debug__:
         raise SystemExit('Do not disable checks')
+    required = ('cmd/swarmctl/main.go', 'pkg/protocol/protocol.go', 'integrations/multica/test_receipts.py')
     with tempfile.TemporaryDirectory(prefix='release-inputs-') as tmp:
         root = Path(tmp).resolve()
         outer = root/'outer'
@@ -67,6 +68,9 @@ def main():
                 package = repo/'internal/one/two'
                 package.mkdir(parents=True)
                 (package/'value.go').write_text('committed')
+                for name in required:
+                    (repo/name).parent.mkdir(parents=True, exist_ok=True)
+                    (repo/name).write_text(name)
                 (repo/'.gitignore').write_text('extra.go\n')
                 commit(repo, fixture_env(repo, repo/'state', 1, live=live))
                 assert (repo/'.git').is_dir()
@@ -84,6 +88,9 @@ def main():
             info = snapshot(root/'archive', unpacked)
             assert info['head'] is None and info['preflight_only']
             assert (root/'archive/internal/one/two/value.go').read_text() == 'committed'
+            for candidate in (root/'dirty', root/'archive'):
+                for name in required:
+                    assert (candidate/name).read_text() == name
         assert before == (outer/'.git/index').read_bytes()
         assert branch == subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=outer, env=git_env())
         check_archives(root)
