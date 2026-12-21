@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+
+	"github.com/jyniki/swarm-runtime/internal/delivery"
 )
 
 func TestReviewHistoryBindingAndAnchors(t *testing.T) {
@@ -18,10 +20,10 @@ func TestReviewHistoryBindingAndAnchors(t *testing.T) {
 	a := r.latest("@integration")
 	patch, err := loadPatch(a.Result.Patch, a.Result.Hash)
 	must(t, err)
-	part := reviewParts(patch)[0]
+	part := delivery.Parts(patch)[0]
 	row := bytes.Count(part[:bytes.Index(part, []byte("+first"))], []byte("\n"))
-	note := reviewNote{Path: "a", Line: "+1", Row: row, Text: "keep the original value"}
-	command := func(notes ...reviewNote) Command {
+	note := delivery.Note{Path: "a", Line: "+1", Row: row, Text: "keep the original value"}
+	command := func(notes ...delivery.Note) Command {
 		return Command{Op: "message", Task: a.Result.Hash, Value: reviewHeader + "1\n" + string(jsonBytes(notes))}
 	}
 	must(t, validateReviewFeedback(r, command(note)))

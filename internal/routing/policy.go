@@ -85,5 +85,9 @@ func Conforms(text string, b Binding) bool {
 }
 
 func InitialStatus() Status {
-	return Status{Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto", Controller: Binding{Group: ControllerGroup, Model: ControllerModel, Status: "unknown"}, Worker: Binding{Group: WorkerGroup, Model: WorkerModel, Status: "unknown"}}
+	return Status{
+		Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto",
+		Controller: Binding{Group: ControllerGroup, Model: ControllerModel, Status: "unknown"},
+		Worker:     Binding{Group: WorkerGroup, Model: WorkerModel, Status: "unknown"},
+	}
 }

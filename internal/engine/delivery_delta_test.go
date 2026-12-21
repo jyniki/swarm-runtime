@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/jyniki/swarm-runtime/internal/delivery"
 )
 
 func TestReviewDeltaRevalidatesArchivedDelivery(t *testing.T) {
@@ -53,11 +55,11 @@ func TestReviewDeltaRevalidatesArchivedDelivery(t *testing.T) {
 func TestReviewDeltaStableFileBoundaries(t *testing.T) {
 	one := "diff --git a/A b/A\n@@ -0,0 +1 @@\n+text\n"
 	two := "diff --git a/B b/B\nGIT binary patch\n"
-	parts := reviewParts([]byte(one + two))
+	parts := delivery.Parts([]byte(one + two))
 	if len(parts) != 2 || string(parts[0]) != one || string(parts[1]) != two {
 		t.Fatal("new files must not affect the digest of preceding files")
 	}
-	if binary, _ := previewLimits(parts[1]); !binary {
+	if binary, _ := delivery.PreviewLimits(parts[1]); !binary {
 		t.Fatal("binary patch presented as text")
 	}
 }

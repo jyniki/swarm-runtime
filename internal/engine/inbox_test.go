@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/auth"
 )
 
 func inboxGrant(t *testing.T, c Config) Grant {
@@ -23,7 +25,7 @@ func readInbox(t *testing.T, h http.Handler, query string, status int) inboxPage
 	t.Helper()
 	q := httptest.NewRequest("GET", "/v1/inbox"+query, nil)
 	q.Header.Set("Authorization", "Bearer test-studio")
-	setProtocol(q, instanceFor("test-local-token"))
+	auth.SetProtocol(q, auth.Instance("test-local-token"))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, q)
 	if w.Code != status {

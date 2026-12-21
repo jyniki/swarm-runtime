@@ -4,12 +4,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/jyniki/swarm-runtime/pkg/protocol"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
+	_ "modernc.org/sqlite"
 )
 
 const schemaSQL = ` CREATE TABLE runs(id TEXT PRIMARY KEY, state TEXT NOT NULL, updated TEXT NOT NULL, body BLOB NOT NULL);

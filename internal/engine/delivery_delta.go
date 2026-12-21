@@ -1,33 +1,14 @@
 package engine
 
 import (
-	"bytes"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/jyniki/swarm-runtime/internal/delivery"
 	"github.com/jyniki/swarm-runtime/internal/plan"
 )
-
-// Keep the trailing newline with its file. Adding another file to the patch
-// must not make the previously last file look modified.
-func reviewParts(patch []byte) [][]byte {
-	var parts [][]byte
-	for len(patch) > 0 {
-		n := bytes.Index(patch, []byte("\ndiff --git ")) + 1
-		if n == 0 {
-			n = len(patch)
-		}
-		parts = append(parts, patch[:n])
-		patch = patch[n:]
-	}
-	return parts
-}
-
-func previewLimits(part []byte) (binary, omitted bool) {
-	return bytes.Contains(part, []byte("\nGIT binary patch\n")), len(part) > 512<<10
-}
 
 type archivedReview struct {
 	version GoalRevision
@@ -76,14 +57,14 @@ func reviewedPatch(r *Run) *archivedReview {
 	if err != nil {
 		return nil
 	}
-	parts := reviewParts(patch)
+	parts := delivery.Parts(patch)
 	if len(parts) != len(a.Result.Files) {
 		return nil
 	}
 	files := make(map[string]string, len(parts))
 	for i, part := range parts {
 		path := a.Result.Files[i]
-		binary, omitted := previewLimits(part)
+		binary, omitted := delivery.PreviewLimits(part)
 		if binary || omitted || !utf8.Valid(part) || !plan.ValidPath(path) || files[path] != "" {
 			return nil
 		}

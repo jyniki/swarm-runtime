@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/jyniki/swarm-runtime/internal/auth"
 )
 
 func TestProgressReconnectAcrossRuns(t *testing.T) {
@@ -48,7 +50,7 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 	handler := en.api("test")
 	request := httptest.NewRequest("GET", "/v1/runs/"+a.ID, nil)
 	request.Header.Set("Authorization", "Bearer test")
-	setProtocol(request, instanceFor("test"))
+	auth.SetProtocol(request, auth.Instance("test"))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var snap runSnapshot
@@ -60,7 +62,7 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 		t.Helper()
 		q := httptest.NewRequest("GET", "/v1/runs/"+a.ID+"/events"+query, nil)
 		q.Header.Set("Authorization", "Bearer test")
-		setProtocol(q, instanceFor("test"))
+		auth.SetProtocol(q, auth.Instance("test"))
 		for _, h := range headers {
 			q.Header.Add("Last-Event-ID", h)
 		}

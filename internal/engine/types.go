@@ -17,6 +17,7 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/plan"
 	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/store"
+	"github.com/jyniki/swarm-runtime/internal/workers"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
@@ -27,8 +28,7 @@ const MaxPayload = protocol.MaxPayload
 var safeID = regexp.MustCompile(plan.IDPattern)
 var hashRE = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
-func validInstance(s string) bool     { return regexp.MustCompile(`^[a-f0-9]{24}$`).MatchString(s) }
-func instanceFor(token string) string { return digest([]byte(token))[:24] }
+func validInstance(s string) bool { return regexp.MustCompile(`^[a-f0-9]{24}$`).MatchString(s) }
 
 func uid() string {
 	var b [12]byte
@@ -254,7 +254,7 @@ type Route struct {
 	Status            int     `json:"status"`
 }
 type Result struct {
-	JcodeDiagnostic *JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
+	JcodeDiagnostic *workers.JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
 
 	SharedTrace *SharedTrace `json:"shared_trace,omitempty"`
 	GitRef      string       `json:"git_ref,omitempty"`

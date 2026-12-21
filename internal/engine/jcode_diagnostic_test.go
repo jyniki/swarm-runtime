@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/recovery"
+	"github.com/jyniki/swarm-runtime/internal/workers"
 )
 
 func TestJcodeDiagnosticRemoteFailure(t *testing.T) {
@@ -43,7 +44,7 @@ exit 1
 	out, err := node(ctx, c, raw, false)
 	must(t, err)
 	d := out.Result.JcodeDiagnostic
-	if d == nil || !d.valid() || d.Stage != "exit" || d.ExitCode != 1 || d.ToolStarts != 1 || d.ToolCalls != 1 || d.ToolResults != 2 || d.ToolErrors != 1 || d.ErrorEvents != 1 || d.DoneEvents != 1 || d.InvalidEvents != 1 || out.Result.Passed || !strings.HasPrefix(out.Error, "jcode: exit status 1") {
+	if d == nil || !d.Valid() || d.Stage != "exit" || d.ExitCode != 1 || d.ToolStarts != 1 || d.ToolCalls != 1 || d.ToolResults != 2 || d.ToolErrors != 1 || d.ErrorEvents != 1 || d.DoneEvents != 1 || d.InvalidEvents != 1 || out.Result.Passed || !strings.HasPrefix(out.Error, "jcode: exit status 1") {
 		t.Fatalf("missing diagnostic: %+v %s", d, out.Error)
 	}
 	replay, err := node(ctx, c, raw, true)
@@ -80,8 +81,8 @@ func TestJcodeDiagnosticProcess(t *testing.T) {
 		unlaunchable := filepath.Join(t.TempDir(), "no-interpreter")
 		must(t, os.WriteFile(unlaunchable, []byte("#!/no/such/swarm/interpreter\n"), 0700))
 		_, err := execute(ctx, t.TempDir(), baseEnv(), nil, unlaunchable)
-		var diagnostic JcodeDiagnostic
-		diagnostic.observe(nil, err)
+		var diagnostic workers.JcodeDiagnostic
+		diagnostic.Observe(nil, err)
 		if diagnostic.Stage != "process" {
 			t.Fatalf("start failure reported as child exit: %+v", diagnostic)
 		}
@@ -96,20 +97,20 @@ func TestJcodeDiagnosticProcess(t *testing.T) {
 			sub, cancel := context.WithTimeout(ctx, duration)
 			b, e := execute(sub, t.TempDir(), baseEnv(), nil, "sh", "-c", tc.cmd)
 			cancel()
-			var d JcodeDiagnostic
-			d.observe(b, e)
-			if !d.valid() || d.Stage != tc.stage || d.Signal != tc.signal || d.ExitCode != tc.exit {
+			var d workers.JcodeDiagnostic
+			d.Observe(b, e)
+			if !d.Valid() || d.Stage != tc.stage || d.Signal != tc.signal || d.ExitCode != tc.exit {
 				t.Fatalf("managed=%v cmd=%s err=%v: %+v", managed, tc.cmd, e, d)
 			}
 		}
 	}
-	var d JcodeDiagnostic
-	d.observe(nil, errors.New("private-mark"))
+	var d workers.JcodeDiagnostic
+	d.Observe(nil, errors.New("private-mark"))
 	if d.Stage != "process" {
 		t.Fatal(d)
 	}
 	d.Stage = "private-mark"
-	if d.valid() {
+	if d.Valid() {
 		t.Fatal("unknown stage allowed")
 	}
 }

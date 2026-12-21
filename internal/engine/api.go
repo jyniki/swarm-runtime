@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/auth"
+	"github.com/jyniki/swarm-runtime/pkg/client"
 )
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -43,7 +45,7 @@ func (en *Engine) api(token string) http.Handler {
 		en.mu.Lock()
 		workers, running := len(en.live), !en.stop
 		en.mu.Unlock()
-		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": instanceFor(token), "capabilities": adminCaps, "coordinator": en.coordinator})
+		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": auth.Instance(token), "capabilities": adminCaps, "coordinator": en.coordinator})
 	})
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request
@@ -143,22 +145,12 @@ func (en *Engine) api(token string) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		auth := q.Header.Get("Authorization")
-		admin := token != "" && subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+token)) == 1
-		var scoped http.Handler
-		if strings.HasPrefix(auth, "Bearer ") {
-			d := digest([]byte(strings.TrimPrefix(auth, "Bearer ")))
-			for id, h := range clients {
-				if subtle.ConstantTimeCompare([]byte(d), []byte(id)) == 1 {
-					scoped = h
-				}
-			}
-		}
-		if len(q.Header.Values("Origin")) != 0 || len(q.Header.Values("Authorization")) != 1 || (!admin && scoped == nil) {
+		scoped, ok := auth.Authenticate(q.Header, token, clients)
+		if !ok {
 			reply(w, 401, object{"error": "unauthorized"})
 			return
 		}
-		if len(q.Header.Values("X-Swarm-Protocol")) != 1 || q.Header.Get("X-Swarm-Protocol") != Protocol || len(q.Header.Values("X-Swarm-Instance")) != 1 || q.Header.Get("X-Swarm-Instance") != instanceFor(token) {
+		if !auth.Matches(q.Header, auth.Instance(token)) {
 			reply(w, 409, object{"error": "protocol or instance mismatch", "expected": Protocol, "actual": trim(q.Header.Get("X-Swarm-Protocol"), 40)})
 			return
 		}
@@ -176,10 +168,6 @@ func (en *Engine) api(token string) http.Handler {
 
 var adminCaps = []string{"runs", "events", "commands", "submit", "delivery", "turns", "admin"}
 
-func setProtocol(q *http.Request, id string) {
-	q.Header.Set("X-Swarm-Protocol", Protocol)
-	q.Header.Set("X-Swarm-Instance", id)
-}
 func readBody(w http.ResponseWriter, q *http.Request, x any) error {
 	b, e := io.ReadAll(http.MaxBytesReader(w, q.Body, MaxPayload))
 	if e != nil {
@@ -283,55 +271,9 @@ func call(ctx context.Context, route string, payload any, key string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	secret := strings.TrimSpace(string(token))
-	instance := instanceFor(secret)
-	health, err := requestLocal(ctx, "health", nil, "", secret)
+	c, err := client.NewAdmin(address(), string(token))
 	if err != nil {
 		return nil, err
 	}
-	var h struct {
-		Protocol, Instance string
-		Capabilities       []string
-	}
-	if json.Unmarshal(health, &h) != nil || h.Protocol != Protocol || h.Instance != instance || !one("admin", h.Capabilities...) {
-		return nil, errors.New("runtime contract or instance mismatch")
-	}
-	if route == "health" {
-		return health, nil
-	}
-	return requestLocal(ctx, route, payload, key, secret)
-}
-func requestLocal(ctx context.Context, route string, payload any, key, token string) ([]byte, error) {
-	if !strings.HasPrefix(address(), "127.0.0.1:") {
-		return nil, errors.New("use a loopback address or SSH tunnel")
-	}
-
-	method := "GET"
-	var rd io.Reader
-	if payload != nil {
-		method = "POST"
-		rd = strings.NewReader(string(jsonBytes(payload)))
-	}
-	req, e := http.NewRequestWithContext(ctx, method, "http://"+address()+"/v1/"+route, rd)
-	if e != nil {
-		return nil, e
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	setProtocol(req, instanceFor(token))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", key)
-	client := http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, e := client.Do(req)
-	if e != nil {
-		return nil, e
-	}
-	defer resp.Body.Close()
-	b, e := io.ReadAll(resp.Body)
-	if e != nil {
-		return nil, e
-	}
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, trim(string(b), 500))
-	}
-	return b, nil
+	return c.Call(ctx, route, payload, key)
 }

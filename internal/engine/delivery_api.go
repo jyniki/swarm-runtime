@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"unicode/utf8"
+
+	"github.com/jyniki/swarm-runtime/internal/delivery"
 )
 
 func deliveryView(ctx context.Context, r *Run, q *http.Request) (object, error) {
@@ -35,7 +37,7 @@ func deliveryView(ctx context.Context, r *Run, q *http.Request) (object, error) 
 	if err != nil {
 		return nil, bad
 	}
-	parts := reviewParts(b)
+	parts := delivery.Parts(b)
 	if len(parts) != len(a.Result.Files) {
 		return nil, bad
 	}
@@ -62,7 +64,7 @@ func patchPage(paths []string, parts [][]byte, offset int) ([]object, int) {
 	next := 0
 	for i := offset; i < len(parts); i++ {
 		part := parts[i]
-		binary, omitted := previewLimits(part)
+		binary, omitted := delivery.PreviewLimits(part)
 		omitted = omitted || !utf8.Valid(part)
 		if binary || omitted {
 			part = nil

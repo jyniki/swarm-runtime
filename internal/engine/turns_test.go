@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/store"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
@@ -20,7 +21,7 @@ import (
 func TestOriginalReceiptAfterRestart(t *testing.T) {
 	c, req := goalDemo(t)
 	req.Source = "studio"
-	c.Instance = instanceFor("test-local-token")
+	c.Instance = auth.Instance("test-local-token")
 	token := uid() + uid()
 	g := inboxGrant(t, c)
 	g.Digest = digest([]byte(token))
@@ -40,7 +41,7 @@ func TestOriginalReceiptAfterRestart(t *testing.T) {
 		}
 		q := httptest.NewRequest(method, "/v1/"+path, bytes.NewReader(jsonBytes(cmd)))
 		q.Header.Set("Authorization", "Bearer "+token)
-		setProtocol(q, c.Instance)
+		auth.SetProtocol(q, c.Instance)
 		q.Header.Set("Idempotency-Key", key)
 		q.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

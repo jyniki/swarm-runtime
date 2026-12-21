@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"testing"
+
+	"github.com/jyniki/swarm-runtime/internal/auth"
 )
 
 func TestNodeProbeMatchesProjectBaseline(t *testing.T) {
 	c, repo := fixture(t)
 	ctx := context.Background()
-	c.Instance = instanceFor("probe")
+	c.Instance = auth.Instance("probe")
 	_, err := g(ctx, repo, "remote", "add", "origin", "https://example.invalid/swarm/probe")
 	must(t, err)
 	base, err := verifyBase(ctx, repo, "")
@@ -34,8 +36,8 @@ func TestNodeProbeMatchesProjectBaseline(t *testing.T) {
 }
 func TestNodeStdioRejectsUnboundInstance(t *testing.T) {
 	c, _ := fixture(t)
-	c.Instance = instanceFor("probe")
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: instanceFor("other"), ID: uid(), Run: uid(), Project: "sample"}
+	c.Instance = auth.Instance("probe")
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: auth.Instance("other"), ID: uid(), Run: uid(), Project: "sample"}
 	if err := nodeStdio(context.Background(), c, "node-exec", jsonBytes(job)); err == nil {
 		t.Fatal("foreign node instance accepted")
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/internal/workers"
 )
 
 type Layer struct{ root, project, branch, path string }
@@ -98,7 +99,7 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 		return ret, e
 	}
 	isJcode := t.Action == "" || t.Action == "jcode"
-	var diag JcodeDiagnostic
+	var diag workers.JcodeDiagnostic
 	if isJcode {
 		defer func() {
 			if err != nil && diag.Stage != "" {
@@ -180,7 +181,7 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	ret.Passed = true
 	return ret, nil
 }
-func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *JcodeDiagnostic) (string, string, []Route, error) {
+func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *workers.JcodeDiagnostic) (string, string, []Route, error) {
 	diag.Stage = "setup"
 	h := filepath.Join(attemptDir(r, a), "jcode")
 	if e := os.Mkdir(h, 0700); e != nil {
@@ -220,7 +221,7 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
 	rows := proxy.snapshot()
 	enrich(ctx, c, rows)
-	text, session := diag.observe(b, e)
+	text, session := diag.Observe(b, e)
 	if e != nil {
 		return "", "", rows, e
 	}
@@ -232,5 +233,5 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 		diag.Stage = "missing_done"
 		return "", "", rows, errors.New("no Jcode done event via configured gateway")
 	}
-	return text, session, rows, nil
+	return trim(text, 8000), session, rows, nil
 }

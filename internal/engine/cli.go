@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
@@ -89,7 +90,7 @@ func initConfig(args []string) error {
 	}
 	token := uid() + uid()
 	c.Format = Protocol
-	c.Instance = instanceFor(token)
+	c.Instance = auth.Instance(token)
 	if e = atomicFile(tokenFile(), []byte(token)); e != nil {
 		return e
 	}
@@ -112,7 +113,7 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 		return e
 	}
 	token := strings.TrimSpace(string(tok))
-	if instanceFor(token) != c.Instance || len(token) < 32 || !strings.HasPrefix(address(), "127.0.0.1:") {
+	if auth.Instance(token) != c.Instance || len(token) < 32 || !strings.HasPrefix(address(), "127.0.0.1:") {
 		return errors.New("invalid local token or bind address")
 	}
 	ln, e := net.Listen("tcp4", address())

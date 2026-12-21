@@ -46,7 +46,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 - **恢复模型**：事件游标、原操作回执、尝试租约和策略指纹用于断线、重启、迟到回执和重复请求核销。
 - **协议边界**：HTTP/SSE 面向 Studio 和脚本，ACP 面向 T3，MCP 面向 Orca，Multica 使用独立 Profile。所有入口最终调用同一 Runtime Engine。
 
-当前版本只支持 `swarm/3`，不迁移旧状态，不覆盖旧实例。完整协议定义见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-3.md`](docs/release-3.md)。
+当前版本只支持 `swarm/3`，不迁移旧状态，不覆盖旧实例。代码结构和 Go 管理客户端示例见[包与职责](docs/runtime-packages.md)，对话与回执见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-3.md`](docs/release-3.md)。
 
 ## 先在隔离环境试用
 

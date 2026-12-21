@@ -1,4 +1,4 @@
-package engine
+package workers
 
 import (
 	"bufio"
@@ -6,8 +6,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
+	"slices"
+	"syscall"
 )
+
+// Positive statuses are child exit codes. Negative statuses preserve signals
+// separately from the supervisor's own, expected SIGKILL.
+type ChildStatus int
+
+func (s ChildStatus) Error() string {
+	if s < 0 {
+		return fmt.Sprintf("signal %d", -s)
+	}
+	return fmt.Sprintf("exit status %d", s)
+}
+
+func ExitStatus(exit *exec.ExitError) ChildStatus {
+	if code := exit.ExitCode(); code > 0 {
+		return ChildStatus(code)
+	}
+	return -ChildStatus(exit.Sys().(syscall.WaitStatus).Signal())
+}
 
 // Attached only to the failed attempt. Tool messages are untrusted: never
 // retain names, payloads, paths, error descriptions or session identifiers.
@@ -24,8 +45,8 @@ type JcodeDiagnostic struct {
 	InvalidEvents int    `json:"invalid_events"`
 }
 
-func (d JcodeDiagnostic) valid() bool {
-	return one(d.Stage, "setup", "preflight", "timeout", "cancelled", "exit", "signal", "process", "route", "missing_done", "candidate") &&
+func (d JcodeDiagnostic) Valid() bool {
+	return slices.Contains([]string{"setup", "preflight", "timeout", "cancelled", "exit", "signal", "process", "route", "missing_done", "candidate"}, d.Stage) &&
 		(d.Stage == "exit" && d.ExitCode > 0 && d.ExitCode <= 255 || d.Stage != "exit" && d.ExitCode == 0) &&
 		(d.Stage == "signal" && d.Signal > 0 && d.Signal <= 127 || d.Stage != "signal" && d.Signal == 0) &&
 		min(d.ToolStarts, d.ToolCalls, d.ToolResults, d.ToolErrors, d.ErrorEvents, d.DoneEvents, d.InvalidEvents) >= 0 && d.ToolErrors <= d.ToolResults
@@ -34,7 +55,7 @@ func (d JcodeDiagnostic) valid() bool {
 // The managed supervisor and direct node-exec paths return different error
 // types. Do not infer success or retryability from NDJSON or HTTP status.
 func (d *JcodeDiagnostic) processFailure(err error) {
-	var status childStatus
+	var status ChildStatus
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -44,7 +65,7 @@ func (d *JcodeDiagnostic) processFailure(err error) {
 		d.Stage = "cancelled"
 		return
 	case errors.As(err, &exit):
-		status = exitStatus(exit)
+		status = ExitStatus(exit)
 	case !errors.As(err, &status):
 		d.Stage = "process"
 		return
@@ -58,7 +79,7 @@ func (d *JcodeDiagnostic) processFailure(err error) {
 	}
 }
 
-func (d *JcodeDiagnostic) observe(out []byte, err error) (text, session string) {
+func (d *JcodeDiagnostic) Observe(out []byte, err error) (text, session string) {
 	if err != nil {
 		d.processFailure(err)
 	}
@@ -89,7 +110,7 @@ func (d *JcodeDiagnostic) observe(out []byte, err error) (text, session string) 
 		case "done":
 			d.DoneEvents++
 			if err == nil && d.DoneEvents == 1 {
-				text, session = trim(ev.Text, 8000), ev.Session
+				text, session = ev.Text, ev.Session
 			}
 		}
 	}

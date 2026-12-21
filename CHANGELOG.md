@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 拆分引擎、SQLite、调度、授权、路由、Worker 诊断、租约和交付审查，公开 `pkg/protocol` 与 `pkg/client`。参见[代码地图](docs/runtime-packages.md)。
+- 管理客户端仅接受严格的 `127.0.0.1:端口`，写入响应丢失时按原键核销。`swarm/3`、状态格式和证据格式不变。
 - 补充公开仓库治理文件、白底架构图和执行流程图。
 - 统一当前 `swarm/3` 发布状态说明。
 - 将 Go module 迁移到 `github.com/jyniki/swarm-runtime`。**安装路径变更**：根包不再可安装，使用 `go install github.com/jyniki/swarm-runtime/cmd/swarmctl@latest`，命令名改为 `swarmctl`。

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/plan"
 	"github.com/jyniki/swarm-runtime/internal/store"
 )
@@ -29,7 +30,7 @@ func fixture(t *testing.T) (Config, string) {
 	root = real
 	t.Setenv("SWARM_HOME", filepath.Join(root, "state"))
 	must(t, os.Mkdir(home(), 0700))
-	must(t, store.Init(home(), instanceFor("test-local-token")))
+	must(t, store.Init(home(), auth.Instance("test-local-token")))
 	p := filepath.Join(root, "fixture")
 	must(t, os.Mkdir(p, 0700))
 	ctx := context.Background()
@@ -246,7 +247,7 @@ func TestAPIAuth(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
 	req.Header.Set("Authorization", "Bearer token")
-	setProtocol(req, instanceFor("token"))
+	auth.SetProtocol(req, auth.Instance("token"))
 	w := httptest.NewRecorder()
 	en.api("token").ServeHTTP(w, req)
 	if !json.Valid(w.Body.Bytes()) || w.Code != 200 {

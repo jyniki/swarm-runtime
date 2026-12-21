@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/pkg/client"
 )
 
 func (s *acpService) say(r *acpRecord, text string) error {
@@ -190,7 +192,8 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 			return "", e
 		}
 		_, e = s.submit(parent, r)
-		if e != nil && strings.HasPrefix(e.Error(), "HTTP 409:") {
+		var conflict *client.HTTPError
+		if errors.As(e, &conflict) && conflict.StatusCode == 409 {
 			r.Pending = nil
 			if err := s.save(r); err != nil {
 				return "", err

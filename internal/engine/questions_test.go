@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/routing"
 )
 
@@ -63,7 +64,7 @@ func callQuestion(t *testing.T, h http.Handler, path, key string, body any, want
 	}
 	q := httptest.NewRequest(method, "/v1/"+path, bytes.NewReader(jsonBytes(body)))
 	q.Header.Set("Authorization", "Bearer test-studio")
-	setProtocol(q, instanceFor("test-local-token"))
+	auth.SetProtocol(q, auth.Instance("test-local-token"))
 	if key != "" {
 		q.Header.Set("Idempotency-Key", key)
 	}

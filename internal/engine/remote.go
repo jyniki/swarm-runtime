@@ -95,7 +95,7 @@ func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error)
 	if e = decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
 		return Result{}, recovery.ErrUnknown
 	}
-	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.valid()) {
+	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.Valid()) {
 		return Result{}, recovery.ErrUnknown
 	}
 	if out.Error != "" {
