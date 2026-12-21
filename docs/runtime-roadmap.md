@@ -186,7 +186,7 @@ SW 编号是仓内工作项。下表是拟执行的验收标准，逐项验收�
 
 ## 7. 证据和停点
 
-- 仓内历史记录：`docs/native-demo.md`、`docs/acp.md`、`docs/reliability.md`、`docs/dual-node.md`、`docs/evaluation.md`、`docs/bundle.md`。仅作已测范围追溯，不能用历史配置、安装命令或通过记录替代目标验收。每批记录版本、合成基线、Run/Attempt 数、验收和负例、残留及下一负责人，协议模拟、隔离宿主与正式宿主分列。
+- 仓内历史记录：`docs/native-demo.md`、`docs/acp.md`、`docs/reliability.md`、`docs/dual-node.md`、`docs/archive/evaluation.md`、`docs/bundle.md`。仅作已测范围追溯，不能用历史配置、安装命令或通过记录替代目标验收。每批记录版本、合成基线、Run/Attempt 数、验收和负例、残留及下一负责人，协议模拟、隔离宿主与正式宿主分列。
 - 开发侧负责本地实现、复验和记录；所有者只处理确需的授权。独立确认项：外部工作区写入、远端常驻、远端 Git 候选写入、真实模型扩容、正式发布。未获授权只暂停对应步骤。
 - 发生误绑定、重复派工、越界访问、误取消或无法核清在途结果，立即停止该路径，保留现场；契约不符只给诊断；契约匹配时才允许授权查询。单机、独立 Jcode 与 Git Worktree 仅用于另行选择的新任务，禁止在途静默改道。不得自动删除未交付结果。
 

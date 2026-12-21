@@ -1,8 +1,8 @@
 # Swarm Runtime 3.0.0-alpha.1 当前发布记录
 
-更新：2026-12-21｜当前提交：`f80d54a638c58c570a7793c3f08f43f037e5d76c`
+更新：2026-12-21｜当前提交：`f89b70a875326d51c4fda144a244611612ae7c7f`
 
-这是当前 `swarm/3` 的权威状态记录。`docs/archive/acceptance-v2.md`、`docs/dual-node.md` 和 `docs/evidence.json` 中的旧版样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
+这是当前 `swarm/3` 的权威状态记录。`docs/archive/acceptance-v2.md`、`docs/archive/evaluation.md` 和 `docs/archive/evidence.json` 中的历史样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
 
 ## 已通过
 
