@@ -2,7 +2,7 @@
 
 [![Offline verification](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml) [![Security checks](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。[当前发布记录](docs/release-3.md) · [当前对话契约和验证范围](docs/turns.md) · [历史验收记录](docs/archive/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [产品化路线](docs/productization.md)。
+独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。[当前发布记录](docs/release-3.md) · [当前对话契约和验证范围](docs/turns.md) · [历史验收记录](docs/archive/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [产品化路线](docs/productization.md) · [错误码](docs/error-codes.md) · [swarm/3 Schema](docs/swarm-3-schema.json)。
 
 ## 产品能力
 
