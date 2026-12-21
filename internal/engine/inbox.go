@@ -62,30 +62,15 @@ func inboxCursor(q *http.Request) (int, string, bool) {
 // excludes superseded runs; the recent-history limit does not apply here.
 func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapshot string) (inboxPage, error) {
 	var page inboxPage
-	rows, err := en.store.db.QueryContext(ctx, `WITH records AS (
- SELECT id,updated,CAST(body AS TEXT) AS data FROM runs
- WHERE state IN ('running','queued','revising','pausing','waiting','ready','blocked','paused'))
- SELECT g.key,records.data`+authorizedRecords+`
- JOIN goals ON goals.run=records.id AND goals.id=json_extract(data,'$.goal.id')
- ORDER BY records.updated DESC,records.id`, string(jsonBytes(grants)))
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
 	at := time.Now()
 	var decisions, blocked, reviews, active []inboxItem
-	for rows.Next() {
-		var index int
-		var body []byte
-		if err := rows.Scan(&index, &body); err != nil {
-			return page, err
-		}
+	err := en.store.db.Inbox(ctx, jsonBytes(grants), func(index int, body []byte) error {
 		var r Run
 		if err := json.Unmarshal(body, &r); err != nil {
-			return page, err
+			return err
 		}
 		if r.Goal == nil || r.Goal.Accepted || r.CancelRequested {
-			continue
+			return nil
 		}
 		item := inboxItem{ID: r.ID, Project: r.Request.Project, Goal: r.Request.Goal, State: r.State, Updated: r.Updated,
 			Revision: r.Revision, Epoch: r.Epoch, GoalID: r.Goal.ID, GoalRevision: r.Goal.Revision}
@@ -107,8 +92,9 @@ func (en *Engine) inbox(ctx context.Context, grants []Grant, offset int, snapsho
 			item.Category = "active"
 			active = append(active, item)
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return page, err
 	}
 	slices.SortStableFunc(decisions, func(a, b inboxItem) int { return a.deadline.Compare(b.deadline) })

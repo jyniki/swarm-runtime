@@ -109,7 +109,7 @@ func TestStableTurnWatermark(t *testing.T) {
 	defer en.store.close()
 	r, err := en.create(t.Context(), q, "create")
 	must(t, err)
-	tx, err := en.store.db.Begin()
+	tx, err := en.store.db.BeginWrite()
 	must(t, err)
 	defer tx.Rollback()
 	for i := 1; i < 300; i++ {
@@ -125,7 +125,7 @@ func TestStableTurnWatermark(t *testing.T) {
 	must(t, err)
 	foreign, err := en.store.turns(other.ID, 0, 0)
 	must(t, err)
-	tx, err = en.store.db.Begin()
+	tx, err = en.store.db.BeginWrite()
 	must(t, err)
 	defer tx.Rollback()
 	_, err = appendTurn(tx, r, "summary", "later", "", "", "")

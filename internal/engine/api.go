@@ -68,7 +68,7 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, r)
 	})
 	m.HandleFunc("GET /v1/orca/{ref}", func(w http.ResponseWriter, q *http.Request) {
-		id, err := en.store.latestOrca(q.PathValue("ref"))
+		id, err := en.store.db.LatestOrca(q.PathValue("ref"))
 		if err != nil || id == "" {
 			reply(w, 404, object{"error": "unbound"})
 			return
@@ -76,7 +76,7 @@ func (en *Engine) api(token string) http.Handler {
 		reply(w, 200, object{"id": id})
 	})
 	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
-		list, e := en.store.listRuns(q.URL.Query().Get("source"), q.URL.Query().Get("ref"))
+		list, e := en.store.db.ListRuns(q.URL.Query().Get("source"), q.URL.Query().Get("ref"))
 		if e != nil {
 			reject(w, e)
 			return
@@ -125,7 +125,7 @@ func (en *Engine) api(token string) http.Handler {
 			reply(w, 400, object{"error": "invalid operation ID"})
 			return
 		}
-		rec, err := en.store.receipt(key)
+		rec, err := en.store.db.Receipt(key)
 		if err != nil {
 			reply(w, 404, object{"error": "receipt not confirmed"})
 			return
@@ -215,7 +215,7 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped *Gra
 		reject(w, e)
 		return
 	}
-	if err := en.store.checkCursor(id, seq); err != nil {
+	if err := en.store.db.CheckCursor(id, seq); err != nil {
 		reject(w, err)
 		return
 	}
@@ -224,7 +224,7 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped *Gra
 	defer tick.Stop()
 	last := time.Now()
 	for {
-		ev, e := en.store.events(id, seq)
+		ev, e := en.store.db.Events(id, seq)
 		if e != nil {
 			return
 		}

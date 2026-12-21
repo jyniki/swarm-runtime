@@ -148,7 +148,7 @@ func TestACPCancelAndReplay(t *testing.T) {
 	if update["method"] != "session/update" {
 		t.Fatal(update)
 	}
-	ids, e := en.store.ids(false)
+	ids, e := en.store.db.IDs(false)
 	must(t, e)
 	if len(ids) != 1 {
 		t.Fatal(ids)
@@ -195,7 +195,7 @@ func TestACPDemoMultipleRuns(t *testing.T) {
 	if !strings.Contains(first, "SWARM_OK") || !strings.Contains(second, "SWARM_OK") {
 		t.Fatal(first, second)
 	}
-	ids, e := en.store.ids(false)
+	ids, e := en.store.db.IDs(false)
 	must(t, e)
 	if len(ids) != 2 {
 		t.Fatal(ids)
@@ -225,7 +225,7 @@ func TestACPDisconnectOnlyDetaches(t *testing.T) {
 	c.send("session/prompt", acpTextPrompt(sid, "/check"))
 	c.read()
 	c.end()
-	ids, e := en.store.ids(false)
+	ids, e := en.store.db.IDs(false)
 	must(t, e)
 	if len(ids) != 1 {
 		t.Fatal(ids)

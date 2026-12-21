@@ -152,7 +152,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 	if binding != nil {
 		// A concurrent attach/use must not be overwritten by an earlier start.
 		if binding.op == "start" {
-			active, err := en.store.sessionRun(q.Reference)
+			active, err := en.store.db.SessionRun(q.Reference)
 			if err != nil {
 				return nil, err
 			}
@@ -160,7 +160,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 				return nil, errors.New("session changed while resolving project; query status")
 			}
 		} else {
-			_, other, err := en.store.sessionAction(q.Reference, binding.event)
+			_, other, err := en.store.db.SessionAction(q.Reference, binding.event)
 			if err != nil {
 				return nil, err
 			}

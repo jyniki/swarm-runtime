@@ -67,12 +67,12 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	en.mu.Lock()
 	defer en.mu.Unlock()
 	ref := s.ref()
-	id, err := en.store.sessionRun(ref)
+	id, err := en.store.db.SessionRun(ref)
 	if err != nil {
 		return view, err
 	}
 	if s.Event != "" {
-		op, previous, err := en.store.sessionAction(ref, s.Event)
+		op, previous, err := en.store.db.SessionAction(ref, s.Event)
 		if err != nil {
 			return view, err
 		}
@@ -83,7 +83,7 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 			// A delayed duplicate must not overwrite the currently selected run.
 			id = previous
 		} else if s.Op == "use" {
-			if e := en.store.bindSession(ref, s.Source, s.Run, "use", s.Event); e != nil {
+			if e := en.store.db.BindSession(ref, s.Source, s.Run, "use", s.Event); e != nil {
 				return view, e
 			}
 			id = s.Run
@@ -106,9 +106,9 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 			id = r.ID
 			// Restore a pre-upgrade pending binding after a crash.
 			if s.Op == "start" {
-				known, err := en.store.sessionRun(ref)
+				known, err := en.store.db.SessionRun(ref)
 				if err == nil && known == "" {
-					err = en.store.bindSession(ref, s.Source, id, "start", "")
+					err = en.store.db.BindSession(ref, s.Source, id, "start", "")
 				}
 				if err != nil {
 					return view, err
@@ -116,7 +116,7 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 			}
 		case "attach":
 			id = s.Run
-			original, err := en.store.commandRun("session:start:" + ref)
+			original, err := en.store.db.CommandRun("session:start:" + ref)
 			if err != nil {
 				return view, err
 			}
@@ -127,7 +127,7 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 			if err != nil || !isDemoRun(r) {
 				return view, errors.New("not a demo session run")
 			}
-			if err = en.store.bindSession(ref, s.Source, id, s.Op, ""); err != nil {
+			if err = en.store.db.BindSession(ref, s.Source, id, s.Op, ""); err != nil {
 				return view, err
 			}
 		default:
@@ -144,7 +144,7 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	if !isDemoRun(r) {
 		return view, errors.New("invalid demo run")
 	}
-	if err := en.store.checkCursor(id, s.After); err != nil {
+	if err := en.store.db.CheckCursor(id, s.After); err != nil {
 		return view, err
 	}
 	if s.Op == "cancel" && !one(r.State, "cancelled", "cancelling") {
@@ -159,14 +159,14 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 	view = SessionView{ID: id, State: r.State, Phase: r.Phase, Revision: r.Revision, Cursor: s.After, Events: []string{}}
 	view.OriginSession = r.Request.Source == s.Source && r.Request.Reference == ref
 	if s.Op == "history" {
-		view.History, err = en.store.sessionHistory(ref)
+		view.History, err = en.store.db.SessionHistory(ref)
 		if err != nil {
 			return view, err
 		}
 	}
 	x, y := r.latest("verify"), r.latest("@integration")
 	view.Verified = one(r.State, "ready", "awaiting_review") && x != nil && y != nil && x.Status == "done" && y.Status == "done" && x.Result.Passed && y.Result.Passed && strings.TrimSpace(x.Result.Text) == "100 cases passed" && strings.TrimSpace(y.Result.Text) == "verify: 100 cases passed"
-	ev, e := en.store.events(id, s.After)
+	ev, e := en.store.db.Events(id, s.After)
 	if e != nil {
 		return view, e
 	}

@@ -134,7 +134,7 @@ func TestDemoSessionIsolation(t *testing.T) {
 		}
 		id = v.ID
 	}
-	ids, err := en.store.ids(false)
+	ids, err := en.store.db.IDs(false)
 	must(t, err)
 	if len(ids) != 1 || ids[0] != id {
 		t.Fatal(ids)

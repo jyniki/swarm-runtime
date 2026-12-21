@@ -49,7 +49,7 @@ func engine(c Config) (*Engine, error) {
 		s.close()
 		return nil, err
 	}
-	ids, e := s.ids(false)
+	ids, e := s.db.IDs(false)
 	if e != nil {
 		s.close()
 		return nil, e
@@ -96,7 +96,7 @@ func (en *Engine) loop(ctx context.Context) {
 		}
 		en.mu.Lock()
 		en.repairUnrecorded()
-		ids, e := en.store.ids(true)
+		ids, e := en.store.db.IDs(true)
 		if e == nil {
 			en.shareSlots = len(ids) > 1
 			if en.shareSlots {

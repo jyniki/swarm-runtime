@@ -192,7 +192,7 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 			if run != nil || err == nil || !strings.Contains(err.Error(), tc.code) || strings.Contains(err.Error(), "PRIVATE_OUTPUT") {
 				t.Fatal(run, err)
 			}
-			ids, err := en.store.ids(false)
+			ids, err := en.store.db.IDs(false)
 			must(t, err)
 			if len(ids) != 0 {
 				t.Fatal("rejected preflight created run", ids)

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,24 +8,18 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jyniki/swarm-runtime/internal/store"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
-func appendTurn(tx *sql.Tx, r *Run, kind, text, operationID, parentID, task string) (string, error) {
+func appendTurn(tx *store.Tx, r *Run, kind, text, operationID, parentID, task string) (string, error) {
 	t := protocol.Turn{ID: uid(), RunID: r.ID, GoalID: r.Goal.ID, GoalRevision: r.Goal.Revision, Revision: r.Revision, Epoch: r.Epoch, Kind: kind, Text: text, Time: now(), Source: r.Request.Source, DeliveryHash: r.Goal.DeliveryHash, OperationID: operationID, ParentID: parentID, Task: task}
-	owner := ""
-	if one(kind, "question", "answer") {
-		if err := tx.QueryRow("SELECT owner FROM questions WHERE run=? AND id=?", r.ID, operationID).Scan(&owner); err != nil {
-			return "", err
-		}
-	}
-	_, err := tx.Exec("INSERT INTO turns(run,owner,body) VALUES(?,?,?)", r.ID, owner, jsonBytes(t))
-	return t.ID, err
+	return t.ID, tx.AppendTurn(t)
 }
 
 // Bind revisions to the snapshot the author saw. The operation result instead
 // identifies the committed revision, even after subsequent revisions arrive.
-func recordTurns(tx *sql.Tx, r *Run, kind string, data any, c change) error {
+func recordTurns(tx *store.Tx, r *Run, kind string, data any, c change) error {
 	op := c.key
 	if strings.HasPrefix(op, "scoped:") {
 		_, op, _ = strings.Cut(strings.TrimPrefix(op, "scoped:"), ":")
@@ -40,7 +33,7 @@ func recordTurns(tx *sql.Tx, r *Run, kind string, data any, c change) error {
 		var prior Run
 		if kind == "command.message" || (r.State == "ready" && r.Summary != "" && kind != "created") {
 			var b []byte
-			if err := tx.QueryRow("SELECT body FROM runs WHERE id=?", r.ID).Scan(&b); err != nil {
+			if err := tx.RunBody(r.ID, &b); err != nil {
 				return err
 			}
 			if err := json.Unmarshal(b, &prior); err != nil {
@@ -84,25 +77,7 @@ func recordTurns(tx *sql.Tx, r *Run, kind string, data any, c change) error {
 	if c.key == "" {
 		return nil
 	}
-	used, err := questionKeyUsed(tx, c.key)
-	if err != nil {
-		return err
-	}
-	if used {
-		return errors.New("key already used for a question")
-	}
-	_, err = tx.Exec("INSERT INTO commands(key,fingerprint,run,receipt) VALUES(?,?,?,?)", c.key, c.fingerprint, r.ID, jsonBytes(result))
-	return err
-}
-
-func (s *Store) receipt(key string) (protocol.Receipt, error) {
-	var b []byte
-	var v protocol.Receipt
-	if err := s.db.QueryRow("SELECT receipt FROM commands WHERE key=?", key).Scan(&b); err != nil {
-		return v, err
-	}
-	err := json.Unmarshal(b, &v)
-	return v, err
+	return tx.RecordCommand(c.key, c.fingerprint, result)
 }
 
 // Turns are append-only. Pin the first page's watermark for the entire read;
@@ -111,61 +86,12 @@ func (s *Store) turns(id string, after, through int64) (protocol.TurnPage, error
 	return s.visibleTurns(id, after, through, nil)
 }
 
-// Only the original question grant can read its private exchange. Apply the
-// same predicate to both cursor checks and page reads, including after restart.
-const visibleTurnSQL = ` FROM turns WHERE run=? AND (owner='' OR owner=? OR ?)`
-
 func (s *Store) visibleTurns(id string, after, through int64, g *Grant) (protocol.TurnPage, error) {
 	owner := ""
 	if g != nil && g.Control && g.Questions {
 		owner = g.Digest
 	}
-	page := protocol.TurnPage{Items: []protocol.Turn{}}
-	if through == 0 {
-		if err := s.db.QueryRow("SELECT COALESCE(MAX(seq),0)"+visibleTurnSQL, id, owner, g == nil).Scan(&through); err != nil {
-			return page, err
-		}
-	}
-	if after > through || after < 0 {
-		return page, errors.New("invalid turn range")
-	}
-	for _, cursor := range []int64{after, through} {
-		if cursor != 0 {
-			var n int
-			if err := s.db.QueryRow("SELECT 1"+visibleTurnSQL+" AND seq=?", id, owner, g == nil, cursor).Scan(&n); err != nil {
-				return page, err
-			}
-		}
-	}
-	page.Through = through
-	rows, err := s.db.Query("SELECT seq,body"+visibleTurnSQL+" AND seq>? AND seq<=? ORDER BY seq LIMIT 100", id, owner, g == nil, after, through)
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
-	size := 0
-	for rows.Next() {
-		var t protocol.Turn
-		var b []byte
-		var seq int64
-		if err := rows.Scan(&seq, &b); err != nil {
-			return page, err
-		}
-		if size+len(b) > MaxPayload && len(page.Items) > 0 {
-			break
-		}
-		size += len(b)
-		if err := json.Unmarshal(b, &t); err != nil {
-			return page, err
-		}
-		t.Seq = seq
-		after = seq
-		page.Items = append(page.Items, t)
-	}
-	if after < through {
-		page.NextAfter = after
-	}
-	return page, rows.Err()
+	return s.db.VisibleTurns(id, after, through, owner, g == nil)
 }
 
 func (en *Engine) turnsPage(w http.ResponseWriter, q *http.Request) { en.turnsFor(w, q, nil) }
