@@ -1,6 +1,6 @@
 module github.com/jyniki/swarm-runtime
 
-go 1.26.9
+go 1.26.12
 
 require modernc.org/sqlite v1.64.0
 
