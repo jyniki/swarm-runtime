@@ -22,6 +22,7 @@ var ErrContract = errors.New("runtime contract or instance mismatch")
 
 type HTTPError struct {
 	StatusCode int
+	Code       string
 	Message    string
 }
 
@@ -109,10 +110,20 @@ func (c *Client) request(ctx context.Context, route string, payload any, key str
 	}
 	if resp.StatusCode != http.StatusOK {
 		message := strings.TrimSpace(string(b))
+		code := protocol.CodeInternal
+		var envelope struct{ Code, Error string }
+		if json.Unmarshal(b, &envelope) == nil {
+			if envelope.Code != "" {
+				code = envelope.Code
+			}
+			if envelope.Error != "" {
+				message = envelope.Error
+			}
+		}
 		if len(message) > 500 {
 			message = strings.ToValidUTF8(message[:500], "?") + "…"
 		}
-		return nil, &HTTPError{StatusCode: resp.StatusCode, Message: message}
+		return nil, &HTTPError{StatusCode: resp.StatusCode, Code: code, Message: message}
 	}
 	return b, nil
 }

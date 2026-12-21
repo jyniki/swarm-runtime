@@ -1,6 +1,6 @@
 # SW-025 · Swarm Studio 独立工作台设计
 
-**状态：独立 SwiftUI 客户端已接入隔离 Runtime；见[实测记录](acceptance-v2.md)。** 下述 HTML 仅用于视觉对照。 打开 [studio-v2.html](studio-v2.html)，可切换对话、并行、验收，比较 A/B/C 浅深视觉，演示行级反馈和验收。节点、模型与结果均为示例，刷新重置。自主交付语义见 [Goal 契约](goal-contract.md)，开发批次见 [Studio 独立计划](studio-roadmap.md)，SW-024 见[总计划](../ROADMAP.md)。
+**状态：独立 SwiftUI 客户端已接入隔离 Runtime；见独立 Studio 仓库的实测记录。** 当前视觉与交互以独立 `swarm-studio` 工程为准；本仓只保留产品边界、流程和验收语义。自主交付语义见 [Goal 契约](goal-contract.md)，开发批次见 [Studio 独立计划](studio-roadmap.md)，SW-024 见[总计划](../ROADMAP.md)。
 
 ## 使用模型
 

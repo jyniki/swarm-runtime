@@ -146,10 +146,22 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 }
 func printJSON(x any) { b, _ := json.MarshalIndent(x, "", "  "); fmt.Println(string(b)) }
 func doctor(ctx context.Context, c Config) map[string]any {
-	data := map[string]any{"version": Version, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup}
-	for _, bin := range []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"} {
-		p, _ := exec.LookPath(bin)
-		data[bin] = p
+	data := map[string]any{"version": Version, "protocol": Protocol, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup}
+	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true}
+	checks := []map[string]any{}
+	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"}
+	ready := true
+	for _, bin := range allBinaries {
+		path, _ := exec.LookPath(bin)
+		data[bin] = path
+		check := map[string]any{"name": bin, "required": required[bin], "available": path != ""}
+		if path != "" {
+			check["path"] = path
+		}
+		checks = append(checks, check)
+		if required[bin] && path == "" {
+			ready = false
+		}
 	}
 	status, probes, err := probeRoutes(ctx, c)
 	data["route_checks"] = probes
@@ -157,8 +169,11 @@ func doctor(ctx context.Context, c Config) map[string]any {
 	data["route_available"] = err == nil
 	if err != nil {
 		data["route_error"] = err.Error()
+		ready = false
 	}
 	data["nodes"] = c.Nodes
+	data["checks"] = checks
+	data["ok"] = ready
 	return data
 }
 func current(ctx context.Context, id string) (Run, error) {
@@ -240,6 +255,9 @@ func RunCLI(ctx context.Context, args []string) error {
 			printJSON(data)
 			if op == "route-check" && data["route_available"] != true {
 				return fmt.Errorf("Magpie dual-group preflight failed: %v", data["route_error"])
+			}
+			if op == "doctor" && data["ok"] != true {
+				return errors.New("doctor found unavailable required components")
 			}
 			return nil
 		case "nodes":

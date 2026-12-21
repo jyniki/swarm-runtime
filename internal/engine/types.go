@@ -21,7 +21,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
-const Version = "3.0.0-dev"
+const Version = "3.0.0-alpha.1"
 const Protocol = protocol.Version
 const MaxPayload = protocol.MaxPayload
 

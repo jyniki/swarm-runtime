@@ -48,7 +48,7 @@ def project(name, origin, sha):
 
 # Temporary Python test peers cannot execute model jobs or publish candidates.
 # Reject identity and policy mismatches before making a job directory.
-version = '3.0.0-dev'
+version = '3.0.0-alpha.1'
 instance = hashlib.sha256(str(base.resolve()).encode()+(base/'node.json').read_bytes()).hexdigest()[:24]
 if job.get('version') != version:
     raise SystemExit('incompatible node version')

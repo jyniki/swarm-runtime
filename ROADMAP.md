@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-21（上海）｜[当前发布记录](docs/release-3.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [V2 离线原型](docs/studio-v2.html)
+2026-12-21（上海）｜Runtime 3.0.0-alpha.1 产品化阶段｜[当前发布记录](docs/release-3.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。当前 `swarm/3` 候选已通过本机发布级门禁、真实模型主线和受限侧问验收。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 

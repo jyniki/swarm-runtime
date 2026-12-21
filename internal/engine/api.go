@@ -16,6 +16,7 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/pkg/client"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -23,7 +24,21 @@ func reply(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
-func reject(w http.ResponseWriter, err error) { reply(w, 409, map[string]string{"error": err.Error()}) }
+func reject(w http.ResponseWriter, err error) {
+	code := protocol.ClassifyError(err)
+	status := http.StatusConflict
+	switch code {
+	case protocol.CodeBadRequest:
+		status = http.StatusBadRequest
+	case protocol.CodeUnauthorized:
+		status = http.StatusUnauthorized
+	case protocol.CodeNotFound, protocol.CodeUnknownReceipt:
+		status = http.StatusNotFound
+	case protocol.CodeBudgetExhausted:
+		status = http.StatusTooManyRequests
+	}
+	reply(w, status, map[string]string{"error": err.Error(), "code": code})
+}
 func (en *Engine) api(token string) http.Handler {
 	m := http.NewServeMux()
 	if en.c.DemoSessions {
@@ -147,11 +162,11 @@ func (en *Engine) api(token string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		scoped, ok := auth.Authenticate(q.Header, token, clients)
 		if !ok {
-			reply(w, 401, object{"error": "unauthorized"})
+			reply(w, 401, object{"error": "unauthorized", "code": protocol.CodeUnauthorized})
 			return
 		}
 		if !auth.Matches(q.Header, auth.Instance(token)) {
-			reply(w, 409, object{"error": "protocol or instance mismatch", "expected": Protocol, "actual": trim(q.Header.Get("X-Swarm-Protocol"), 40)})
+			reply(w, 409, object{"error": "protocol or instance mismatch", "code": protocol.CodeContractMismatch, "expected": Protocol, "actual": trim(q.Header.Get("X-Swarm-Protocol"), 40)})
 			return
 		}
 		if q.Method == "POST" && len(q.Header.Values("Idempotency-Key")) > 1 {
