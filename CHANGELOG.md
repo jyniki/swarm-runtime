@@ -6,7 +6,7 @@
 
 - 补充公开仓库治理文件、白底架构图和执行流程图。
 - 统一当前 `swarm/3` 发布状态说明。
-- 将 Go module 迁移到 `github.com/jyniki/swarm-runtime`，支持标准 `go install`，当前生成的命令名为 `swarm-runtime`。
+- 将 Go module 迁移到 `github.com/jyniki/swarm-runtime`。**安装路径变更**：根包不再可安装，使用 `go install github.com/jyniki/swarm-runtime/cmd/swarmctl@latest`，命令名改为 `swarmctl`。
 
 ## 版本规则
 

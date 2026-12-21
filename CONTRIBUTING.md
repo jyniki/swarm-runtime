@@ -4,7 +4,7 @@
 
 ## 开始开发
 
-需要 Git、Go 1.26 或更高版本，以及 Python 3.11 或更高版本。先运行：
+需要 Git、Go 1.26.12 或更高版本，以及 Python 3.11 或更高版本。先运行：
 
 ```sh
 git clone https://github.com/jyniki/swarm-runtime.git
