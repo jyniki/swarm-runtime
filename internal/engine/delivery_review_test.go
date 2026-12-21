@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/delivery"
 )
@@ -43,7 +44,7 @@ func TestReviewHistoryBindingAndAnchors(t *testing.T) {
 	r.Goal.Revision++
 	r.Revision++
 	r.Epoch++
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	// Identical bytes in a new epoch; both sets of receipts must be valid.
 	next := *a
 	next.Epoch, next.Revision = r.Epoch, r.Revision

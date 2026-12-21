@@ -7,76 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
-// GoalPolicy is the immutable grant for a goal. Autonomy never widens it.
-// Scope is an optional additional restriction inside the granted project.
-type GoalPolicy struct {
-	GoalID          string              `json:"goal_id,omitempty"`
-	Autonomy        string              `json:"autonomy,omitempty"`
-	Quality         string              `json:"quality,omitempty"`
-	Scope           []string            `json:"scope,omitempty"`
-	Protected       []string            `json:"protected,omitempty"`
-	Criteria        []string            `json:"criteria,omitempty"`
-	CriterionChecks map[string][]string `json:"criterion_checks,omitempty"`
-	Milestones      []string            `json:"milestones,omitempty"`
-	Budget          GoalBudget          `json:"budget"`
-}
-
-type GoalBudget struct {
-	MaxAttempts int `json:"max_attempts,omitempty"`
-	MaxSeconds  int `json:"max_seconds,omitempty"`
-	MaxRepairs  int `json:"max_repairs,omitempty"`
-	MaxRequests int `json:"max_requests,omitempty"`
-}
-
-type GoalState struct {
-	History       []GoalRevision    `json:"revisions,omitempty"`
-	RepairLog     []GoalRepair      `json:"repairs_log,omitempty"`
-	ID            string            `json:"id"`
-	Revision      int               `json:"revision"`
-	Autonomy      string            `json:"autonomy"`
-	Quality       string            `json:"quality"`
-	Endpoint      string            `json:"endpoint"`
-	Decisions     []GoalDecision    `json:"decisions"`
-	Evidence      []GoalEvidence    `json:"evidence"`
-	Repairs       int               `json:"repairs"`
-	Budget        GoalBudget        `json:"budget"`
-	AttemptsUsed  int               `json:"attempts_used"`
-	PriorRequests int               `json:"prior_requests"`
-	DeliveryHash  string            `json:"delivery_hash"`
-	Verified      bool              `json:"verified"`
-	Accepted      bool              `json:"accepted"`
-	LastGap       string            `json:"last_gap,omitempty"`
-	CheckManifest map[string]string `json:"check_manifest,omitempty"`
-}
-
-type GoalDecision struct {
-	Binding  string `json:"binding"`
-	Resolved string `json:"resolved,omitempty"`
-	ID       string `json:"id"`
-	Task     string `json:"task"`
-	Reason   string `json:"reason"`
-	Status   string `json:"status"`
-	Expires  string `json:"expires"`
-	Revision int    `json:"revision"`
-}
-
-type GoalEvidence struct {
-	Criterion    string            `json:"criterion"`
-	CriterionID  string            `json:"criterion_id"`
-	Status       string            `json:"status"`
-	Hash         string            `json:"hash"`
-	Attempt      string            `json:"attempt"`
-	GoalRevision int               `json:"goal_revision"`
-	Revision     int               `json:"revision"`
-	Base         string            `json:"base"`
-	Run          string            `json:"run"`
-	Checks       []string          `json:"checks"`
-	Review       string            `json:"review,omitempty"`
-	Receipts     map[string]string `json:"receipts,omitempty"`
-}
+type GoalPolicy = lifecycle.GoalPolicy
+type GoalBudget = lifecycle.GoalBudget
+type GoalState = lifecycle.GoalState
+type GoalDecision = lifecycle.GoalDecision
+type GoalEvidence = lifecycle.GoalEvidence
+type GoalRevision = lifecycle.GoalRevision
+type GoalRepair = lifecycle.GoalRepair
 
 func initGoal(r *Run, c Config) error {
 	q := &r.Request

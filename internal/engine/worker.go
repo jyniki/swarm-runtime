@@ -2,86 +2,17 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/workers"
 )
 
-type Layer struct{ root, project, branch, path string }
-
-func (l Layer) call(ctx context.Context, args ...string) (map[string]any, error) {
-	b, e := execute(context.WithValue(ctx, adminCommand{}, true), "", append(baseEnv(), "LAYERFS_ROOT="+l.root, "LAYERFS_CALLER=swarm_"+l.branch), nil, append(append([]string{"layerfs"}, args...), "--json")...)
-	if e != nil {
-		return nil, e
-	}
-	var v map[string]any
-	return v, json.Unmarshal(b, &v)
-}
-func (l Layer) close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_, e := l.call(ctx, "workspace", "unmount", "host:"+l.branch, "--discard")
-	return e
-}
-func layer(r *Run, a *Attempt) Layer {
-	return Layer{filepath.Join(runDir(r.ID), "lf"), "pool/p" + a.ID, "w" + a.ID, filepath.Join(attemptDir(r, a), "mount")}
-}
-func (l Layer) prepare(ctx context.Context, gitDir string) error {
-	if e := os.MkdirAll(l.path, 0700); e != nil {
-		return e
-	}
-	unlock, e := lockFile(ctx, filepath.Join(filepath.Dir(l.root), "lf.lock"))
-	if e != nil {
-		return e
-	}
-	defer unlock()
-	if _, e = os.Stat(filepath.Join(l.root, ".ready")); os.IsNotExist(e) {
-		if _, e = l.call(ctx, "home", "init"); e != nil {
-			return e
-		}
-		if _, e = l.call(ctx, "store", "create", "pool"); e != nil {
-			return e
-		}
-		if e = atomicFile(filepath.Join(l.root, ".ready"), []byte("ready")); e != nil {
-			return e
-		}
-	}
-	mark := filepath.Join(l.root, filepath.Base(l.project)+".ready")
-	if _, e = os.Stat(mark); os.IsNotExist(e) {
-		src := filepath.Join(filepath.Dir(l.path), "seed")
-		if e = os.Mkdir(src, 0700); e != nil {
-			return e
-		}
-		defer os.RemoveAll(src)
-		if e = copyTree(gitDir, src); e != nil {
-			return e
-		}
-		if _, e = l.call(ctx, "project", "init", l.project, src); e != nil {
-			return e
-		}
-		if e = atomicFile(mark, []byte("ready")); e != nil {
-			return e
-		}
-	}
-	for _, args := range [][]string{{"branch", "fork", l.project, l.branch, "main"}, {"workspace", "mount", l.project, l.branch, "--host", "--path", l.path}} {
-		if _, e = l.call(ctx, args...); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-func runWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret Result, err error) {
-	if a.Node != "local" {
-		return remote(ctx, c, r, t, a)
-	}
+func localWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret Result, err error) {
 	var evidence []string
 	for _, id := range t.Depends {
 		if dep := r.latest(id); dep != nil {
@@ -92,10 +23,6 @@ func runWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret R
 }
 func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence []string) (ret Result, err error) {
 	if e := checkProject(ctx, c, r); e != nil {
-		return ret, e
-	}
-	dir, e := worktree(ctx, c, r, a)
-	if e != nil {
 		return ret, e
 	}
 	isJcode := t.Action == "" || t.Action == "jcode"
@@ -112,30 +39,18 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 			}
 		}()
 	}
-	defer func() { err = errors.Join(err, removeWT(r, dir)) }()
-	if e = applyInputs(ctx, r, t, dir, false); e != nil {
-		return ret, e
-	}
-	tree, e := g(ctx, dir, "write-tree")
+	ws, e := prepareWorkerWorkspace(ctx, c, r, t, a)
 	if e != nil {
 		return ret, e
 	}
-	if e = cleanTree(dir); e != nil {
-		return ret, e
-	}
-	wd := dir
-	ret.Engine = "git"
-	l := layer(r, a)
-	l.project = "pool/p" + tree[:24]
-	_, lfErr := exec.LookPath("layerfs")
-	if c.Workspace == "layerfs" || (c.Workspace == "auto" && lfErr == nil && len(t.Write) > 0) {
-		if e = l.prepare(ctx, dir); e != nil {
-			return ret, fmt.Errorf("layerfs: %w", e)
+	defer func() {
+		err = errors.Join(err, ws.close())
+		if err != nil {
+			ret.Passed = false
 		}
-		defer func() { err = errors.Join(err, l.close()) }()
-		wd = l.path
-		ret.Engine = "layerfs"
-	}
+	}()
+	ret.Engine = ws.engine()
+	wd := ws.output
 	if isJcode {
 		if os.Getenv("SWARM_JCODE_MODE") == "shared" {
 			ret.SharedTrace = &SharedTrace{Failure: "setup"}
@@ -152,31 +67,8 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	if e != nil {
 		return ret, e
 	}
-	head, e := g(ctx, dir, "rev-parse", "HEAD")
-	if e != nil || head != r.Request.Base {
-		return ret, errors.New("task changed Git HEAD")
-	}
-	delta, b, e := diff(ctx, dir, wd, tree, t.Write)
-	if e != nil {
+	if e = ws.candidate(ctx, t, a, &ret); e != nil {
 		return ret, e
-	}
-	if len(t.Write) > 0 && len(b) == 0 {
-		return ret, errors.New("writer produced no change")
-	}
-	ret.Files = delta.Files
-	ret.Hash = delta.Hash
-	if wd != dir && len(b) > 0 {
-		checkpoint, e := l.call(ctx, "workspace", "commit", "host:"+l.branch, "-m", a.ID)
-		if e != nil {
-			return ret, e
-		}
-		ret.Checkpoint, _ = checkpoint["commit"].(string)
-	}
-	if len(b) > 0 {
-		ret.Patch = filepath.Join(attemptDir(r, a), "candidate.patch")
-		if e = atomicFile(ret.Patch, b); e != nil {
-			return ret, e
-		}
 	}
 	ret.Passed = true
 	return ret, nil

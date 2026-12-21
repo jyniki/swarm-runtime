@@ -55,7 +55,7 @@ func TestGoalDeliveryAndSeparateAcceptance(t *testing.T) {
 		t.Fatal("cancelled a delivered goal")
 	}
 	r.latest("@integration").Checks = nil
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	if r.judgeGoal() == nil || r.Goal.Verified {
 		t.Fatal("accepted a missing check receipt")
 	}
@@ -207,7 +207,7 @@ func TestGoalEvidenceBindingAndReview(t *testing.T) {
 	if !r.Goal.Verified || len(r.Goal.Evidence) != 2 || r.Goal.Evidence[0].Receipts["pair"] == "" || r.Goal.Evidence[1].Receipts["second"] == "" || len(r.Goal.Evidence[1].Receipts) != 1 {
 		t.Fatal("wrong evidence binding")
 	}
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	// Simulate the controller decision at the receipt boundary only. No models.
 	r.Request.Commander = "codex"
 	review := &Attempt{ID: uid(), Kind: "review", Task: "@review", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Passed: true, Text: "looks good"}}
@@ -224,7 +224,7 @@ func TestGoalEvidenceBindingAndReview(t *testing.T) {
 	if !strings.Contains(r.Goal.Evidence[1].Review, "two") {
 		t.Fatal("review finding not retained")
 	}
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	r.latest("@integration").Outputs["pair"] = digest([]byte("edited"))
 	if err := r.judgeGoal(); err == nil {
 		t.Fatal("changed receipt accepted")

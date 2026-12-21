@@ -39,12 +39,8 @@ jobs:
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...
-      - name: Keep public packages independent of engine and SQLite
-        run: |
-          go list -deps ./pkg/... > "$RUNNER_TEMP/public-deps.txt"
-          if grep -Ex 'modernc.org/sqlite|github.com/jyniki/swarm-runtime/internal/(engine|store)' "$RUNNER_TEMP/public-deps.txt"; then
-            exit 1
-          fi
+      - name: Check production package boundaries
+        run: python3 -B integrations/test_boundaries.py
       - name: Race detection and synthetic repository tests
         run: go test -count=1 -race -timeout=5m ./...
       - name: Build native and cross-platform command

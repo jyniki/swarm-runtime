@@ -8,34 +8,6 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
-// Summaries are part of the authorized Goal snapshot. Keep raw prompts,
-// failures, paths and patches in the local run record, not in this history.
-type GoalRevision struct {
-	Run          string         `json:"run"`
-	GoalRevision int            `json:"goal_revision"`
-	Revision     int            `json:"revision"`
-	Epoch        int            `json:"epoch"`
-	Cause        string         `json:"cause"`
-	Time         string         `json:"time"`
-	PlanHash     string         `json:"plan_hash"`
-	DeliveryHash string         `json:"delivery_hash,omitempty"`
-	Verified     bool           `json:"verified"`
-	Accepted     bool           `json:"accepted"`
-	Evidence     []GoalEvidence `json:"evidence,omitempty"`
-}
-
-type GoalRepair struct {
-	Run          string `json:"run"`
-	GoalRevision int    `json:"goal_revision"`
-	Revision     int    `json:"revision"`
-	Task         string `json:"task"`
-	Attempt      string `json:"attempt"`
-	Kind         string `json:"kind"`
-	Key          string `json:"gap"`
-	Action       string `json:"action"`
-	Time         string `json:"time"`
-}
-
 func (r *Run) archivePlan(cause string) {
 	g := r.Goal
 	hash := g.DeliveryHash

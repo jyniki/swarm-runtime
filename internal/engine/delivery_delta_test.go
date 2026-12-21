@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/delivery"
 )
@@ -22,7 +23,7 @@ func TestReviewDeltaRevalidatesArchivedDelivery(t *testing.T) {
 	r.Goal.Revision++
 	r.Revision++
 	r.Epoch++
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	previous := previousDelivery(r)
 	if previous == nil || previous["hash"] != original["hash"] || previous["revision"] != original["revision"] {
 		t.Fatal("previous delivery is not bound to the reviewed version")

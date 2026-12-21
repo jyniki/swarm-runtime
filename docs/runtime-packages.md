@@ -7,10 +7,13 @@
 | `pkg/protocol` | `swarm/3`、请求大小上限、Command、Event、Receipt、Turn、TurnPage | Run 内部状态、凭据、数据库结构 |
 | `pkg/client` | 可信管理程序的本机 HTTP 请求、握手及 HTTP 状态错误 | 工作台授权、持续 SSE 订阅、自动重试 |
 | `internal/auth` | Bearer 鉴权、实例标识、协议请求头 | 项目与具体动作授权 |
-| `internal/engine` | Goal、Run、命令准入与授权、执行、事务和交付判定 | 向外部 Go 调用方暴露运行状态对象 |
+| `internal/engine` | 唯一协调循环、命令与项目授权、执行编排和交付判定 | 向外部 Go 调用方暴露运行状态对象 |
+| `internal/lifecycle` | Goal 决策过期与修订、返工上限、命令和回执的代次检查、暂停与取消 | SQL、文件写入、发起重试 |
+| `internal/controller` | 解析并校验总控决策的 JSON 和非空理由 | 选择模型、启动进程或修改权限 |
+| `internal/workspace` | 工作区文件检查、隔离复制、软链和 Git 元数据边界 | 选择项目、启动 Worker 或合入主分支 |
 | `internal/plan` | 任务图、范围和候选规则 | 启动进程 |
 | `internal/scheduler` | 根据负载和上次服务位置排序 | 管理队列、开第二个调度循环 |
-| `internal/store` | SQLite 初始化、严格校验、协调器锁与连接生命周期 | 决定 Run 的业务状态转换 |
+| `internal/store` | SQLite 连接与独占锁、Run 和 Goal 写事务、会话、事件、对话、侧问、授权查询与维护读取 | 决定 Run 的业务状态转换 |
 | `internal/routing` | 双组绑定、回环地址、Jev 策略和组描述校验 | 执行 Magpie 命令或更改用户配置 |
 | `internal/workers` | 子进程退出状态与 Jcode 诊断计数 | 发起模型请求或保留原始工具内容 |
 | `internal/recovery` | 租约写入时序、心跳、未知结果标识 | 根据过期租约自动重发 |
@@ -19,9 +22,11 @@
 ## 从一次命令追到它的证据
 
 1. `pkg/client` 使用相同的地址和实例标识先查 `health`。服务端 `internal/engine/api.go` 在处理请求体前检查访问令牌、协议和实例。工作台通过 `client_api.go` 再核项目授权。
-2. `internal/engine/commands.go` 校验幂等键与修订。`store.go` 和 `turns.go` 把状态、事件、原始回执及可见对话放入同一事务。事务跨多种业务记录，因此仍由引擎组织。
+2. `internal/engine/commands.go` 校验幂等键，`lifecycle.Run.Allow` 核对当前代次、修订与未决副作用。引擎组织 `store.Tx` 的操作顺序；所有生产 SQL 由 `internal/store` 执行，原始数据库连接和事务句柄只在包内可见。Goal、Run、事件、会话、原始回执和可见对话一次提交，最终事件写入失败则一起回滚。
 3. `internal/engine/engine.go` 保持唯一调度循环。`scheduler.FairOrder` 只计算顺序。`recovery.Supervise` 在执行前取得租约，结果未知时交回引擎核销。
-4. `internal/engine/delivery_feedback.go` 先绑定交付哈希，再调用 `delivery.Matches` 核对不可变补丁中的文件、行及方向。验收与合并独立。
+4. `internal/engine/dispatch.go` 根据任务种类选择本地或远端 Worker、集成或总控执行器。总控与集成仅在协调端运行，未知类型和未注册节点拒绝执行。`commander.go` 负责构造快照和审核计划，`codex.go` 负责唯一启用的 Codex 适配。`worker_workspace.go` 按 Git 基线创建隔离目录、应用依赖、检查实际输出并回收；LayerFS 先卸载，随后回收临时 Worktree。
+5. `internal/engine/receipts.go` 让实时执行、重启恢复和远端核销使用同一回执规则。结果未知时保留原尝试，取消或旧代次结果不能触发新的交付；同一目标修订重复出现相同缺口则停止自动返工。
+6. `internal/engine/delivery_feedback.go` 先绑定交付哈希，再调用 `delivery.Matches` 核对不可变补丁中的文件、行及方向。验收与合并独立。
 
 ## Go 管理客户端
 
@@ -53,4 +58,4 @@ func Receipt(ctx context.Context, address, token string) (protocol.Receipt, erro
 
 ## 修改后的验证
 
-`make verify` 执行竞态检测、静态检查和依赖校验。`make acceptance` 还会启动隔离实例，用合成请求和临时 Git 仓库检查故障恢复及交付。涉及构建路径时再运行 `make release-check RELEASE_DIR=/绝对路径/未使用的目录`。只有干净提交的 `preflight_only=false` 能证明候选与该提交绑定。详见[发布检查](release.md)。
+`make verify` 执行竞态检测、静态检查和依赖校验。`integrations/test_boundaries.py` 检查 Go 生产依赖图：引擎不直接导入 SQL，公开包和策略包不依赖引擎或 SQLite。测试通过单独的连接在临时实例注入触发器，验证事务失败后的回滚。`make acceptance` 还会启动隔离实例，用合成请求和临时 Git 仓库检查故障恢复及交付。涉及构建路径时再运行 `make release-check RELEASE_DIR=/绝对路径/未使用的目录`。只有干净提交的 `preflight_only=false` 能证明候选与该提交绑定。详见[发布检查](release.md)。

@@ -22,41 +22,6 @@ func (en *Engine) waitForDecision(r *Run) error {
 	return en.state(r, "blocked", "decision rejected or expired")
 }
 
-func (r *Run) expireDecisions() bool {
-	changed := false
-	if r.Goal == nil {
-		return false
-	}
-	for i := range r.Goal.Decisions {
-		d := &r.Goal.Decisions[i]
-		if d.Status != "pending" {
-			continue
-		}
-		expiry, err := time.Parse(time.RFC3339Nano, d.Expires)
-		if err != nil || !time.Now().Before(expiry) {
-			d.Status = "expired"
-			d.Resolved = now()
-			changed = true
-		}
-	}
-	return changed
-}
-
-func (r *Run) resetGoal() {
-	g := r.Goal
-	if g == nil {
-		return
-	}
-	for i := range g.Decisions {
-		if g.Decisions[i].Status == "pending" {
-			g.Decisions[i].Status = "superseded"
-			g.Decisions[i].Resolved = now()
-		}
-	}
-	g.Verified, g.Accepted, g.DeliveryHash = false, false, ""
-	g.Evidence = []GoalEvidence{}
-}
-
 func (r *Run) stopGoal(reason string) {
 	r.State = "blocked"
 	r.Reason = reason
@@ -71,32 +36,28 @@ func (r *Run) repairGoal(x *Attempt) {
 		reason = x.Result.Text
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
-	for _, previous := range g.RepairLog {
-		if previous.GoalRevision == g.Revision && previous.Key == key {
-			r.recordRepair(x, class, key, "stop_no_progress")
-			r.stopGoal("no progress: " + reason)
-			return
-		}
-	}
-	if g.Repairs >= g.Budget.MaxRepairs || g.AttemptsUsed >= g.Budget.MaxAttempts {
-		r.recordRepair(x, class, key, "stop_budget")
+	action := g.RepairAction(key, x.Kind)
+	r.recordRepair(x, class, key, action)
+	switch action {
+	case "stop_no_progress":
+		r.stopGoal("no progress: " + reason)
+		return
+	case "stop_budget":
 		r.stopGoal("goal repair budget exhausted: " + reason)
 		return
 	}
 	g.Repairs++
 	g.LastGap = key
 	x.Status = "superseded"
-	if x.Kind == "worker" {
-		r.recordRepair(x, class, key, "retry_worker")
+	if action == "retry_worker" {
 		// No dependent task could have started. The scheduler will retry only
 		// this worker, retaining other branches at their original revision.
 		return
 	}
 	// Failed integration and review require a fresh plan and fresh checks.
 	// Keep the target revision fixed; only the execution revision changes.
-	r.recordRepair(x, class, key, "replan")
 	r.archivePlan(class)
-	r.resetGoal()
+	r.Goal.Reset(time.Now())
 	r.Revision++
 	r.Epoch++
 	r.resetPlan()
