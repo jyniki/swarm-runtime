@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 type slot struct {

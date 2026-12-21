@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 // Keep the trailing newline with its file. Adding another file to the patch

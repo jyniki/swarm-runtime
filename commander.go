@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 type Decision struct {

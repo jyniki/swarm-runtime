@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 // The coordinator sends only the approved step, never a checkout, credential or binary.

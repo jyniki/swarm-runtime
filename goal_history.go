@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 // Summaries are part of the authorized Goal snapshot. Keep raw prompts,

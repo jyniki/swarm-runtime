@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 const Version = "3.0.0-dev"

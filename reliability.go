@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 const heartbeatPeriod = 3 * time.Second

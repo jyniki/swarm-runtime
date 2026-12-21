@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 func must(t *testing.T, e error) {

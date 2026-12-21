@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 // GoalPolicy is the immutable grant for a goal. Autonomy never widens it.

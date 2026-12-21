@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"swarm/internal/plan"
+	"github.com/jyniki/swarm-runtime/internal/plan"
 )
 
 func runDir(id string) string              { return filepath.Join(home(), "runs", id) }
