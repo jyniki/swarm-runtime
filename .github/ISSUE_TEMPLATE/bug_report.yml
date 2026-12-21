@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a reproducible problem in Swarm Runtime
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请不要提交 Token、真实项目文件、完整本机路径或原始模型上下文。安全问题请使用 SECURITY.md 的私密渠道。
+  - type: input
+    id: version
+    attributes:
+      label: Version and commit
+      placeholder: "3.0.0-dev / commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: "macOS arm64 / Ubuntu amd64"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Use a self-created or synthetic demo only.
+      placeholder: "Commands, minimal input, expected behavior, actual behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Remove credentials, project paths, provider IDs and private prompts.

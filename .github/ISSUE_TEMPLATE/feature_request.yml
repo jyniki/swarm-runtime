@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose an improvement to Swarm Runtime
+title: "feature: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and users
+      description: What concrete workflow is blocked today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Include permissions, failure behavior and recovery semantics.
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: Boundaries
+      options:
+        - label: This proposal does not require access to a real business project.
+        - label: This proposal preserves the single Runtime coordinator and current protocol review process.

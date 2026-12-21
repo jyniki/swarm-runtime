@@ -1,4 +1,4 @@
-module swarm
+module github.com/jyniki/swarm-runtime
 
 go 1.26.0
 
