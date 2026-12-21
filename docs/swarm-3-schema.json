@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jyniki/swarm-runtime/blob/main/docs/swarm-3-schema.json",
+  "title": "Swarm Runtime swarm/3 public envelope",
+  "oneOf": [
+    { "$ref": "#/$defs/error" },
+    { "$ref": "#/$defs/receipt" },
+    { "$ref": "#/$defs/turnPage" }
+  ],
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "error"],
+      "additionalProperties": true,
+      "properties": {
+        "code": { "type": "string", "enum": ["bad_request", "unauthorized", "contract_mismatch", "instance_mismatch", "not_found", "conflict", "authorization_denied", "stale_revision", "unknown_receipt", "project_identity_mismatch", "budget_exhausted", "delivery_not_verified", "unavailable", "internal_error"] },
+        "error": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": ["operation_id", "run_id", "goal_id", "applied_revision", "revision", "epoch", "status"],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "goal_id": { "type": "string" },
+        "applied_revision": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "epoch": { "type": "integer", "minimum": 0 },
+        "turn_id": { "type": "string" },
+        "status": { "const": "applied" }
+      },
+      "additionalProperties": false
+    },
+    "turnPage": {
+      "type": "object",
+      "required": ["through", "next_after", "items"],
+      "properties": {
+        "through": { "type": "integer", "minimum": 0 },
+        "next_after": { "type": "integer", "minimum": 0 },
+        "items": { "type": "array", "items": { "type": "object" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

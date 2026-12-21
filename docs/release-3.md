@@ -1,8 +1,8 @@
-# Swarm Runtime 3.0.0-dev 当前发布记录
+# Swarm Runtime 3.0.0-alpha.1 当前发布记录
 
-更新：2026-12-21｜当前提交：`f80d54a638c58c570a7793c3f08f43f037e5d76c`
+更新：2026-12-21｜当前提交：`f89b70a875326d51c4fda144a244611612ae7c7f`
 
-这是当前 `swarm/3` 的权威状态记录。`docs/acceptance-v2.md`、`docs/dual-node.md` 和 `docs/evidence.json` 中的旧版样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
+这是当前 `swarm/3` 的权威状态记录。`docs/archive/acceptance-v2.md`、`docs/archive/evaluation.md` 和 `docs/archive/evidence.json` 中的历史样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
 
 ## 已通过
 
@@ -40,7 +40,7 @@ classifier=jevgo/jev-latest, effort=auto, stays=turn
 - 旧协议、旧配置、旧 SQLite 状态和旧证据格式直接拒绝。
 - 不迁移、不覆盖、不删除旧数据。
 - 只有全新空目录和同版恢复属于当前支持范围。
-- `rt_dev` 当前仍运行旧版 `2.0.0-dev`，不能用作当前 Runtime 3 的通过证据。
+- `rt_dev` 尚未完成当前 Runtime 3 的正式同版部署，因此不计入当前 alpha 发布通过证据。
 - 本地当前候选已经完成发布级构建。正式公证、托管 CI 和远端同版部署仍是独立放行项。
 
 ## 当前后续门槛

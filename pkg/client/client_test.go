@@ -44,7 +44,9 @@ func TestAdminFence(t *testing.T) {
 				if mode == "lost" {
 					panic(http.ErrAbortHandler)
 				}
-				http.Error(w, "conflict", 409)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(409)
+				_, _ = w.Write([]byte(`{"error":"conflict","code":"conflict"}`))
 			}))
 			defer srv.Close()
 			c, err := client.NewAdmin(srv.Listener.Addr().String(), "demo")
@@ -55,7 +57,7 @@ func TestAdminFence(t *testing.T) {
 			var status *client.HTTPError
 			switch mode {
 			case "conflict":
-				if writes.Load() != 1 || !errors.As(err, &status) || status.StatusCode != 409 || !strings.HasPrefix(err.Error(), "HTTP 409:") {
+				if writes.Load() != 1 || !errors.As(err, &status) || status.StatusCode != 409 || status.Code != protocol.CodeConflict || !strings.HasPrefix(err.Error(), "HTTP 409:") {
 					t.Fatal(err, writes.Load())
 				}
 			case "lost":
