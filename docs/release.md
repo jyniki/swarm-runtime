@@ -17,7 +17,7 @@
 
 ```sh
 python3 -B integrations/release_verify.py /path/to/release \
-  --checksums-sha256 "$CHECKSUMS" --host darwin-arm64
+  --checksums-sha256 "$CHECKSUMS" --host darwin-arm64 --source /path/to/swarm-runtime
 ```
 
 Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码快照、完整文件集合与两份 CycloneDX 清单，核对归档中的程序、别名、权限及 Demo 源码，然后在临时目录执行本机包的 CLI、授权契约、补丁重放、MCP 和 Multica 检查。它不重编译，也不会改动原始下载。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。

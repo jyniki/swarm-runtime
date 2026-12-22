@@ -44,13 +44,13 @@ def check_inventories(folder, info, read_build):
             raise ValueError(f'Inventory does not describe {name}')
 
 
-def verify(folder, pin, host, go):
+def verify(folder, pin, host, go, source_repo):
     actual = '-'.join(subprocess.check_output([go, 'env', 'GOHOSTOS', 'GOHOSTARCH'], text=True).splitlines())
     if actual != host:
         raise ValueError(f'Expected {host}, running on {actual}')
     with tempfile.TemporaryDirectory(prefix='swarm-native-check-') as tmp:
         root = Path(tmp).resolve()
-        source = snapshot(root/'src')
+        source = snapshot(root/'src', repo=source_repo)
         info = check_files(folder, source, pin)
 
         def read_build(path):
@@ -78,7 +78,9 @@ if __name__ == '__main__':
     parser.add_argument('--checksums-sha256', required=True)
     parser.add_argument('--host', choices=TARGETS, required=True)
     parser.add_argument('--go', default='go')
+    parser.add_argument('--source', type=Path, default=Path.cwd())
     args = parser.parse_args()
     if not __debug__:
         parser.error('Python assertions must be enabled')
-    verify(args.directory.resolve(strict=True), args.checksums_sha256, args.host, args.go)
+    verify(args.directory.resolve(strict=True), args.checksums_sha256, args.host, args.go,
+           args.source.resolve(strict=True))
