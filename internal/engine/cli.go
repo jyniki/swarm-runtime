@@ -28,6 +28,7 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--confirm FINGERPRINT]
   swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
@@ -85,6 +86,13 @@ func initConfig(args []string) error {
 			return e
 		}
 	}
+	if e := writeInitialConfig(c); e != nil {
+		return e
+	}
+	fmt.Println(filepath.Join(home(), "config.json"))
+	return nil
+}
+func writeInitialConfig(c Config) error {
 	cfg := filepath.Join(home(), "config.json")
 	if _, e := os.Lstat(cfg); !os.IsNotExist(e) {
 		return errors.New("config already exists; use project add")
@@ -92,23 +100,30 @@ func initConfig(args []string) error {
 	token := uid() + uid()
 	c.Format = Protocol
 	c.Instance = auth.Instance(token)
-	if e = atomicFile(tokenFile(), []byte(token)); e != nil {
+	if e := atomicFile(tokenFile(), []byte(token)); e != nil {
 		return e
 	}
-	if e = atomicFile(ownerPath(), jsonBytes(coordinatorOwner{Protocol: Protocol, Instance: c.Instance, Owner: "local", Generation: 1})); e != nil {
+	if e := atomicFile(ownerPath(), jsonBytes(coordinatorOwner{Protocol: Protocol, Instance: c.Instance, Owner: "local", Generation: 1})); e != nil {
 		return e
 	}
-	if e = store.Init(home(), c.Instance); e != nil {
+	if e := store.Init(home(), c.Instance); e != nil {
 		return e
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
-	if e := atomicFile(cfg, b); e != nil {
-		return e
-	}
-	fmt.Println(cfg)
-	return nil
+	return atomicFile(cfg, b)
 }
 func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
+	if !strings.HasPrefix(address(), "127.0.0.1:") {
+		return errors.New("invalid local bind address")
+	}
+	ln, e := net.Listen("tcp4", address())
+	if e != nil {
+		return e
+	}
+	defer ln.Close()
+	return serveBound(ctx, c, owner, ln, nil)
+}
+func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Listener, ready func()) error {
 	tok, e := os.ReadFile(tokenFile())
 	if e != nil {
 		return e
@@ -117,11 +132,6 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 	if auth.Instance(token) != c.Instance || len(token) < 32 || !strings.HasPrefix(address(), "127.0.0.1:") {
 		return errors.New("invalid local token or bind address")
 	}
-	ln, e := net.Listen("tcp4", address())
-	if e != nil {
-		return e
-	}
-	defer ln.Close()
 	en, e := engine(c)
 	if e != nil {
 		return e
@@ -135,6 +145,9 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 	srv := &http.Server{Handler: en.api(token), ReadHeaderTimeout: 6 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return sub }}
 	exit := make(chan error, 1)
 	go func() { exit <- srv.Serve(ln) }()
+	if ready != nil {
+		ready()
+	}
 	fmt.Fprintln(os.Stderr, "swarmd", Version, "listening", ln.Addr())
 	select {
 	case <-ctx.Done():
@@ -248,6 +261,9 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	if op == "acp" {
 		return acp(ctx, args)
+	}
+	if op == "studio" && len(args) > 0 && args[0] == "setup" {
+		return studioSetup(ctx, args[1:])
 	}
 	if one(op, "studio", "multica", "orca") {
 		return grantClient(ctx, op, args)

@@ -82,7 +82,6 @@ func grantClient(ctx context.Context, client string, args []string) error {
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(home(), client+".json")
 	project := args[1]
 	if c.grant(client, project) != nil {
 		return errors.New("refusing to replace a project grant")
@@ -105,6 +104,16 @@ func grantClient(ctx context.Context, client string, args []string) error {
 			return errors.New("remote execution needs a project origin and registered worker outside demo mode")
 		}
 	}
+	if err := saveGrant(c, grant, address()); err != nil {
+		return err
+	}
+	fmt.Println("restart swarmd to activate", filepath.Join(home(), client+".json"))
+	return nil
+}
+
+func saveGrant(c Config, grant Grant, endpoint string) error {
+	client := grant.Client
+	file := filepath.Join(home(), client+".json")
 	var existing *Grant
 	for i := range c.Grants {
 		if c.Grants[i].Client == client {
@@ -119,12 +128,12 @@ func grantClient(ctx context.Context, client string, args []string) error {
 			return errors.New("client descriptor missing or not private")
 		}
 		b, err := os.ReadFile(file)
-		if err != nil || decode(b, &desc) != nil || desc.Protocol != Protocol || desc.Client != client || desc.Instance != c.Instance || desc.Address != address() || digest([]byte(desc.Token)) != existing.Digest {
+		if err != nil || decode(b, &desc) != nil || desc.Protocol != Protocol || desc.Client != client || desc.Instance != c.Instance || desc.Address != endpoint || digest([]byte(desc.Token)) != existing.Digest {
 			return errors.New("client descriptor mismatch")
 		}
 	} else {
 		desc.Token = uid() + uid()
-		descriptor := object{"client": client, "protocol": Protocol, "address": address(), "instance": c.Instance, "token": desc.Token}
+		descriptor := object{"client": client, "protocol": Protocol, "address": endpoint, "instance": c.Instance, "token": desc.Token}
 		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
@@ -148,7 +157,6 @@ func grantClient(ctx context.Context, client string, args []string) error {
 		}
 		return err
 	}
-	fmt.Println("restart swarmd to activate", file)
 	return nil
 }
 func (s *Grant) valid(ctx context.Context, c Config) bool {

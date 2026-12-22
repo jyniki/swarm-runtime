@@ -2,6 +2,28 @@
 
 [当前协议：对话、不可变回执、侧问、工作收件箱与历史补丁](turns.md)
 
+## 新建本机工作区
+
+已安装 `swarmctl` 时可以只用终端。下例在同一终端中运行，`SWARM_HOME` 必须是仓库外、尚不存在的绝对目录，使用真实路径。设置 `SWARM_ADDR=127.0.0.1:0` 让系统分配端口。将 `--project` 换成已有提交的可信 Git 根目录。
+
+```sh
+export SWARM_HOME="$HOME/.local/share/swarm-studio/instances/sample"
+export SWARM_ADDR=127.0.0.1:0
+swarmctl studio setup --project /absolute/path/to/demo --name sample
+```
+
+先核对 `root`、`base`、`home`、`control` 和 `command`。预览只检查 Git 和参数，不写文件、不启服务，也不运行测试。只读为默认值。需要提交任务时，预览与确认两次都要附加 `--control --check go-test`（`go test ./...`）或 `--control --check npm-test`（`npm test`）。这些检查会在执行目标时运行项目代码，只可用于可信仓库。其他自定义检查走已有的手动初始化流程。
+
+核对后将 `FINGERPRINT` 替换为本次预览的 `fingerprint`：
+
+```sh
+swarmctl studio setup --project /absolute/path/to/demo --name sample --confirm FINGERPRINT
+```
+
+确认摘要绑定当前预览内容，不能替代本机权限。项目基线、来源、权限、目录或监听地址变化时需要重新预览。Runtime 先占用回环端口，再独占创建目录并生成 Studio 授权，启动同一套协调器。首行 JSON 仅含协议、实例、确认摘要和实际地址。保持进程运行，用 Studio 选择 `$SWARM_HOME/studio.json`。新实例只登记该项目，不从其他目录发现项目，不授权远端、侧问或管理权限。只读实例不会自行升级权限。失败后如目录已产生，保留现场，不要对同一目录重复初始化。
+
+停止终端服务使用 Ctrl+C。恢复时指定原 `SWARM_HOME` 和首行返回的实际 `SWARM_ADDR`，使用同版 `swarmctl serve`，再从 Studio 重连。不要重新执行 `setup`。关窗与关机后续跑是两个不同场景；该命令不安装系统启动项。
+
 ## 连接排查
 
 1. **Studio 尚未连接**：默认读取 `$SWARM_HOME/studio.json`，未指定目录时读取 `~/.local/share/swarm/studio.json`。从 Finder 启动时可以直接在「连接管理」选择目标实例的文件。临时 Demo 退出后文件会被清理，重开 Demo 时请选择新目录。第一次给已登记的示例项目授权，先执行 `swarmctl studio grant sample`（只读，需要控制时首次就加 `--control`），再启动或重启对应服务。已有授权不要重复创建。不要手写令牌、使用软链或放宽权限。

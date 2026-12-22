@@ -34,6 +34,7 @@ acceptance: verify build
 	python3 -B integrations/test_managed_live.py
 	python3 -B integrations/test_managed_soak.py bin/swarmctl
 	python3 -B integrations/test_contract.py bin/swarmctl
+	python3 -B integrations/test_studio_setup.py bin/swarmctl
 	python3 -B integrations/test_workbench.py bin/swarmctl
 	python3 -B integrations/multica/test_receipts.py
 	python3 -B integrations/smoke.py bin/swarmctl

@@ -75,6 +75,8 @@ python3 -B integrations/studio_demo.py --bin bin/swarmctl
 
 Studio 显示「待连接」时，可在「连接管理」选择上述临时目录里的 `studio.json`。这个文件由 Runtime 授权时生成，包含客户端令牌，不要上传或提交。缺文件、连错实例和模型不可用是三个不同阶段的问题，见[连接排查](docs/operations.md#连接排查)。
 
+为可信 Git 仓库新建本机实例，可在配套 Studio 选择「设置本机项目」，也可用 [`swarmctl studio setup`](docs/operations.md#新建本机工作区)。先预览真实目录、提交和授权范围，确认后才写入新目录并监听回环地址。默认只读，创建实例不会自动提交任务。
+
 ## 新建受控实例
 
 只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。为示例项目配置下方可信检查后，任选入口：
