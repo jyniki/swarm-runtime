@@ -19,4 +19,4 @@ mmdc -i docs/diagrams/swarm-execution-flow.mmd \
   -b white -t neutral -w 1500 -H 1200
 ```
 
-图中关系依据当前 `swarm/3` Runtime 实现和 [发布记录](../release-3.md)。如果组件边界、模型路由或恢复语义改变，需要同时更新 `.mmd` 源图、导出图和 README 说明。
+图中关系依据当前 `swarm/4` Runtime 实现和 [发布记录](../release-4.md)。如果组件边界、模型路由或恢复语义改变，需要同时更新 `.mmd` 源图、导出图和 README 说明。

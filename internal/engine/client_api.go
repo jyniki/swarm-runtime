@@ -222,7 +222,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Method == "GET" && q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "coordinator": en.coordinator})
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "adapters": en.adapterBindings(), "coordinator": en.coordinator})
 			return
 		}
 		if q.Method == "POST" && principal.Client != "studio" && q.URL.Path != "/v1/runs" {

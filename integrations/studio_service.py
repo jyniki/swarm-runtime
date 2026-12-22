@@ -177,7 +177,7 @@ def remote(action, release, digest, programs, verify):
             raise RuntimeError("unexpected grant scope")
         if not (
             cfg["studio_demo"]
-            and health["protocol"] == "swarm/3"
+            and health["protocol"] == "swarm/4"
             and health["instance"] == cfg["instance"]
             and boot["owner"] == "local"
             and boot["generation"] == 1

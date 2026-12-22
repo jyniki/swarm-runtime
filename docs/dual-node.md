@@ -16,7 +16,7 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 - 固定故障样本在远端写完回执后断开专属 SSH 子进程。Run 阻塞、原尝试状态未知；同键重投不新增 Run，禁止直接重试，`recover` 用原尝试取回结果。固定动作日志、回执数、临时 Worktree 和双方清理独立核对。
 - 显式追加 `--live`（须同时 `--git --models`）会使用两端已经配置的真实模型并产生费用。再追加 `--studio-dir /absolute/path/to/swarm-studio` 改为独立 Swift 原生桥提交，跳过 CLI 的其他任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
 
-历史记录：早期双机样本使用过不同协议和开发构建，不能作为当前产品证据。当前双机验收必须使用 `docs/release-3.md` 声明的 Runtime 版本、`swarm/3`、完整包摘要和独立 Demo；实际生效推理强度没有可绑定回执时保持未知。
+历史记录：早期双机样本使用过不同协议和开发构建，不能作为当前产品证据。当前双机验收必须使用 `docs/release-4.md` 声明的 Runtime 版本、`swarm/4`、完整包摘要和独立 Demo；实际生效推理强度没有可绑定回执时保持未知。
 
 同日补验：双端 `69fed1e`，指定安装路径，固定动作 Git 合成样本 `a40f55d3d5a493905499c8fa` 两个 Worker、一次集成；独立故障 `408bf961cbaf2081db2b1355` 恢复原尝试，未重复执行。错误来源、未知 SHA 均拒绝；双方清理通过。该轮仅预检模型策略。
 

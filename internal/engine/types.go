@@ -18,10 +18,11 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/store"
 	"github.com/jyniki/swarm-runtime/internal/workers"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
-const Version = "3.0.0-alpha.1"
+const Version = "4.0.0-alpha.1"
 const Protocol = protocol.Version
 const MaxPayload = protocol.MaxPayload
 
@@ -115,9 +116,13 @@ type Config struct {
 	MaxSeconds       int                 `json:"max_run_seconds"`
 	MaxRequests      int                 `json:"max_inference_requests"`
 	Magpie           string              `json:"magpie"`
+	CommanderAdapter string              `json:"commander_adapter"`
+	WorkerAdapter    string              `json:"worker_adapter"`
+	ProviderProfile  string              `json:"provider_profile"`
 	ControllerGroup  string              `json:"controller_group"`
 	WorkerGroup      string              `json:"worker_group"`
 	JcodeTools       string              `json:"jcode_tools"`
+	adapters         *adapterRegistry
 }
 type Node struct {
 	Fetch    map[string]string `json:"candidate_fetch_remote,omitempty"`
@@ -128,11 +133,12 @@ type Node struct {
 }
 
 func defaults() Config {
-	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, Magpie: "http://127.0.0.1:3425/v1", ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
+	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Magpie, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, Magpie: "http://127.0.0.1:3425/v1", ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
 }
 func config() (Config, error) {
 	c := defaults()
 	c.ControllerGroup, c.WorkerGroup = "", "" // Never fill missing bindings from defaults on disk.
+	c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile = "", "", ""
 	b, e := os.ReadFile(filepath.Join(home(), "config.json"))
 	if e != nil {
 		return c, e
@@ -141,7 +147,7 @@ func config() (Config, error) {
 		return c, e
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
-		return c, errors.New("configuration requires swarm/3 format and instance; use an empty directory")
+		return c, errors.New("configuration requires swarm/4 format and instance; use an empty directory")
 	}
 	if err := c.validateGrants(); err != nil {
 		return c, err
@@ -154,6 +160,9 @@ func config() (Config, error) {
 	}
 	if err := routing.ValidateGateway(c.Magpie, c.ControllerGroup, c.WorkerGroup); err != nil {
 		return c, err
+	}
+	if c.CommanderAdapter != adapter.Codex || c.WorkerAdapter != adapter.Jcode || c.ProviderProfile != adapter.Magpie {
+		return c, errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
 	}
 	if !one(c.Commander, "codex", "manual") {
 		return c, errors.New("invalid commander")

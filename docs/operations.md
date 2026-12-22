@@ -4,11 +4,11 @@
 
 ## 运行接口
 
-`swarmd` 使用本机回环 HTTP，每次请求要求 `X-Swarm-Protocol: swarm/3`、`X-Swarm-Instance: <instance>` 和 `Authorization: Bearer <本机授权令牌>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
+`swarmd` 使用本机回环 HTTP，每次请求要求 `X-Swarm-Protocol: swarm/4`、`X-Swarm-Instance: <instance>` 和 `Authorization: Bearer <本机授权令牌>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。
 
 |方法和路径|语义|
 |---|---|
-|GET /v1/health|版本、实例、能力、`coordinator`；管理员另见活动作业数|
+|GET /v1/health|版本、实例、能力、`adapters`、`coordinator`；管理员另见活动作业数|
 |POST /v1/runs|见 `examples/request.json`。不传 tasks 自动规划|
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
@@ -23,9 +23,9 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 ## 受限工作台
 
-当前 `swarm/3` 的管理端与受限端健康响应包含同一 `coordinator`，例如 `{"owner":"local","generation":1,"boot_id":"0123456789abcdef01234567"}`。`owner` 为启动标识，不是主机名；`generation` 是持久化的正整数代次。服务持锁读取身份，`boot_id` 每次启动重新生成，不用于授权。客户端比较同一实例：同标识、同代次、更换启动 ID 表示重启；更高代次和新启动 ID 表示交接。Studio 缺字段、代次回退、同代换主或升代沿用同一启动 ID 时拒绝连接。仅记录本次工作区存活期间的观测值，跨进程的单写者保障由 Runtime 提供。旧二进制即使显示相同版本字符串，缺少字段也不能接入新 Studio。见[恢复演练](dual-node.md)。
+当前 `swarm/4` 的管理端与受限端健康响应包含同一 `coordinator`，例如 `{"owner":"local","generation":1,"boot_id":"0123456789abcdef01234567"}`。`owner` 为启动标识，不是主机名；`generation` 是持久化的正整数代次。服务持锁读取身份，`boot_id` 每次启动重新生成，不用于授权。客户端比较同一实例：同标识、同代次、更换启动 ID 表示重启；更高代次和新启动 ID 表示交接。Studio 缺字段、代次回退、同代换主或升代沿用同一启动 ID 时拒绝连接。仅记录本次工作区存活期间的观测值，跨进程的单写者保障由 Runtime 提供。旧二进制即使显示相同版本字符串，缺少字段也不能接入新 Studio。见[恢复演练](dual-node.md)。
 
-各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client` 和 `capabilities`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
+各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client`、`capabilities` 和 `adapters`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
 
 - `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
 - `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。
@@ -76,7 +76,7 @@ Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Mult
 首选 Mac 本机服务配合 SSH 节点。SSH 使用已验证主机密钥和非交互登录，关闭端口转发。单机只读节点不要求安装 Go：可由管理员在远端部署 `deploy/swarm-node.py`，使用 Python 3.10+，确保脚本可执行，`~/.local/share/swarm/node.json` 示例：
 
 ```json
-{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/3","timeout":300}
+{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","timeout":300}
 ```
 
 远端已有本机 Magpie 组且允许真实推理时才打开 `allow_jcode`。SSH 非交互 PATH 需包含 Jcode。Python 节点只允许只读任务；有写入需求时使用 Go 节点。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。

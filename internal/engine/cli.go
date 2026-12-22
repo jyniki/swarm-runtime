@@ -146,7 +146,7 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 }
 func printJSON(x any) { b, _ := json.MarshalIndent(x, "", "  "); fmt.Println(string(b)) }
 func doctor(ctx context.Context, c Config) map[string]any {
-	data := map[string]any{"version": Version, "protocol": Protocol, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup}
+	data := map[string]any{"version": Version, "protocol": Protocol, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup, "adapters": map[string]string{"commander": c.CommanderAdapter, "worker": c.WorkerAdapter, "provider": c.ProviderProfile}}
 	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true}
 	checks := []map[string]any{}
 	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"}

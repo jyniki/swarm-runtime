@@ -74,6 +74,9 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	return ret, nil
 }
 func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *workers.JcodeDiagnostic) (string, string, []Route, error) {
+	if c.WorkerAdapter != "jcode" {
+		return "", "", nil, errors.New("unsupported worker adapter")
+	}
 	diag.Stage = "setup"
 	h := filepath.Join(attemptDir(r, a), "jcode")
 	if e := os.Mkdir(h, 0700); e != nil {

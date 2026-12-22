@@ -60,7 +60,7 @@ def host_service(root, exe, expected, service, watchdog):
             )
         with service(exe, root, None) as (ctl, _, env, policy):
             health = ctl("health")
-            assert health["protocol"] == "swarm/3" and health["coordinator"]["generation"] == 1
+            assert health["protocol"] == "swarm/4" and health["coordinator"]["generation"] == 1
             offset = clock_offset()
             publish(
                 root / "ready.json",

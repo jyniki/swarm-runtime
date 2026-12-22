@@ -11,8 +11,11 @@ import (
 )
 
 // One immutable snapshot is sufficient to resume or switch engines, without importing private transcripts.
-func commander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
+func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
 	var ret Result
+	if c.CommanderAdapter != "codex" {
+		return ret, errors.New("unsupported commander adapter")
+	}
 	dir := attemptDir(r, a)
 	kind := r.Request.Commander
 	if a.Kind == "handoff" {
@@ -88,4 +91,8 @@ Return only JSON, no markdown. Format {"accepted":true,"reason":"brief decision 
 		ret.Text = string(jsonBytes(d.Selections))
 	}
 	return ret, nil
+}
+
+func commander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
+	return runCommander(ctx, c, r, a)
 }

@@ -18,8 +18,21 @@ type executors struct {
 	controller, integrate controllerExecutor
 }
 
-func defaultExecutors() executors {
-	return executors{local: localWorker, remote: remote, controller: commander, integrate: integrate}
+func defaultExecutors(registries ...*adapterRegistry) executors {
+	if len(registries) == 0 || registries[0] == nil {
+		return executors{local: localWorker, remote: remote, controller: commander, integrate: integrate}
+	}
+	registry := registries[0]
+	return executors{
+		local: func(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
+			return registry.worker.Execute(ctx, c, r, t, a)
+		},
+		remote: remote,
+		controller: func(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
+			return registry.commander.Execute(ctx, c, r, a)
+		},
+		integrate: integrate,
+	}
 }
 
 func (e executors) execute(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {

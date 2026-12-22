@@ -40,7 +40,7 @@ class OfflineTests(unittest.TestCase):
         def service(*args):
             def health(cmd):
                 self.assertEqual(cmd, "health")
-                return dict(protocol="swarm/3", instance="demo", coordinator={"generation": 1})
+                return dict(protocol="swarm/4", instance="demo", coordinator={"generation": 1})
 
             yield health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
 

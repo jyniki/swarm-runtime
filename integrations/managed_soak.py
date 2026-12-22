@@ -78,7 +78,7 @@ def exercise(exe, expected, demo_instance, save, duration=DAY, period=PERIOD):
                 else:
                     raise TimeoutError("coordinator unavailable")
                 health = cli("health")
-                assert health["instance"] == config["instance"] and health["protocol"] == "swarm/3"
+                assert health["instance"] == config["instance"] and health["protocol"] == "swarm/4"
                 assert health["coordinator"]["generation"] == 1
                 yield health["coordinator"]["boot_id"]
                 assert proc.poll() is None

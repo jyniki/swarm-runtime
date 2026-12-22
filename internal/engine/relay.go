@@ -120,6 +120,13 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 	return jsonBytes(body), known(effort), nil
 }
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
+	if c.adapters != nil {
+		return c.adapters.provider.Relay(ctx, c, r, a)
+	}
+	return serveMagpieRelay(ctx, c, r, a)
+}
+
+func serveMagpieRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
 	policy, err := checkRoutes(ctx, c)
 	if err != nil {
 		return nil, err

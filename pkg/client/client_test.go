@@ -18,11 +18,11 @@ func TestAdminFence(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer demo" || r.Header.Get("X-Swarm-Protocol") != "swarm/3" || r.Header.Get("X-Swarm-Instance") != "2a97516c354b68848cdbd8f5" {
+				if r.Header.Get("Authorization") != "Bearer demo" || r.Header.Get("X-Swarm-Protocol") != "swarm/4" || r.Header.Get("X-Swarm-Instance") != "2a97516c354b68848cdbd8f5" {
 					t.Error("invalid headers")
 				}
 				if r.URL.Path == "/v1/health" {
-					version, id, capability := "swarm/3", r.Header.Get("X-Swarm-Instance"), "admin"
+					version, id, capability := "swarm/4", r.Header.Get("X-Swarm-Instance"), "admin"
 					switch mode {
 					case "protocol":
 						version = "swarm/2"

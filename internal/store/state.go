@@ -45,7 +45,7 @@ func Init(dir, instance string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("PRAGMA user_version=3;" + schemaSQL); err != nil {
+	if _, err = tx.Exec("PRAGMA user_version=4;" + schemaSQL); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("INSERT INTO installation VALUES(?,?,?)", instance, protocol.Version, protocol.Version); err != nil {
@@ -57,7 +57,7 @@ func Init(dir, instance string) error {
 // Inspect the immutable installation header and schema without opening the WAL
 // for writing, creating lock files, migrating rows or touching business data.
 func Validate(dir, instance string) error {
-	bad := errors.New("state or evidence format mismatch: expected swarm/3 for this instance")
+	bad := errors.New("state or evidence format mismatch: expected swarm/4 for this instance")
 	info, err := os.Lstat(filepath.Join(dir, "state.db"))
 	if err != nil || !info.Mode().IsRegular() {
 		return bad
@@ -68,7 +68,7 @@ func Validate(dir, instance string) error {
 	}
 	defer db.Close()
 	var format int
-	if db.QueryRow("PRAGMA user_version").Scan(&format) != nil || format != 3 {
+	if db.QueryRow("PRAGMA user_version").Scan(&format) != nil || format != 4 {
 		return fmt.Errorf("%w (state version %d)", bad, format)
 	}
 	rows, err := db.Query("SELECT sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")

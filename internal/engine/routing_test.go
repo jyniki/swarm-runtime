@@ -80,7 +80,7 @@ func TestBindingsRequiredOnDisk(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
 	var cfg map[string]any
 	must(t, json.Unmarshal(jsonBytes(defaults()), &cfg))
-	for _, field := range []string{"controller_group", "worker_group"} {
+	for _, field := range []string{"controller_group", "worker_group", "commander_adapter", "worker_adapter", "provider_profile"} {
 		original := cfg[field]
 		delete(cfg, field)
 		must(t, atomicFile(filepath.Join(home(), "config.json"), jsonBytes(cfg)))

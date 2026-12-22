@@ -37,12 +37,17 @@ type Engine struct {
 }
 
 func engine(c Config) (*Engine, error) {
+	registry, e := buildAdapterRegistry(c)
+	if e != nil {
+		return nil, e
+	}
+	c.adapters = registry
 	s, e := openStore()
 	if e != nil {
 		return nil, e
 	}
 	en := &Engine{
-		executors:  defaultExecutors(),
+		executors:  defaultExecutors(registry),
 		store:      s,
 		probes:     make(map[string]*pendingProbe),
 		admission:  make(chan struct{}, min(c.Parallel, 8)),

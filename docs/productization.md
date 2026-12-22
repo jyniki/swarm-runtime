@@ -1,6 +1,6 @@
 # 产品化路线与放行门槛
 
-Runtime 和 Studio 独立发版。Runtime 当前进入 `3.0.0-alpha.1`，只接受 `swarm/3`；Studio 只连接当前协议和当前实例。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
+Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议和当前实例。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
 ## 当前已完成
 
@@ -42,7 +42,7 @@ Runtime `3.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 ## 立即执行顺序
 
 1. 收敛错误码、API Schema 和 `doctor` 的正负例。
-2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-3.md` 和当前路线图。
+2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-4.md` 和当前路线图。
 3. 完成 Runtime 发布 workflow、安装说明、Demo 和证据导出。
 4. 完成 Studio 的前台窗口、中文输入、辅助功能和签名公证验收。
 5. 完成四个入口的独立原生验收与支持矩阵。

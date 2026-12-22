@@ -253,6 +253,15 @@ func TestAPIAuth(t *testing.T) {
 	if !json.Valid(w.Body.Bytes()) || w.Code != 200 {
 		t.Fatal(w.Code)
 	}
+	var health struct {
+		Adapters map[string]string `json:"adapters"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if health.Adapters["commander"] != "codex" || health.Adapters["worker"] != "jcode" || health.Adapters["provider"] != "magpie" {
+		t.Fatalf("unexpected adapter bindings: %#v", health.Adapters)
+	}
 }
 func TestRemoteCapacity(t *testing.T) {
 	c := defaults()

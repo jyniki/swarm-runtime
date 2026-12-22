@@ -213,7 +213,7 @@ def check_client(exe, control):
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
         caps = health["capabilities"]
-        assert "turns" in caps and settings["protocol"] == "swarm/3"
+        assert "turns" in caps and settings["protocol"] == "swarm/4"
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps

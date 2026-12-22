@@ -21,10 +21,11 @@ flowchart LR
         Multica[Multica Agent]
     end
 
-    subgraph Runtime[Swarm Runtime · Go · swarm/3]
+    subgraph Runtime[Swarm Runtime · Go · swarm/4]
         API[HTTP / SSE / ACP / MCP]
         Auth[项目身份与授权]
         Engine[单协调器 Engine]
+        Adapters[Adapter Registry\nCodex / Jcode / Magpie]
         Goal[Goal / Run / Revision]
         Scheduler[任务图与并行调度]
         Recovery[回执核销与恢复]
@@ -46,6 +47,7 @@ flowchart LR
     T3 --> API
     Multica --> API
     API --> Auth --> Engine
+    Engine --> Adapters
     Engine --> Goal
     Engine --> Scheduler
     Engine --> Recovery
@@ -55,7 +57,7 @@ flowchart LR
     Evidence --> Store
     Scheduler --> Worktree
     Scheduler -. parallel isolation .-> LayerFS
-    Engine --> Magpie
+    Adapters --> Magpie
     Magpie --> Controller
     Magpie --> Worker
     Controller --> Engine
@@ -66,6 +68,6 @@ flowchart LR
     classDef storage fill:#ecfdf5,stroke:#059669,stroke-width:1.5px,color:#064e3b
     classDef model fill:#fff7ed,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12
     class CLI,Studio,Orca,T3,Multica client
-    class API,Auth,Engine,Goal,Scheduler,Recovery,Evidence runtime
+    class API,Auth,Engine,Adapters,Goal,Scheduler,Recovery,Evidence runtime
     class Store,Worktree,LayerFS storage
     class Magpie,Controller,Worker model

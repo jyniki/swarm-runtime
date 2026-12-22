@@ -5,7 +5,7 @@
 先查看：
 
 - [README](README.md)
-- [当前发布记录](docs/release-3.md)
+- [当前发布记录](docs/release-4.md)
 - [操作接口](docs/operations.md)
 - [模型链和预检](docs/model-chain.md)
 - [对话、回执与审阅契约](docs/turns.md)
@@ -14,7 +14,7 @@
 
 ## 适配器问题
 
-Studio、Orca、T3 和 Multica 是平级接入端。先确认 Runtime 版本、协议 `swarm/3`、实例身份和授权能力，再分别报告适配器问题。工作台不应直读 SQLite 或自行派工。
+Studio、Orca、T3 和 Multica 是平级接入端。先确认 Runtime 版本、协议 `swarm/4`、实例身份和授权能力，再分别报告适配器问题。工作台不应直读 SQLite 或自行派工。
 
 ## 不适合公开讨论的内容
 

@@ -25,7 +25,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
             or info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise SystemExit("private project grant required")
     desc = json.loads(grant.read_text())
-    if desc.get("client") != "multica" or desc["protocol"] != "swarm/3" or not re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+", desc["address"]):
+    if desc.get("client") != "multica" or desc["protocol"] != "swarm/4" or not re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+", desc["address"]):
         raise SystemExit("invalid runtime grant")
     headers = {"X-Swarm-Protocol": desc["protocol"], "X-Swarm-Instance": desc["instance"],
                "Authorization": "Bearer " + desc["token"]}
@@ -49,7 +49,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
 
     health = call("health")
     caps = set(health.get("capabilities", []))
-    if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/3"
+    if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
             or health.get("demo") is not False or "admin" in caps
             or not {"projects", "runs", "delivery", "submit"} <= caps):
         raise SystemExit("unexpected runtime instance or capabilities")
