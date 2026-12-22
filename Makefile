@@ -27,6 +27,7 @@ install: build
 .PHONY: acceptance demo-acp release-check
 acceptance: verify build
 	python3 -B integrations/test_release_inputs.py
+	python3 -B integrations/test_release_inventory.py
 	python3 -B integrations/test_peer_pin.py
 	python3 -B integrations/test_python_node.py bin/swarmctl
 	python3 -B integrations/test_stability_gate.py

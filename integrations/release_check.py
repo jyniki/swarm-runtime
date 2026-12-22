@@ -15,6 +15,7 @@ import zipfile
 
 from fixture import git_env
 from release_assets import DEMO, package
+from release_inventory import inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ('darwin-arm64', 'linux-amd64')
@@ -95,7 +96,12 @@ def verify(root, go):
     cross = src/'bin'/('swarmctl-'+other)
     subprocess.run([go, 'build', '-trimpath', '-ldflags=-s -w', '-o', cross, './cmd/swarmctl'],
                    cwd=src, env=dict(env, GOOS=system, GOARCH=arch, CGO_ENABLED='0'), check=True)
-    return info, {'swarmctl-'+host: native, cross.name: cross}
+    binaries = {'swarmctl-'+host: native, cross.name: cross}
+    for name, path in binaries.items():
+        build = json.loads(output(go, 'version', '-m', '-json', path))
+        report = inventory(build, name.removeprefix('swarmctl-'), info['version'], digest(path))
+        (root/(name+'.cdx.json')).write_text(json.dumps(report, indent=2)+'\n')
+    return info, binaries
 
 
 def main():
@@ -114,6 +120,7 @@ def main():
         root = Path(tmp).resolve()
         info, artifacts = verify(root, args.go)
         artifacts.update(package(root, info, artifacts))
+        artifacts.update({x.name: x for x in root.glob("swarmctl-*.cdx.json")})
         dest.mkdir(parents=True)
         for name, path in artifacts.items():
             shutil.copy(path, dest/name)

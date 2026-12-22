@@ -45,6 +45,7 @@ jobs:
           test -n "$RELEASE_TAG"
           test "$(git status --porcelain --untracked-files=all)" = ""
           python3 -B integrations/release_check.py "$RUNNER_TEMP/swarm-release" --go go
+          python3 -B integrations/release_inventory.py "$RUNNER_TEMP/swarm-release/local-check.json" "$RELEASE_TAG"
       - name: Verify checksums
         working-directory: ${{ runner.temp }}/swarm-release
         run: sha256sum -c SHA256SUMS
@@ -52,9 +53,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" \
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "${flags[@]}" \
             "$RUNNER_TEMP/swarm-release"/* \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --generate-notes \
-            --title "Swarm Runtime $GITHUB_REF_NAME"
+            --title "Swarm Runtime $RELEASE_TAG"
