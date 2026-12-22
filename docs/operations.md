@@ -8,7 +8,7 @@
 
 |方法和路径|语义|
 |---|---|
-|GET /v1/health|版本、实例、能力、`adapters`、`coordinator`；管理员另见活动作业数|
+|GET /v1/health|版本、实例、能力、`adapters`、`routing_policy`、`coordinator`；管理员另见活动作业数|
 |POST /v1/runs|见 `examples/request.json`。不传 tasks 自动规划|
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
@@ -25,7 +25,7 @@ MCP 使用 stdio JSON-RPC，`swarmctl mcp` 或 `swarm-mcp`，先 initialize 后 
 
 当前 `swarm/4` 的管理端与受限端健康响应包含同一 `coordinator`，例如 `{"owner":"local","generation":1,"boot_id":"0123456789abcdef01234567"}`。`owner` 为启动标识，不是主机名；`generation` 是持久化的正整数代次。服务持锁读取身份，`boot_id` 每次启动重新生成，不用于授权。客户端比较同一实例：同标识、同代次、更换启动 ID 表示重启；更高代次和新启动 ID 表示交接。Studio 缺字段、代次回退、同代换主或升代沿用同一启动 ID 时拒绝连接。仅记录本次工作区存活期间的观测值，跨进程的单写者保障由 Runtime 提供。旧二进制即使显示相同版本字符串，缺少字段也不能接入新 Studio。见[恢复演练](dual-node.md)。
 
-各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client`、`capabilities` 和 `adapters`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
+各入口独立使用，见[启动与授权](../README.md)。受限实例在 `GET /v1/health` 校验 `protocol`、`instance`、`client`、`capabilities`、`adapters` 和 `routing_policy`，项目与版本都通过后才访问业务。Studio 仅持 `studio.json`，Multica 仅持 `multica.json`；`client_grants` 按客户端和项目唯一，绑定实际 Git 根、来源及 HEAD，每个客户端持独立描述符。可在同一实例中重复 `studio grant` 追加其他项目，只有 `--control` 项目能写，服务重启生效。不接受旧字段 `client_grant`。项目项必须包含 `id`、`base`、`control`。Studio 新建控制授权可追加 `--mode hybrid` 或 `--mode remote`，分别允许混合或限定远端 Worker，协调器位置不变。须有 Git 来源与已登记节点，服务端固定节点名、主机、程序路径和候选 remote 名，配置漂移拒绝加载。仅远端授权的项目另返回 `execution_mode` 和 `worker_nodes`，表示许可范围，不表示节点在线；提交时不允许客户端覆盖。软链重定向或 HEAD 改变后不再列出该项目；快照、SSE、交付和回执也重新校验。客户端只能读取自己发起的 Run。Orca 使用本机可信 CLI 和宿主校验，Bot 工具不接受项目路径或自报聊天身份。管理员 `api.token` 不能作为客户端令牌。
 
 - `GET /v1/projects`、`GET /v1/runs`、`GET /v1/runs/{id}` 和 SSE 只返回授权项目。`allowed_actions` 由服务端生成，写入仍复核状态。
 - `POST /v1/runs` 提交 `project`、`base`、`goal`、`acceptance` 和 `policy`。`GET /v1/receipts/{key}` 以原键查询，找不到不代表可重发。
@@ -52,24 +52,9 @@ python3 integrations/workbench.py multica PROFILE_SESSION_ID --agent AGENT_UUID 
 |Orca|专属入口配置的 `--native-bot` UUID 和本机实际聊天 UUID。手填代号模式是单独的命名空间，可用 `swarmctl demo-session orca local-swarm-bot 代号 status` 查询。|
 |Multica|Profile 回执里的 `sessionID`（`ses_` 加 32 位小写十六进制），以及同一次指派的工作区 UUID 和 Agent UUID。Issue 标题、Issue ID 和单次任务 ID 均不能代替它。|
 
-续读时给 `--native status` 增加 `--after 上次cursor`。只有来自同一 Run 的游标有效，切换 Run 后从 0 查起。`origin_session=true` 仅表示这个会话是 Run 的原始发起方，不代表当前操作者有审批权限。`history` 包含历史 ID，`run_id` 才是当前选择，不能用列表顺序推断。标识不可用、绑定不存在或服务离线时命令失败，不回退到标题查找、创建、绑定或派工。`--native` 与 `--bind`、`--goal`、`--list`、`--project`、`--event` 互斥。
+续读时给 `--native status` 增加 `--after 上次cursor`。只有来自同一 Run 的游标有效，切换 Run 后从 0 查起。`origin_session=true` 仅表示这个会话是 Run 的原始发起方，不代表当前操作者有审批权限。`history` 包含历史 ID，`run_id` 才是当前选择，不能用列表顺序推断。标识不可用、绑定不存在或服务离线时命令失败，不回退到标题查找、创建、绑定或派工。必须指定 `--native`，只支持查询。
 
 复验：`python3 -B integrations/test_workbench.py bin/swarmctl`，使用独立合成协调器预置三端绑定，核对历史、游标、跨会话拒绝、未访问宿主 CLI 和查询前后 Run 快照不变。该测试不替代真实宿主联调。
-
-### 旧版外部记录桥接
-
-不带 `--native` 时使用工作台已有授权解析外部记录，默认只输出记录标识。`--list` 只查旧版桥接的关联，不能用空列表推断原生会话没有任务。`--goal` 独立派工；不要用它查进度或重发未知回执。命令示例：
-
-```sh
-python3 integrations/workbench.py orca REPO_NAME --environment ENV_ID
-python3 integrations/workbench.py orca REPO_NAME --environment ENV_ID --bind RUN_ID
-python3 integrations/workbench.py t3 THREAD_ID --bind RUN_ID
-python3 integrations/workbench.py multica ISSUE_ID --environment WORKSPACE_ID --bind RUN_ID
-python3 integrations/workbench.py t3 THREAD_ID --list
-python3 integrations/workbench.py multica ISSUE_ID --environment WORKSPACE_ID --event EVENT_ID --project ALIAS --goal '明确的目标'
-```
-
-Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Multica 使用 Workspace ID。`--event` 需要稳定且在同一外部对象内唯一。`--bind` 只关联现有 Run，不派工。展示结果通过 `inspect`、`events`、`artifacts` 或 MCP。未实现产品内原生 UI 插件、自动写回 Issue、看板和 HiFox 流转。工作台与 Swarm 使用不同的状态语义，回写必须独立授权。
 
 ## Mac / Linux 节点
 
@@ -79,7 +64,7 @@ Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Mult
 {"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"magpie","timeout":300}
 ```
 
-远端已有本机 Magpie 组且允许真实推理时才打开 `allow_jcode`。SSH 非交互 PATH 需包含 Jcode。Python 节点只允许只读任务；有写入需求时使用 Go 节点。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
+Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置 Magpie 双组且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
 
 Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 

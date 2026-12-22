@@ -26,8 +26,6 @@ def check(root, ctl, env):
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
 
-    # Isolate lookups from every host CLI. Only the legacy test may reach the
-    # stub; its marker also catches accidental fallbacks on lookup failure.
     hosts = root / 'hosts'
     hosts.mkdir()
     for name in ('orca', 't3', 'multica'):
@@ -84,11 +82,11 @@ printf '%s\\n' '{"thread":{"threadId":"thread-1","projectId":"project-1"}}'
     assert snapshot() == before
     print('PASS: 3 native Demo identities, exact history, cursor and isolation, no host lookup or mutation')
 
-    hint = bridge('t3', 'thread-1')
-    assert (root / 'host-called').is_file()
-    assert hint['project_hint'] == 'project-1' and json.loads(hint['ref']) == ['local', 'thread', 'thread-1']
-    assert bridge('t3', 'thread-1', '--list') == []
-    print('PASS: legacy CLI record read remains distinct from native ACP bindings')
+    for flags in ((), ('--bind', first), ('--list',), ('--goal', 'never', '--project', 'demo', '--event', 'x')):
+        bridge('t3', 'thread-1', *flags, ok=False)
+    assert not (root / 'host-called').exists()
+    assert snapshot() == before
+    print('PASS: external record lookup, bind and submit removed')
 
 
 def main():
