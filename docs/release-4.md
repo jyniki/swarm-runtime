@@ -7,7 +7,7 @@
 | 产品 | 当前审查对象 | 状态 |
 |---|---|---|
 | Runtime | `fix/acp-current` · 以本批 `local-check.json` 的 `head` 和 `SHA256SUMS` 为准 | 本机 `make acceptance`、归档权限和清单核验、原生发布复验、Studio 生命周期实连和当前协议门禁通过；Linux 原生 `rt_dev` 证据仍需按同一 `head` 复验 |
-| Studio | `fix/studio-current` · `b15ac78f32895def766864cb7dac02128078f1da` · 配对包 `Swarm-Local-7a0f2b9-b15ac78` | 本机 Swift、停服竞态回放、恢复中心实连、生命周期验收、真实模型 Go Demo 和带 Runtime 摘要的临时签名打包通过 |
+| Studio | `fix/studio-current` · 以同批配对包 `pair.json` 的 `studio_commit` 和 `SwarmRuntimeSHA256` 为准 | 本机 Swift、停服竞态回放、恢复中心实连、生命周期验收、真实模型 Go Demo 和带 Runtime 摘要的临时签名打包通过 |
 | 公开仓库 | `jyniki/swarm-runtime:main` · `7365f97d271a9eac8e9e41111111056a8ff36191` | [Draft PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 已创建，保持未合并 |
 
 按 `SHA256SUMS` 验证 `local-check.json` 和解包后的二进制，要求 `preflight_only=false`。Studio 的 `SwarmRuntimeSHA256` 必须匹配同批 macOS 成品。交叉编译不代表 Linux 原生验证。发布流程要求 [Linux 构建及 macOS 同批原生复验](release.md#复验同一批成品)，托管作业通过前不能据此宣称已放行。当前提交的托管 CI、`rt_dev` 原生安装、真实模型与跨机门禁需要单独复验。`local-check.json` 的 `head`、`inputs_sha256` 和 `SHA256SUMS` 摘要是本批唯一成品身份；成品目录只用于本机审查，未上传或发布。
