@@ -30,7 +30,8 @@ def check_install(exe):
         for case in (
             "nonempty",
             "version",
-            "swarm2",
+            "swarm3",
+            "installation",
             "db",
             "evidence",
             "missing",
@@ -55,11 +56,11 @@ def check_install(exe):
                 (d / "sentinel").write_text("existing data")
             else:
                 assert run("init").returncode == 0
-                if case in ("version", "swarm2", "single", "unexpected"):
+                if case in ("version", "swarm3", "single", "unexpected"):
                     p = d / "config.json"
                     c = json.loads(p.read_text())
-                    if case == "swarm2":
-                        c["format"] = "swarm/2"
+                    if case == "swarm3":
+                        c["format"] = "swarm/3"
                     if case == "version":
                         c.pop("format")
                     if case == "single":
@@ -75,9 +76,11 @@ def check_install(exe):
 
                     with sqlite3.connect(d / "state.db") as db:
                         if case == "db":
-                            db.execute("PRAGMA user_version=2")
+                            db.execute("PRAGMA user_version=3")
+                        if case == "installation":
+                            db.execute("UPDATE installation SET format='swarm/3'")
                         if case == "evidence":
-                            db.execute("UPDATE installation SET evidence='invalid'")
+                            db.execute("UPDATE installation SET evidence='swarm/3'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()
@@ -212,6 +215,10 @@ def check_client(exe, control):
         coordinator = health["coordinator"]
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
+        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="magpie")
+        assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
+            controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
+            stays="turn", effort="auto", routing="order")
         caps = health["capabilities"]
         assert "turns" in caps and settings["protocol"] == "swarm/4"
         assert ("submit" in caps) == control
@@ -247,6 +254,7 @@ def check_client(exe, control):
             "policy": {"autonomy": "L3"},
         }
         api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})
+        api("runs", q, "swarm3", 409, {"X-Swarm-Protocol": "swarm/3"})
         api("runs", q, "swarm2", 409, {"X-Swarm-Protocol": "swarm/2"})
         api("runs", q, "wrong-contract", 409, {"X-Swarm-Protocol": "swarm/1"})
         api("runs", q, "browser", 401, {"Origin": "https://example.invalid"})

@@ -9,7 +9,7 @@ Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接�
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
 - `swarmctl doctor` 输出版本、协议、实例目录、组件可用性、Magpie 双组预检、节点和 `ok` 结果。
 - HTTP 错误保留人类可读消息，并提供稳定 `code` 字段。
-- `make verify`、`make acceptance`、竞态测试、漏洞扫描、LayerFS 和发布检查已通过。
+- 本版各项结果以[当前记录](release-4.md)及对应构建报告为准。
 - 旧版验收记录和旧 HTML 原型移到 `docs/archive/`，不再作为当前产品入口。
 
 ## 产品化阶段

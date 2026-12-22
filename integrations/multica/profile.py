@@ -50,6 +50,10 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
     health = call("health")
     caps = set(health.get("capabilities", []))
     if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
+            or health.get("adapters") != dict(commander="codex", worker="jcode", provider="magpie")
+            or health.get("routing_policy") != dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
+                controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
+                stays="turn", effort="auto", routing="order")
             or health.get("demo") is not False or "admin" in caps
             or not {"projects", "runs", "delivery", "submit"} <= caps):
         raise SystemExit("unexpected runtime instance or capabilities")

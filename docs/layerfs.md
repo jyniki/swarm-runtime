@@ -24,9 +24,9 @@ Worker 仍从固定 Git 基线创建独立的临时 Worktree，按依赖顺序�
 ## 复验与回退
 
 ```sh
-go test -run '^TestDetachedProjection$' -count=1 .
-SWARM_TEST_LAYERFS=1 go test -race -run '^Test(LayerFSProjectionParity|LayerFSShared)$' -count=1 .
-SWARM_TEST_LAYERFS=1 SWARM_MEASURE_LAYERFS=1 go test -run '^TestLayerFSProjectionCost$' -v -count=1 .
+go test -run '^TestDetachedProjection$' -count=1 ./internal/engine
+SWARM_TEST_LAYERFS=1 go test -race -run '^Test(LayerFSProjectionParity|LayerFSShared)$' -count=1 ./internal/engine
+SWARM_TEST_LAYERFS=1 SWARM_MEASURE_LAYERFS=1 go test -run '^TestLayerFSProjectionCost$' -v -count=1 ./internal/engine
 ```
 
 第一项无需安装 LayerFS，检查同长度改写、越界新文件、非法链接与原检出隔离。第二项实际挂载，核对两个后端基于前驱补丁生成的哈希、二进制、重命名、删除、可执行位、软链、越界删除拒绝与最终集成结果；另含并行共享种子用例。第三项显式开启计时，不作为 CI 速度门槛。测试在独立目录中运行并检查对应挂载和守护进程回收。

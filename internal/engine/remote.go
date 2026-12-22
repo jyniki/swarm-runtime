@@ -88,8 +88,11 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 }
 func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error) {
 	var job dispatch
-	if decode(raw, &job) != nil || job.Protocol != Protocol {
-		return Result{}, errors.New("incompatible node dispatch")
+	if decode(raw, &job) != nil || job.Protocol != Protocol || job.Version != Version || !validInstance(job.Instance) {
+		return Result{}, fmt.Errorf("%w: incompatible node dispatch", recovery.ErrUnknown)
+	}
+	if err := adapter.ValidateBindings(job.CommanderAdapter, job.WorkerAdapter, job.ProviderProfile); err != nil {
+		return Result{}, errors.Join(recovery.ErrUnknown, err)
 	}
 	b, e := nodeTransport(ctx, n, op, raw)
 	if e != nil {

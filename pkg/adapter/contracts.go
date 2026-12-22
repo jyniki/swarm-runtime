@@ -4,6 +4,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"net/http"
 )
 
 const ContractVersion = "swarm-adapter/1"
@@ -16,6 +17,16 @@ const (
 
 var ErrUnsupportedBindings = errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
 
+type Bindings struct {
+	Commander string `json:"commander"`
+	Worker    string `json:"worker"`
+	Provider  string `json:"provider"`
+}
+
+func (b Bindings) Validate() error {
+	return ValidateBindings(b.Commander, b.Worker, b.Provider)
+}
+
 func ValidateBindings(commander, worker, provider string) error {
 	if commander != Codex || worker != Jcode || provider != Magpie {
 		return ErrUnsupportedBindings
@@ -23,82 +34,87 @@ func ValidateBindings(commander, worker, provider string) error {
 	return nil
 }
 
-type PlanRequest struct {
-	Goal       string
-	Context    string
-	Repository string
-	Base       string
-	Checks     []string
+const (
+	ControllerGroup = "group/swarm-controller"
+	WorkerGroup     = "group/swarm-worker"
+	ControllerModel = "openai/gpt-6.3-astra"
+	WorkerModel     = "deepseek/deepseek-flash"
+	Classifier      = "jevgo/jev-latest"
+)
+
+type RoutingPolicy struct {
+	ControllerGroup string `json:"controller_group"`
+	ControllerModel string `json:"controller_model"`
+	WorkerGroup     string `json:"worker_group"`
+	WorkerModel     string `json:"worker_model"`
+	Classifier      string `json:"classifier"`
+	Routing         string `json:"routing"`
+	Stays           string `json:"stays"`
+	Effort          string `json:"effort"`
 }
 
-type Task struct {
-	ID         string
-	Goal       string
-	Acceptance string
-	Write      []string
-	Depends    []string
-	Node       string
+func CurrentPolicy() RoutingPolicy {
+	return RoutingPolicy{
+		ControllerGroup: ControllerGroup, ControllerModel: ControllerModel,
+		WorkerGroup: WorkerGroup, WorkerModel: WorkerModel,
+		Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto",
+	}
 }
 
-type PlanResponse struct {
-	Accepted bool
-	Reason   string
-	Tasks    []Task
+type DecisionRequest struct {
+	Directory, Catalog, Group, Relay, Token, Prompt string
 }
 
 type Commander interface {
 	Name() string
-	Plan(context.Context, PlanRequest) (PlanResponse, error)
-	Review(context.Context, PlanRequest) (PlanResponse, error)
+	Decide(context.Context, DecisionRequest) ([]byte, error)
 }
 
 type WorkerRequest struct {
-	TaskID     string
-	Goal       string
-	Acceptance string
-	Write      []string
-	Repository string
-	Base       string
+	Directory, Home, Tools, Goal, Acceptance string
+	Instructions, Evidence, Write            []string
 }
 
 type WorkerResponse struct {
-	Status       string
-	ChangedFiles []string
-	Evidence     []string
-	PatchHash    string
-	Provider     string
-	ServedModel  string
-	RequestID    string
+	Text, Session string
 }
 
 type Worker interface {
 	Name() string
 	Execute(context.Context, WorkerRequest) (WorkerResponse, error)
-	Cancel(context.Context, string) error
 }
 
 type ProviderRequest struct {
-	Model     string
-	Input     []byte
-	Effort    string
-	RequestID string
-}
-
-type ProviderResponse struct {
-	Output           []byte
-	Provider         string
-	RequestedModel   string
-	ServedModel      string
-	RequestedEffort  string
-	ClassifierEffort string
-	SentEffort       string
-	EffectiveEffort  string
-	RequestID        string
+	Group, Session, Accept string
+	Payload                []byte
 }
 
 type Provider interface {
 	Name() string
-	Probe(context.Context) error
-	Generate(context.Context, ProviderRequest) (ProviderResponse, error)
-	Cancel(context.Context, string) error
+	Probe(context.Context) (Status, []Probe, error)
+	Generate(context.Context, ProviderRequest) (*http.Response, error)
+}
+
+type Binding struct {
+	Group  string   `json:"group"`
+	Model  string   `json:"expected_model"`
+	Levels []string `json:"reasoning_levels"`
+	Status string   `json:"status"`
+}
+type Status struct {
+	Version       string  `json:"magpie_cli_version"`
+	Classifier    string  `json:"classifier"`
+	JevConfigured bool    `json:"classifier_configured"`
+	Routing       string  `json:"routing"`
+	Stays         string  `json:"stays"`
+	Effort        string  `json:"effort"`
+	Controller    Binding `json:"controller"`
+	Worker        Binding `json:"worker"`
+	Fingerprint   string  `json:"policy_fingerprint,omitempty"`
+}
+
+type Probe struct {
+	Stage  string `json:"stage"`
+	Code   string `json:"code"`
+	Millis int64  `json:"elapsed_ms"`
 }

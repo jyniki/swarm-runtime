@@ -122,7 +122,7 @@ func TestSharedCancellation(t *testing.T) {
 		defer relay.close()
 		go func() {
 			var trace SharedTrace
-			text, _, _, e := jcodeShared(sub, c, r, wd, c.JcodeTools, "case-"+name, relay, &trace)
+			text, _, e := jcodeShared(sub, c, r.ID, wd, c.JcodeTools, "case-"+name, relay, &trace)
 			results <- outcome{name, text, e, trace}
 		}()
 	}

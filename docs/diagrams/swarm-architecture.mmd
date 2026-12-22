@@ -25,7 +25,7 @@ flowchart LR
         API[HTTP / SSE / ACP / MCP]
         Auth[项目身份与授权]
         Engine[单协调器 Engine]
-        Adapters[Adapter Registry\nCodex / Jcode / Magpie]
+        Adapters[Adapter Registry<br/>Codex / Jcode / Magpie]
         Goal[Goal / Run / Revision]
         Scheduler[任务图与并行调度]
         Recovery[回执核销与恢复]
@@ -36,9 +36,11 @@ flowchart LR
     end
 
     subgraph Models[模型执行链]
-        Magpie[Magpie + Jev]
-        Controller[Codex Controller<br/>group/swarm-controller<br/>openai/gpt-6.3-astra]
-        Worker[Jcode Workers<br/>group/swarm-worker<br/>deepseek/deepseek-flash]
+        Codex[Codex · 总控]
+        Jcode[Jcode · 并行执行]
+        Magpie[Magpie + Jev<br/>effort=auto · stays=turn]
+        Controller[group/swarm-controller<br/>openai/gpt-6.3-astra]
+        Worker[group/swarm-worker<br/>deepseek/deepseek-flash]
     end
 
     CLI --> API
@@ -57,11 +59,10 @@ flowchart LR
     Evidence --> Store
     Scheduler --> Worktree
     Scheduler -. parallel isolation .-> LayerFS
-    Adapters --> Magpie
+    Adapters --> Codex --> Magpie
+    Adapters --> Jcode --> Magpie
     Magpie --> Controller
     Magpie --> Worker
-    Controller --> Engine
-    Worker --> Scheduler
 
     classDef client fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
     classDef runtime fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
@@ -70,4 +71,4 @@ flowchart LR
     class CLI,Studio,Orca,T3,Multica client
     class API,Auth,Engine,Adapters,Goal,Scheduler,Recovery,Evidence runtime
     class Store,Worktree,LayerFS storage
-    class Magpie,Controller,Worker model
+    class Codex,Jcode,Magpie,Controller,Worker model

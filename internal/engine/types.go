@@ -137,7 +137,7 @@ func defaults() Config {
 }
 func config() (Config, error) {
 	c := defaults()
-	c.ControllerGroup, c.WorkerGroup = "", "" // Never fill missing bindings from defaults on disk.
+	c.Magpie, c.ControllerGroup, c.WorkerGroup = "", "", "" // Never fill missing bindings from defaults on disk.
 	c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile = "", "", ""
 	b, e := os.ReadFile(filepath.Join(home(), "config.json"))
 	if e != nil {
@@ -158,11 +158,8 @@ func config() (Config, error) {
 	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 1 || c.Timeout < 1 || c.MaxSeconds < 1 {
 		return c, errors.New("limits must be positive")
 	}
-	if err := routing.ValidateGateway(c.Magpie, c.ControllerGroup, c.WorkerGroup); err != nil {
-		return c, err
-	}
-	if err := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); err != nil {
-		return c, err
+	if c.adapters, e = buildAdapterRegistry(c); e != nil {
+		return c, e
 	}
 	if !one(c.Commander, "codex", "manual") {
 		return c, errors.New("invalid commander")

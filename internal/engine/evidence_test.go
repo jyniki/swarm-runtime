@@ -12,6 +12,7 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func TestRoutingEvidence(t *testing.T) {
@@ -29,7 +30,7 @@ func TestRoutingEvidence(t *testing.T) {
 	r.Attempts[0].Status = "running"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "instance": auth.Instance("synthetic"), "capabilities": adminCaps})
+			reply(w, 200, object{"protocol": Protocol, "instance": auth.Instance("synthetic"), "capabilities": adminCaps, "routing_policy": adapter.CurrentPolicy(), "adapters": defaults().bindings()})
 			return
 		}
 		fmt.Fprint(w, string(jsonBytes(r)))

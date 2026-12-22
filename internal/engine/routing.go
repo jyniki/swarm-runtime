@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func needsModels(q Request) bool {
@@ -51,11 +52,7 @@ var magpieHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request
 
 // Diagnostics are not policy inputs. Never include command output, URLs or
 // variable probe timings in the policy fingerprint shared by both nodes.
-type routeProbe struct {
-	Stage  string `json:"stage"`
-	Code   string `json:"code"`
-	Millis int64  `json:"elapsed_ms"`
-}
+type routeProbe = adapter.Probe
 
 func probeCode(err error, fallback string) string {
 	switch {
@@ -116,6 +113,15 @@ func checkRoutes(ctx context.Context, c Config) (routing.Status, error) {
 }
 
 func probeRoutes(ctx context.Context, c Config) (routing.Status, []routeProbe, error) {
+	registry, err := c.registry()
+	if err != nil {
+		return routing.InitialStatus(), nil, err
+	}
+	return registry.provider.Probe(ctx)
+}
+
+func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []routeProbe, error) {
+	c := m.config()
 	status := routing.InitialStatus()
 	if err := routing.ValidateGateway(c.Magpie, c.ControllerGroup, c.WorkerGroup); err != nil {
 		return status, nil, err
@@ -124,7 +130,7 @@ func probeRoutes(ctx context.Context, c Config) (routing.Status, []routeProbe, e
 	defer cancel()
 	start := time.Now()
 	models, code := routeModels(sub, c)
-	checks := []routeProbe{{"catalog", code, time.Since(start).Milliseconds()}}
+	checks := []routeProbe{{Stage: "catalog", Code: code, Millis: time.Since(start).Milliseconds()}}
 	if code != "ok" {
 		return status, checks, fmt.Errorf("Magpie catalog: %s", code)
 	}

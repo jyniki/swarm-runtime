@@ -47,7 +47,7 @@ func engine(c Config) (*Engine, error) {
 		return nil, e
 	}
 	en := &Engine{
-		executors:  defaultExecutors(registry),
+		executors:  defaultExecutors(),
 		store:      s,
 		probes:     make(map[string]*pendingProbe),
 		admission:  make(chan struct{}, min(c.Parallel, 8)),

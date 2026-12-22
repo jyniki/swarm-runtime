@@ -1,21 +1,15 @@
 package adapter
 
 import (
-	"reflect"
+	"encoding/json"
 	"testing"
 )
 
-func TestContractVersionAndDefaultShapes(t *testing.T) {
-	if ContractVersion != "swarm-adapter/1" {
-		t.Fatalf("unexpected contract version %q", ContractVersion)
-	}
-	for _, typ := range []reflect.Type{
-		reflect.TypeOf((*Commander)(nil)).Elem(),
-		reflect.TypeOf((*Worker)(nil)).Elem(),
-		reflect.TypeOf((*Provider)(nil)).Elem(),
-	} {
-		if typ.Kind() != reflect.Interface {
-			t.Fatalf("adapter contract %s must be an interface", typ)
+func TestBindingWireContract(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"commander":"codex","worker":"jcode"}`, `{"commander":"codex","worker":"jcode","provider":"unknown"}`} {
+		var b Bindings
+		if err := json.Unmarshal([]byte(raw), &b); err != nil || b.Validate() == nil {
+			t.Fatal(raw, err)
 		}
 	}
 }

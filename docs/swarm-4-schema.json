@@ -3,11 +3,38 @@
   "$id": "https://github.com/jyniki/swarm-runtime/blob/main/docs/swarm-4-schema.json",
   "title": "Swarm Runtime swarm/4 public envelope",
   "oneOf": [
+    { "$ref": "#/$defs/health" },
     { "$ref": "#/$defs/error" },
     { "$ref": "#/$defs/receipt" },
     { "$ref": "#/$defs/turnPage" }
   ],
   "$defs": {
+    "health": {
+      "type": "object",
+      "required": ["protocol", "version", "instance", "capabilities", "adapters", "routing_policy", "coordinator"],
+      "properties": {
+        "protocol": {"const": "swarm/4"},
+        "version": {"type": "string", "minLength": 1},
+        "instance": {"type": "string", "pattern": "^[0-9a-f]{24}$"},
+        "capabilities": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "adapters": {"$ref": "#/$defs/adapters"},
+        "routing_policy": {"$ref": "#/$defs/routingPolicy"},
+        "coordinator": {
+          "type": "object", "required": ["owner", "generation", "boot_id"],
+          "properties": {
+            "owner": {"type": "string", "minLength": 1},
+            "generation": {"type": "integer", "minimum": 1},
+            "boot_id": {"type": "string", "pattern": "^[0-9a-f]{24}$"}
+          }
+        }
+      },
+      "oneOf": [
+        {"required": ["workers", "running"], "properties": {"capabilities": {"contains": {"const": "admin"}}}},
+        {"required": ["client", "demo"], "properties": {"client": {"enum": ["orca", "studio", "multica"]}, "demo": {"type": "boolean"}, "capabilities": {"not": {"contains": {"const": "admin"}}}}}
+      ]
+    },
+    "adapters": {"const": {"commander": "codex", "worker": "jcode", "provider": "magpie"}},
+    "routingPolicy": {"const": {"controller_group": "group/swarm-controller", "worker_group": "group/swarm-worker", "controller_model": "openai/gpt-6.3-astra", "worker_model": "deepseek/deepseek-flash", "classifier": "jevgo/jev-latest", "effort": "auto", "routing": "order", "stays": "turn"}},
     "error": {
       "type": "object",
       "required": ["code", "error"],

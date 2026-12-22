@@ -13,12 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func lockFile(ctx context.Context, p string) (func(), error) {
@@ -120,13 +120,6 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 	return jsonBytes(body), known(effort), nil
 }
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
-	if c.adapters != nil {
-		return c.adapters.provider.Relay(ctx, c, r, a)
-	}
-	return serveMagpieRelay(ctx, c, r, a)
-}
-
-func serveMagpieRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
 	policy, err := checkRoutes(ctx, c)
 	if err != nil {
 		return nil, err
@@ -137,6 +130,10 @@ func serveMagpieRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay
 	return serveRelay(ctx, c, r, a)
 }
 func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
+	registry, err := c.registry()
+	if err != nil {
+		return nil, err
+	}
 	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", routing.WorkerModel
 	if one(a.Kind, "plan", "review", "selection", "handoff") {
 		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", routing.ControllerModel
@@ -188,22 +185,12 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			p.rows[index] = row
 			p.mu.Unlock()
 		}
-		up, e := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+strings.TrimPrefix(path, "/v1"), bytes.NewReader(body))
-		if e != nil {
-			http.Error(w, "invalid gateway", 502)
-			return
-		}
-		up.Header.Set("Content-Type", "application/json")
-		up.Header.Set("User-Agent", "swarm/"+a.ID)
-		authorizeMagpie(up)
-		up.Header.Set("X-Session-Id", a.ID)
-		up.Header.Set("Accept", q.Header.Get("Accept"))
 		p.mu.Lock()
 		if p.firstSend.IsZero() {
 			p.firstSend = time.Now()
 		}
 		p.mu.Unlock()
-		res, e := magpieHTTP.Do(up)
+		res, e := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: group, Payload: body, Session: a.ID, Accept: q.Header.Get("Accept")})
 		if e != nil {
 			row.Failure = "gateway unavailable"
 			publish()

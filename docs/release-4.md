@@ -1,28 +1,15 @@
-# Swarm Runtime 4.0.0-alpha.1 当前发布记录
+# Swarm Runtime 4.0.0-alpha.1 · 开发候选
 
-更新：2026-12-21｜Runtime 核心提交：`d57201a02424400db7b1df689398bbfbd47c3cdf`
+仅接受 `swarm/4`。本页区分实现、可复现测试和外部放行。历史真实模型 Run 归属 [v3 存档](archive/release-3.md)，不计入本版。
 
-这是当前 `swarm/4` 的权威状态记录。`docs/archive/acceptance-v2.md`、`docs/archive/evaluation.md` 和 `docs/archive/evidence.json` 中的历史样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
+## v4 验证范围
 
-## 已通过
-
-- `go test -race ./...`
-- `go vet ./...`
-- `go mod verify`
-- `make acceptance`
-- 干净提交 `make release-check`
-- 全新实例、同版重启、事件分页、原操作回执和跨修订审查
-- 真实模型正常交付和自动修复
-- 真实受限侧问
-- Orca、T3、Multica 和 Studio 的协议桥、授权隔离、幂等及故障回放
-
-真实模型主线记录如下：
-
-|场景|Run|结果|
-|---|---|---|
-|正常交付|`92f72bfe6ad596fd01320519`|1 规划、2 Worker、1 集成、1 评审，最终 `ready`|
-|自动修复|`1ed7e7579edce8258873b2b7`|首次集成失败后重规划，4 Worker、2 集成、1 评审，最终 `ready`|
-|受限侧问|`a4930c622a6f8f0194250c76`|回答 `当前任务已通过 verify 检查`，来源 `check:verify`，前后 Attempt 数不变|
+|项目|证据边界|
+|---|---|
+|Runtime|`make acceptance` 使用自建仓库、隔离节点和合成上游；不证明真实模型可用或跨机交付。|
+|Studio|`make verify` 检查 Swift 契约与故障回放；独立运行 `Packaging/integration.py --runtime … --bin …` 才验证本机服务连接。|
+|发布|仅接受干净提交在新目录生成的 `make release-check` 报告。交叉编译不计作 Linux 原生运行。|
+|待复验|真实双组出口、自动修复和受限侧问；四个正式宿主；同版双机与断线恢复；LayerFS、漏洞扫描、托管 CI、正式签名与公证。|
 
 固定路由为：
 
@@ -41,7 +28,7 @@ classifier=jevgo/jev-latest, effort=auto, stays=turn
 - 不迁移、不覆盖、不删除旧数据。
 - 只有全新空目录和同版恢复属于当前支持范围。
 - `rt_dev` 尚未完成当前 Runtime 4 的正式同版部署，因此不计入当前 alpha 发布通过证据。
-- 本地当前候选已经完成发布级构建。正式公证、托管 CI 和远端同版部署仍是独立放行项。
+- 正式公证、托管 CI 和远端同版部署仍是独立放行项。
 
 ## 当前后续门槛
 

@@ -1,75 +1,88 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"net/http"
+	"strings"
 
+	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/internal/workers"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-type commanderAdapter interface {
-	Name() string
-	Execute(context.Context, Config, *Run, *Attempt) (Result, error)
-}
-
-type workerAdapter interface {
-	Name() string
-	Execute(context.Context, Config, *Run, Task, *Attempt) (Result, error)
-}
-
-type providerAdapter interface {
-	Name() string
-	Relay(context.Context, Config, *Run, *Attempt) (*Relay, error)
+func (c Config) bindings() adapter.Bindings {
+	return adapter.Bindings{Commander: c.CommanderAdapter, Worker: c.WorkerAdapter, Provider: c.ProviderProfile}
 }
 
 type adapterRegistry struct {
-	commander commanderAdapter
-	worker    workerAdapter
-	provider  providerAdapter
+	commander adapter.Commander
+	worker    func(workerSession) adapter.Worker
+	provider  adapter.Provider
+	endpoint  string
+}
+
+type workerSession struct {
+	runID, poolTools string
+	relay            *Relay
+	trace            *SharedTrace
+	diagnostic       *workers.JcodeDiagnostic
 }
 
 type codexCommanderAdapter struct{}
-
-type jcodeWorkerAdapter struct{}
-
-type magpieProviderAdapter struct{}
+type jcodeWorkerAdapter struct{ workerSession }
+type magpieProviderAdapter struct{ endpoint string }
 
 func (codexCommanderAdapter) Name() string { return adapter.Codex }
 func (jcodeWorkerAdapter) Name() string    { return adapter.Jcode }
 func (magpieProviderAdapter) Name() string { return adapter.Magpie }
 
-func (codexCommanderAdapter) Execute(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
-	return runCommander(ctx, c, r, a)
+func (m magpieProviderAdapter) config() Config {
+	return Config{Magpie: m.endpoint, ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup}
 }
 
-func (jcodeWorkerAdapter) Execute(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
-	return localWorker(ctx, c, r, t, a)
-}
-
-func (magpieProviderAdapter) Relay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
-	return serveMagpieRelay(ctx, c, r, a)
+func (m magpieProviderAdapter) Generate(ctx context.Context, req adapter.ProviderRequest) (*http.Response, error) {
+	var path string
+	switch req.Group {
+	case routing.ControllerGroup:
+		path = "/responses"
+	case routing.WorkerGroup:
+		path = "/chat/completions"
+	default:
+		return nil, errors.New("unknown model group")
+	}
+	if req.Session == "" {
+		return nil, errors.New("missing turn identity")
+	}
+	up, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(m.endpoint, "/")+path, bytes.NewReader(req.Payload))
+	if err != nil {
+		return nil, err
+	}
+	up.Header.Set("Content-Type", "application/json")
+	up.Header.Set("User-Agent", "swarm/"+req.Session)
+	up.Header.Set("X-Session-Id", req.Session)
+	up.Header.Set("Accept", req.Accept)
+	authorizeMagpie(up)
+	return magpieHTTP.Do(up)
 }
 
 func buildAdapterRegistry(c Config) (*adapterRegistry, error) {
-	if err := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); err != nil {
+	if err := c.bindings().Validate(); err != nil {
 		return nil, err
 	}
-	return &adapterRegistry{
-		commander: codexCommanderAdapter{},
-		worker:    jcodeWorkerAdapter{},
-		provider:  magpieProviderAdapter{},
-	}, nil
+	if err := routing.ValidateGateway(c.Magpie, c.ControllerGroup, c.WorkerGroup); err != nil {
+		return nil, err
+	}
+	return &adapterRegistry{commander: codexCommanderAdapter{}, worker: func(s workerSession) adapter.Worker { return jcodeWorkerAdapter{s} }, provider: magpieProviderAdapter{c.Magpie}, endpoint: c.Magpie}, nil
 }
 
-func (en *Engine) adapterBindings() map[string]string {
-	bindings := map[string]string{
-		"commander": en.c.CommanderAdapter,
-		"worker":    en.c.WorkerAdapter,
-		"provider":  en.c.ProviderProfile,
+func (c Config) registry() (*adapterRegistry, error) {
+	if c.adapters == nil {
+		return buildAdapterRegistry(c)
 	}
-	if en.c.adapters != nil {
-		bindings["commander"] = en.c.adapters.commander.Name()
-		bindings["worker"] = en.c.adapters.worker.Name()
-		bindings["provider"] = en.c.adapters.provider.Name()
+	if c.bindings().Validate() != nil || c.adapters.endpoint != c.Magpie || c.ControllerGroup != routing.ControllerGroup || c.WorkerGroup != routing.WorkerGroup {
+		return nil, adapter.ErrUnsupportedBindings
 	}
-	return bindings
+	return c.adapters, nil
 }

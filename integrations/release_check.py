@@ -59,7 +59,7 @@ def snapshot(src, repo=ROOT):
 def copy_preflight_inputs(repo, src):
     """A dirty checkout or unpacked source can run the same checks, not claim a release."""
     for pattern in ('cmd/swarmctl/**/*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go',
-                    'pkg/**/*.go', 'integrations/*.py',
+                    'pkg/**/*.go', 'deploy/swarm-node.py', 'integrations/*.py',
                     'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp', 'integrations/multica/**/*.py',
                     *DEMO):
         for path in repo.glob(pattern):
