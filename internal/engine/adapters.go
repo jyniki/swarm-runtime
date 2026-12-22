@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
@@ -51,8 +50,8 @@ func (magpieProviderAdapter) Relay(ctx context.Context, c Config, r *Run, a *Att
 }
 
 func buildAdapterRegistry(c Config) (*adapterRegistry, error) {
-	if c.CommanderAdapter != adapter.Codex || c.WorkerAdapter != adapter.Jcode || c.ProviderProfile != adapter.Magpie {
-		return nil, errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
+	if err := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); err != nil {
+		return nil, err
 	}
 	return &adapterRegistry{
 		commander: codexCommanderAdapter{},

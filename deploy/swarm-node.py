@@ -20,6 +20,8 @@ job = json.loads(raw)
 if job.get('protocol')!='swarm/4': raise SystemExit('node protocol mismatch')
 cfg=json.loads((base/'node.json').read_text())
 if cfg.get('format')!='swarm/4': raise SystemExit('node configuration mismatch')
+if (cfg.get('commander_adapter'),cfg.get('worker_adapter'),cfg.get('provider_profile')) != ('codex','jcode','magpie'): raise SystemExit('node adapter contract mismatch')
+if (job.get('commander_adapter'),job.get('worker_adapter'),job.get('provider_profile')) != ('codex','jcode','magpie'): raise SystemExit('job adapter contract mismatch')
 path=str(Path.home()/'.local/bin')+':'+os.environ['PATH']
 env=dict(HOME=str(Path.home()),PATH=path,GIT_TERMINAL_PROMPT='0',GIT_NO_LAZY_FETCH='1',GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1')
 def run(args,cwd,timeout=20,environment=env):

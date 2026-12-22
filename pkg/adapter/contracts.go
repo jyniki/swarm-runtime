@@ -1,7 +1,10 @@
 // Package adapter defines the public contracts for Swarm agent and model integrations.
 package adapter
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 const ContractVersion = "swarm-adapter/1"
 
@@ -10,6 +13,15 @@ const (
 	Jcode  = "jcode"
 	Magpie = "magpie"
 )
+
+var ErrUnsupportedBindings = errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
+
+func ValidateBindings(commander, worker, provider string) error {
+	if commander != Codex || worker != Jcode || provider != Magpie {
+		return ErrUnsupportedBindings
+	}
+	return nil
+}
 
 type PlanRequest struct {
 	Goal       string

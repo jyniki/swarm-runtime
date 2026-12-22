@@ -161,8 +161,8 @@ func config() (Config, error) {
 	if err := routing.ValidateGateway(c.Magpie, c.ControllerGroup, c.WorkerGroup); err != nil {
 		return c, err
 	}
-	if c.CommanderAdapter != adapter.Codex || c.WorkerAdapter != adapter.Jcode || c.ProviderProfile != adapter.Magpie {
-		return c, errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
+	if err := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); err != nil {
+		return c, err
 	}
 	if !one(c.Commander, "codex", "manual") {
 		return c, errors.New("invalid commander")

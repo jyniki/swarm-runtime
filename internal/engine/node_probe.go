@@ -7,34 +7,42 @@ import (
 	"fmt"
 	"runtime"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 // The probe carries identity and capability requirements only. No task,
 // repository contents, credentials or host paths are sent to an unverified peer.
 type probeRequest struct {
-	Protocol    string `json:"protocol"`
-	Version     string `json:"version"`
-	Nonce       string `json:"nonce"`
-	Project     string `json:"project"`
-	Base        string `json:"base"`
-	Origin      string `json:"origin"`
-	ModelPolicy string `json:"model_policy,omitempty"`
-	Write       bool   `json:"write"`
-	Action      string `json:"action,omitempty"`
+	Protocol         string `json:"protocol"`
+	Version          string `json:"version"`
+	Nonce            string `json:"nonce"`
+	Project          string `json:"project"`
+	Base             string `json:"base"`
+	Origin           string `json:"origin"`
+	ModelPolicy      string `json:"model_policy,omitempty"`
+	CommanderAdapter string `json:"commander_adapter"`
+	WorkerAdapter    string `json:"worker_adapter"`
+	ProviderProfile  string `json:"provider_profile"`
+	Write            bool   `json:"write"`
+	Action           string `json:"action,omitempty"`
 }
 type nodeReport struct {
-	Protocol  string `json:"protocol"`
-	Version   string `json:"version"`
-	Instance  string `json:"instance"`
-	Challenge string `json:"challenge"`
-	Engine    string `json:"engine"`
-	OS        string `json:"os"`
-	Arch      string `json:"arch"`
-	Base      string `json:"base,omitempty"`
-	Origin    string `json:"origin,omitempty"`
-	Policy    string `json:"model_policy,omitempty"`
-	Write     bool   `json:"candidate_push"`
-	Error     string `json:"error,omitempty"`
+	Protocol         string `json:"protocol"`
+	Version          string `json:"version"`
+	Instance         string `json:"instance"`
+	Challenge        string `json:"challenge"`
+	Engine           string `json:"engine"`
+	OS               string `json:"os"`
+	Arch             string `json:"arch"`
+	Base             string `json:"base,omitempty"`
+	Origin           string `json:"origin,omitempty"`
+	Policy           string `json:"model_policy,omitempty"`
+	CommanderAdapter string `json:"commander_adapter"`
+	WorkerAdapter    string `json:"worker_adapter"`
+	ProviderProfile  string `json:"provider_profile"`
+	Write            bool   `json:"candidate_push"`
+	Error            string `json:"error,omitempty"`
 }
 
 func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
@@ -42,7 +50,14 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 	if err := decode(raw, &q); err != nil || q.Protocol != Protocol || q.Version != Version || !validInstance(q.Nonce) || !safeID.MatchString(q.Project) || !hashRE.MatchString(q.Base) || len(q.Origin) != 64 || !hashRE.MatchString(q.Origin) || (q.Action != "" && !safeID.MatchString(q.Action)) || q.ModelPolicy != "" && (len(q.ModelPolicy) != 64 || !hashRE.MatchString(q.ModelPolicy)) {
 		return nodeReport{}, errors.New("invalid node probe")
 	}
-	out := nodeReport{Protocol: Protocol, Version: Version, Instance: c.Instance, Challenge: digest(raw), Engine: "go", OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if err := adapter.ValidateBindings(q.CommanderAdapter, q.WorkerAdapter, q.ProviderProfile); err != nil {
+		return nodeReport{}, errors.New("node adapter contract mismatch")
+	}
+	if err := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); err != nil ||
+		q.CommanderAdapter != c.CommanderAdapter || q.WorkerAdapter != c.WorkerAdapter || q.ProviderProfile != c.ProviderProfile {
+		return nodeReport{}, errors.New("node adapter contract mismatch")
+	}
+	out := nodeReport{Protocol: Protocol, Version: Version, Instance: c.Instance, Challenge: digest(raw), Engine: "go", OS: runtime.GOOS, Arch: runtime.GOARCH, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile}
 	path, err := resolve(ctx, c, q.Project)
 	if err != nil || origin(ctx, path) != q.Origin {
 		out.Error = "project identity mismatch"
@@ -85,11 +100,11 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 func nodeTransport(ctx context.Context, n Node, operation string, raw []byte) ([]byte, error) {
 	return execute(ctx, "", baseEnv(), raw, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, operation)
 }
-func verifyPeer(ctx context.Context, n Node, project, base, originHash, policy, action string, write bool) (nodeReport, error) {
+func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash, policy, action string, write bool) (nodeReport, error) {
 	if !one(project, n.Projects...) || !hashRE.MatchString(base) || len(originHash) != 64 || !hashRE.MatchString(originHash) || write && !safeID.MatchString(n.Fetch[project]) {
 		return nodeReport{}, errors.New("missing authorization, baseline or project identity")
 	}
-	q := probeRequest{Protocol: Protocol, Version: Version, Nonce: uid(), Project: project, Base: base, Origin: originHash, ModelPolicy: policy, Action: action, Write: write}
+	q := probeRequest{Protocol: Protocol, Version: Version, Nonce: uid(), Project: project, Base: base, Origin: originHash, ModelPolicy: policy, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Action: action, Write: write}
 	raw := jsonBytes(q)
 	sub, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
@@ -104,7 +119,7 @@ func verifyPeer(ctx context.Context, n Node, project, base, originHash, policy, 
 	if v.Error != "" {
 		return nodeReport{}, fmt.Errorf("node preflight denied: %s", trim(v.Error, 100))
 	}
-	if v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || (write || policy != "") && v.Engine != "go" {
+	if v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
 		return nodeReport{}, errors.New("node preflight mismatch")
 	}
 	return v, nil
@@ -160,7 +175,7 @@ func nodesCLI(ctx context.Context, c Config, args []string) error {
 		}
 		policy = routes.Fingerprint
 	}
-	v, err := verifyPeer(ctx, peer, project, sha, origin(ctx, path), policy, "", *write)
+	v, err := verifyPeer(ctx, c, peer, project, sha, origin(ctx, path), policy, "", *write)
 	if err != nil {
 		return err
 	}

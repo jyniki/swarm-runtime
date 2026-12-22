@@ -19,3 +19,14 @@ func TestContractVersionAndDefaultShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateBindings(t *testing.T) {
+	if err := ValidateBindings(Codex, Jcode, Magpie); err != nil {
+		t.Fatal(err)
+	}
+	for _, values := range [][3]string{{"claude", Jcode, Magpie}, {Codex, "aider", Magpie}, {Codex, Jcode, "ollama"}} {
+		if err := ValidateBindings(values[0], values[1], values[2]); err == nil {
+			t.Fatalf("accepted unsupported bindings %v", values)
+		}
+	}
+}

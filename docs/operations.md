@@ -76,7 +76,7 @@ Orca 使用环境 ID；T3 的非默认 environment 对应 T3 数据目录；Mult
 首选 Mac 本机服务配合 SSH 节点。SSH 使用已验证主机密钥和非交互登录，关闭端口转发。单机只读节点不要求安装 Go：可由管理员在远端部署 `deploy/swarm-node.py`，使用 Python 3.10+，确保脚本可执行，`~/.local/share/swarm/node.json` 示例：
 
 ```json
-{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","timeout":300}
+{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"magpie","timeout":300}
 ```
 
 远端已有本机 Magpie 组且允许真实推理时才打开 `allow_jcode`。SSH 非交互 PATH 需包含 Jcode。Python 节点只允许只读任务；有写入需求时使用 Go 节点。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。

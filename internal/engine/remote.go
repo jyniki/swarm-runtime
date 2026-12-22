@@ -12,6 +12,7 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/plan"
 	"github.com/jyniki/swarm-runtime/internal/recovery"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 // The coordinator sends only the approved step, never a checkout, credential or binary.
@@ -21,6 +22,9 @@ type dispatch struct {
 	Protocol                       string `json:"protocol"`
 	ID, Run, Project, Base, Origin string
 	ModelPolicy                    string `json:"model_policy,omitempty"`
+	CommanderAdapter               string `json:"commander_adapter"`
+	WorkerAdapter                  string `json:"worker_adapter"`
+	ProviderProfile                string `json:"provider_profile"`
 	Task                           Task
 	Timeout, Requests              int
 	Instructions                   []string
@@ -39,7 +43,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
 		return Result{}, errors.New("missing project authorization, origin or read-only scope")
 	}
-	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
 	for _, d := range t.Depends {
 		prev := r.latest(d)
 		if prev == nil || prev.Result.Patch != "" {
@@ -60,7 +64,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 			return Result{}, errors.New("candidate fetch remote unavailable")
 		}
 	}
-	peer, err := verifyPeer(ctx, n, job.Project, job.Base, job.Origin, job.ModelPolicy, action, len(t.Write) > 0)
+	peer, err := verifyPeer(ctx, c, n, job.Project, job.Base, job.Origin, job.ModelPolicy, action, len(t.Write) > 0)
 	if err != nil {
 		return Result{}, err
 	}
@@ -116,6 +120,13 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 	}
 	if j.Protocol != Protocol {
 		return receipt{}, errors.New("incompatible node protocol")
+	}
+	if adapterErr := adapter.ValidateBindings(j.CommanderAdapter, j.WorkerAdapter, j.ProviderProfile); adapterErr != nil {
+		return receipt{}, errors.New("incompatible node adapter contract")
+	}
+	if adapterErr := adapter.ValidateBindings(c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile); adapterErr != nil ||
+		j.CommanderAdapter != c.CommanderAdapter || j.WorkerAdapter != c.WorkerAdapter || j.ProviderProfile != c.ProviderProfile {
+		return receipt{}, errors.New("remote adapter contract mismatch")
 	}
 	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 || j.Requests < 1 {
 		return receipt{}, errors.New("invalid remote job")
