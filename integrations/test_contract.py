@@ -11,7 +11,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from fixture import binary, fixture_env
+from fixture import binary, fixture_env, git_env
+from quickstart import request as demo_request
 from studio_demo import TITLE, demo
 
 
@@ -356,22 +357,30 @@ def check_client(exe, control):
         )
 
 
+def check_quickstart(exe, script):
+    with tempfile.TemporaryDirectory(prefix='swarm-quickstart-') as tmp:
+        root = Path(tmp).resolve()
+        out = root / 'my result'
+        env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root / 'existing'))
+        command = [sys.executable, '-B', script, '--bin', exe, '--output', out]
+        result = json.loads(subprocess.check_output(command, cwd=root, env=env, text=True))
+        assert result['models'] == 'synthetic' and result['counts'] == [1, 2, 1]
+        assert set(snapshot(out)) == {'delivery.patch', 'evidence.json', 'verify.py'}
+        report = json.loads((out / 'evidence.json').read_text())
+        assert report['schema'] == 'swarm/4' and report['run_id'] == result['run_id']
+        assert report['configured_checks_passed'] and not report.get('calls')
+        assert report['delivery_hash'] == hashlib.sha256((out / 'delivery.patch').read_bytes()).hexdigest()
+        before = snapshot(out)
+        retry = subprocess.run(command, cwd=root, env=env, capture_output=True)
+        assert retry.returncode != 0 and snapshot(out) == before and not (root / 'existing').exists()
+        subprocess.run(['git', 'apply', 'delivery.patch'], cwd=out, env=env, check=True)
+        assert subprocess.check_output([sys.executable, '-B', 'verify.py'], cwd=out, env=env).strip() == b'3 checks passed'
+        print('PASS: CLI quickstart, isolated export, no overwrite, patch replay without models')
+
+
 def check_cli(exe):
     with demo(exe) as (state, _repo, run):
-        req = {
-            "project": "demo",
-            "commander": "manual",
-            "goal": TITLE,
-            "source": "cli",
-            "policy": {"autonomy": "L2"},
-            "tasks": [
-                {"id": n, "goal": n, "action": n, "write": [f]}
-                for n, f in [
-                    ("normalize", "intervals.py"),
-                    ("serialize", "serialize.py"),
-                ]
-            ],
-        }
+        req = demo_request("L2")
         file = state / "request.json"
         file.write_text(json.dumps(req))
 
@@ -410,5 +419,6 @@ if __name__ == "__main__":
     check_install(exe)
     check_coordinator(exe)
     check_cli(exe)
+    check_quickstart(exe, Path(__file__).resolve().with_name('quickstart.py'))
     check_client(exe, False)
     check_client(exe, True)

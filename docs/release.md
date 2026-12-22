@@ -13,13 +13,24 @@
 
 ## 在独立目录试运行
 
-准备 Git、Python 3.10+。在已核对摘要的输出目录执行下列示例。Linux 改用 `swarm-runtime-linux-amd64.tar.gz`。`mktemp` 生成新目录，保留 Demo 的私有状态供检查。
+准备 Git、Python 3.11+。在已核对摘要的输出目录执行下列示例。Linux 改用 `swarm-runtime-linux-amd64.tar.gz`。两份包须来自同一构建。
 
 ```sh
 trial=$(mktemp -d)
 tar -xzf swarm-runtime-darwin-arm64.tar.gz -C "$trial"
 tar -xzf swarm-native-demo.tar.gz -C "$trial"
 "$trial/swarm-runtime/bin/swarmctl" version
+python3 -B "$trial/swarm-native-demo/integrations/quickstart.py" \
+  --bin "$trial/swarm-runtime/bin/swarmctl" --output "$trial/result"
+git -C "$trial/result" apply delivery.patch
+python3 -B "$trial/result/verify.py"
+```
+
+CLI Demo 使用合成任务，不请求模型。应得到 `[1, 2, 1]` 和 `3 checks passed`。`result/evidence.json` 中的 `delivery_hash` 是 `delivery.patch` 的 SHA-256。输出路径已存在时直接拒绝，服务及私有状态在退出时清理。
+
+需要另试 Orca 时，再执行：
+
+```sh
 python3 -B "$trial/swarm-native-demo/integrations/orca/install_demo.py" \
   --root "$trial/pilot" --bin "$trial/swarm-runtime/bin/swarmctl"
 ```

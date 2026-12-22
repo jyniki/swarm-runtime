@@ -11,6 +11,7 @@ from fixture import git_env
 DEMO = (
     'docs/release.md',
     'integrations/studio_demo.py',
+    'integrations/quickstart.py',
     'integrations/fixture.py',
     'docs/multica.md',
     'examples/swarm-demo/ORCA-BOT.md',
@@ -94,6 +95,12 @@ def package(root, info, binaries):
                    cwd=root, env=env, check=True)
     subprocess.run([sys.executable, '-B', src/'integrations/test_contract.py', bin_dir/'swarmctl'],
                    cwd=root, env=env, check=True)
+    trial = root/'quickstart'
+    summary = json.loads(run(sys.executable, '-B', adapter_dir/'quickstart.py',
+                             '--bin', bin_dir/'swarmctl', '--output', trial))
+    run('git', '-C', trial, 'apply', 'delivery.patch')
+    if summary['counts'] != [1, 2, 1] or run(sys.executable, '-B', trial/'verify.py') != '3 checks passed':
+        raise ValueError('Packaged CLI Demo failed replay')
     launcher = run(sys.executable, '-B', adapter_dir/'orca/install_demo.py',
                    '--root', root/'pilot', '--bin', bin_dir/'swarmctl')
     request = dict(jsonrpc='2.0', id=1, method='tools/call',

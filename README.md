@@ -55,7 +55,13 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 ```sh
 make build
 bin/swarmctl version
+trial=$(mktemp -d)
+python3 -B integrations/quickstart.py --bin bin/swarmctl --output "$trial/result"
+git -C "$trial/result" apply delivery.patch
+python3 -B "$trial/result/verify.py"
 ```
+
+这条 CLI 路径不需要工作台、模型账号或推理额度。它创建临时 Git 仓库，启动真实 Runtime，用两个固定动作并行实现区间规范化和序列化。输出 `models: synthetic`、`counts: [1, 2, 1]`（Run、并行 Worker、集成）及交付摘要。最后两行在导出目录独立复验，预期 `3 checks passed`。临时实例自动清理，`$trial/result` 仅保留补丁、`swarm/4` 证据、检查脚本及复验生成的文件。每次试用须新建目录。[已下载压缩包的用法](docs/release.md#在独立目录试运行)。
 
 `go install ./cmd/swarmctl` 仅安装 `swarmctl`，请将 `GOBIN`（默认 `$(go env GOPATH)/bin`）加入 PATH。`make build` 和本地候选压缩包还提供 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。
 
