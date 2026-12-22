@@ -106,4 +106,6 @@ python3 -B integrations/studio_demo.py --bin bin/swarmctl
 
 ## 验证和发布
 
+[安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口实测范围](docs/release-4.md) · [T3 会话恢复](docs/acp.md)
+
 [Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute --output /new/dir`，该命令消耗已配置的模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。
