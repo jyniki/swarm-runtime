@@ -9,8 +9,7 @@ Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接�
 - Runtime Engine、生命周期、存储、执行分派、工作区和 LayerFS 已拆分。
 - Goal、自主执行、回执、事件、侧问、跨修订审查和 Git Worktree 交付已接入。
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
-- `swarmctl doctor` 输出版本、协议、实例目录、组件可用性、Magpie 双组预检、节点和 `ok` 结果。
-- HTTP 错误保留人类可读消息，并提供稳定 `code` 字段。
+- 当前开发树的 `doctor` 与 `route-check` 区分本地配置拒绝、执行工具不足和 Magpie 双组预检失败；HTTP 握手区分协议、实例与授权错误。[连接排查](operations.md#连接排查)与[错误码](error-codes.md)说明客户端如何处理。下述 `052ebfe` 的实测记录不覆盖这些新改动。
 - 本版各项结果以[当前记录](release-4.md)及对应构建报告为准。
 - 旧版验收记录和旧 HTML 原型移到 `docs/archive/`，不再作为当前产品入口。
 - `rt_dev` 已完成 Git 固定提交、Linux amd64 原生构建和隔离安装；混合 CLI 10/10、120 秒断线 3/3、300 秒断线 3/3 全部通过。
@@ -20,7 +19,7 @@ Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接�
 ### Alpha：可安装和可诊断
 
 - 提供 macOS arm64、Linux amd64 包和校验文件。
-- 空目录安装、`swarmctl init`、`project register/add`、`doctor`、Demo 和证据导出必须独立完成。
+- 空目录安装、`swarmctl init`、`project add`、`doctor`、Demo 和证据导出必须独立完成。
 - 连接失败、协议不匹配、实例不匹配、授权不足、项目身份变化、过期操作、未知回执和额度停止必须有稳定错误码。
 - CI 只接受干净提交，发布 workflow 只从版本 tag 构建。
 
@@ -44,7 +43,7 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 ## 立即执行顺序
 
-1. 收敛错误码、API Schema 和 `doctor` 的正负例，并把当前版本的拒绝行为纳入托管 CI。
+1. `integrations/test_contract.py` 已覆盖 CLI 诊断、握手和交付拒绝。下一步在新提交上复核 Linux 与 macOS 的托管 CI 结果，单独记录远端实测。
 2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-4.md` 和当前路线图。
 3. 核验发布 workflow、按平台的 CycloneDX 清单、成品摘要与 Demo 证据导出，并为 RC 固定可复现构建输入。
 4. 完成 Studio 的前台窗口、中文输入、辅助功能、签名、公证和卸载验收。

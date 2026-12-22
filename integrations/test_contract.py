@@ -3,14 +3,17 @@
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
+import route_fixture
 from fixture import binary, fixture_env, git_env
 from quickstart import request as demo_request
 from studio_demo import TITLE, demo
@@ -89,10 +92,65 @@ def check_install(exe):
             assert run("init").returncode != 0
             if case != "nonempty":
                 assert run("serve").returncode != 0
+            result = run("doctor")
+            assert result.returncode != 0 and result.stdout, case
+            diagnostic = json.loads(result.stdout)
+            assert diagnostic["code"] == ("not_found" if case == "nonempty" else "contract_mismatch"), case
+            assert diagnostic["ok"] is False and "routing" not in diagnostic
             assert before == snapshot(d), case
     print(
         "PASS: nonempty init, missing format/state, schema, state and evidence mismatch refused without writes"
     )
+
+
+def check_diagnostics(exe):
+    with tempfile.TemporaryDirectory(prefix="swarm-doctor-") as tmp, ExitStack() as stack:
+        root = Path(tmp).resolve()
+        state = root / "state"
+        env = fixture_env(root, state, 8741)
+        subprocess.run([exe, "init"], cwd=root, env=env, check=True, capture_output=True)
+        path = state / "config.json"
+        cfg = json.loads(path.read_text())
+        cfg["magpie"] = route_fixture.controller(stack)
+        route_fixture.install(root, env)
+        tools = root / "mock-magpie"
+        env["PATH"] = str(tools)
+        for name in ["git", "codex", "jcode"]:
+            (tools / name).symlink_to("/usr/bin/false")
+
+        def check(command="doctor", code=None):
+            path.write_text(json.dumps(cfg))
+            before = snapshot(state)
+            result = subprocess.run([exe, command], cwd=root, env=env, capture_output=True, timeout=10)
+            assert snapshot(state) == before
+            assert b"PRIVATE_SENTINEL" not in result.stdout + result.stderr
+            assert (result.returncode == 0) == (code is None), (command, code, result.returncode)
+            report = json.loads(result.stdout)
+            assert report["ok"] is (code is None) and report.get("code") == code
+            assert report["protocol"] == "swarm/4" and report["check"] == command
+            assert bool(report.get("error")) == bool(code)
+            return report
+
+        assert check()["route_available"]
+        (tools / "jcode").unlink()
+        (root / "jcode").symlink_to("/usr/bin/false")
+        env["PATH"] += os.pathsep + "."
+        missing = check(code="unavailable")
+        assert missing["route_available"] and not next(c for c in missing["checks"] if c["name"] == "jcode")["available"]
+        assert check("route-check")["route_available"]
+        (tools / "jcode").symlink_to("/usr/bin/false")
+        cfg["workspace"] = "layerfs"
+        check(code="unavailable")
+        cfg["workspace"] = "git"
+        shim = tools / "magpie"
+        shim.write_text(shim.read_text().replace("effort auto", "effort high"))
+        for command in ("doctor", "route-check"):
+            drift = check(command, "unavailable")
+            assert not drift["route_available"] and not drift["routing"].get("policy_fingerprint")
+            assert drift["route_checks"][-1]["code"] == "binding_mismatch"
+        cfg["PRIVATE_SENTINEL"] = True
+        check("route-check", "contract_mismatch")
+        print("PASS: CLI diagnostics, strict install, tool discovery and dual-group drift without dispatch")
 
 
 def check_coordinator(exe):
@@ -431,6 +489,7 @@ def check_cli(exe):
 if __name__ == "__main__":
     exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
     check_install(exe)
+    check_diagnostics(exe)
     check_coordinator(exe)
     check_cli(exe)
     check_quickstart(exe, Path(__file__).resolve().with_name('quickstart.py'))

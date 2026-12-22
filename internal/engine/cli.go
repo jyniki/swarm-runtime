@@ -18,6 +18,7 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/store"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 const usage = `Swarm Runtime
@@ -29,7 +30,7 @@ const usage = `Swarm Runtime
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
-  swarmctl doctor | nodes | serve | health | version
+  swarmctl doctor | route-check | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
@@ -145,14 +146,35 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 	return e
 }
 func printJSON(x any) { b, _ := json.MarshalIndent(x, "", "  "); fmt.Println(string(b)) }
-func doctor(ctx context.Context, c Config) map[string]any {
-	data := map[string]any{"version": Version, "protocol": Protocol, "home": home(), "controller_group": c.ControllerGroup, "worker_group": c.WorkerGroup, "adapters": c.bindings()}
-	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true}
+func diagnosticCLI(ctx context.Context, op string) error {
+	data := map[string]any{"version": Version, "protocol": Protocol, "check": op, "ok": false}
+	fail := func(code, message string) error {
+		data["code"], data["error"] = code, message
+		printJSON(data)
+		return errors.New(message)
+	}
+	c, err := config()
+	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && pathErr.Path == filepath.Join(home(), "config.json") {
+			if errors.Is(err, os.ErrNotExist) {
+				return fail(protocol.CodeNotFound, "config.json missing; check SWARM_HOME or initialize an empty directory")
+			}
+			return fail(protocol.CodeUnavailable, "cannot read config.json; check file access")
+		}
+		return fail(protocol.CodeContractMismatch, "configuration or state rejected; check the current format, instance and adapter bindings")
+	}
+	data["home"], data["adapters"] = home(), c.bindings()
+	data["controller_group"], data["worker_group"] = c.ControllerGroup, c.WorkerGroup
+	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
 	checks := []map[string]any{}
 	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"}
-	ready := true
+	var missing []string
 	for _, bin := range allBinaries {
-		path, _ := exec.LookPath(bin)
+		path, err := exec.LookPath(bin)
+		if err != nil {
+			path = ""
+		}
 		data[bin] = path
 		check := map[string]any{"name": bin, "required": required[bin], "available": path != ""}
 		if path != "" {
@@ -160,21 +182,25 @@ func doctor(ctx context.Context, c Config) map[string]any {
 		}
 		checks = append(checks, check)
 		if required[bin] && path == "" {
-			ready = false
+			missing = append(missing, bin)
 		}
 	}
 	status, probes, err := probeRoutes(ctx, c)
 	data["route_checks"] = probes
 	data["routing"] = status
 	data["route_available"] = err == nil
-	if err != nil {
-		data["route_error"] = err.Error()
-		ready = false
-	}
 	data["nodes"] = c.Nodes
 	data["checks"] = checks
-	data["ok"] = ready
-	return data
+	if err != nil {
+		data["route_error"] = err.Error()
+		return fail(protocol.CodeUnavailable, "Magpie dual-group preflight failed: "+err.Error())
+	}
+	if op == "doctor" && len(missing) > 0 {
+		return fail(protocol.CodeUnavailable, "required tools unavailable: "+strings.Join(missing, ", "))
+	}
+	data["ok"] = true
+	printJSON(data)
+	return nil
 }
 func current(ctx context.Context, id string) (Run, error) {
 	var r Run
@@ -235,7 +261,10 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "mcp" {
 		return mcp(ctx)
 	}
-	if one(op, "serve", "coordinator", "doctor", "route-check", "project", "nodes", "node-probe", "node-exec", "node-receipt") {
+	if one(op, "doctor", "route-check") {
+		return diagnosticCLI(ctx, op)
+	}
+	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-receipt") {
 		c, e := config()
 		if e != nil {
 			return e
@@ -250,16 +279,6 @@ func RunCLI(ctx context.Context, args []string) error {
 			}
 			defer claim.release()
 			return serve(ctx, c, claim.owner)
-		case "doctor", "route-check":
-			data := doctor(ctx, c)
-			printJSON(data)
-			if op == "route-check" && data["route_available"] != true {
-				return fmt.Errorf("Magpie dual-group preflight failed: %v", data["route_error"])
-			}
-			if op == "doctor" && data["ok"] != true {
-				return errors.New("doctor found unavailable required components")
-			}
-			return nil
 		case "nodes":
 			return nodesCLI(ctx, c, args)
 		case "project":

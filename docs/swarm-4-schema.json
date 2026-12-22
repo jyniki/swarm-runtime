@@ -6,6 +6,7 @@
     { "$ref": "#/$defs/health" },
     { "$ref": "#/$defs/evidence" },
     { "$ref": "#/$defs/error" },
+    { "$ref": "#/$defs/diagnostic" },
     { "$ref": "#/$defs/receipt" },
     { "$ref": "#/$defs/turnPage" }
   ],
@@ -56,11 +57,58 @@
     "error": {
       "type": "object",
       "required": ["code", "error"],
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "code": { "type": "string", "enum": ["bad_request", "unauthorized", "contract_mismatch", "instance_mismatch", "not_found", "conflict", "authorization_denied", "stale_revision", "unknown_receipt", "project_identity_mismatch", "budget_exhausted", "delivery_not_verified", "unavailable", "internal_error"] },
         "error": { "type": "string", "minLength": 1, "maxLength": 500 }
       }
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["check", "version", "protocol", "ok"],
+      "properties": {
+        "check": {"enum": ["doctor", "route-check"]},
+        "version": {"type": "string", "minLength": 1},
+        "protocol": {"const": "swarm/4"},
+        "ok": {"type": "boolean"},
+        "code": {"enum": ["not_found", "contract_mismatch", "unavailable"]},
+        "error": {"$ref": "#/$defs/error/properties/error"}
+      },
+      "oneOf": [
+        {
+          "properties": {"ok": {"const": false}},
+          "required": ["code", "error"],
+          "maxProperties": 6
+        },
+        {
+          "required": ["checks", "adapters", "routing", "route_checks", "route_available"],
+          "properties": {
+            "adapters": {"$ref": "#/$defs/adapters"},
+            "checks": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["name", "required", "available"]}},
+            "route_checks": {"type": "array", "items": {"type": "object", "required": ["stage", "code", "elapsed_ms"]}},
+            "routing": {"type": "object", "required": ["controller", "worker"]},
+            "route_available": {"type": "boolean"}
+          },
+          "allOf": [
+            {
+              "if": {"properties": {"ok": {"const": true}}},
+              "then": {
+                "properties": {"route_available": {"const": true}},
+                "not": {"anyOf": [{"required": ["code"]}, {"required": ["error"]}]}
+              },
+              "else": {"required": ["code", "error"], "properties": {"code": {"const": "unavailable"}}}
+            },
+            {
+              "if": {"properties": {"route_available": {"const": true}}},
+              "then": {
+                "properties": {"routing": {"required": ["policy_fingerprint"], "properties": {"policy_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+                "not": {"required": ["route_error"]}
+              },
+              "else": {"required": ["route_error"], "properties": {"routing": {"not": {"required": ["policy_fingerprint"]}}}}
+            }
+          ]
+        }
+      ]
     },
     "receipt": {
       "type": "object",

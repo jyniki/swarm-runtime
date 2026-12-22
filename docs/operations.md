@@ -2,6 +2,14 @@
 
 [当前协议：对话、不可变回执、侧问、工作收件箱与历史补丁](turns.md)
 
+## 连接排查
+
+1. **Studio 尚未连接**：默认读取 `$SWARM_HOME/studio.json`，未指定目录时读取 `~/.local/share/swarm/studio.json`。从 Finder 启动时可以直接在「连接管理」选择目标实例的文件。临时 Demo 退出后文件会被清理，重开 Demo 时请选择新目录。第一次给已登记的示例项目授权，先执行 `swarmctl studio grant sample`（只读，需要控制时首次就加 `--control`），再启动或重启对应服务。已有授权不要重复创建。不要手写令牌、使用软链或放宽权限。
+2. **握手被拒**：先查 401 授权是否有效，再按 409 的 `contract_mismatch` 核对协议和能力，或按 `instance_mismatch` 核对连接文件与实例。远端连接另查本机隧道。不要用管理员令牌替代 Studio 授权。
+3. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和两组 Magpie 绑定。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
+
+诊断命令从标准输出读取一份 JSON，按 `ok` 和进程退出码判断结果。配置缺失为 `not_found`，文件无法读取为 `unavailable`，格式或状态不匹配为 `contract_mismatch`；以上拒绝发生在探测路由前。探测后 `route_available: false` 时按 `route_checks` 定位失败阶段；`route_available: true` 但 `doctor` 失败时检查 `checks` 中必需且不可用的工具。诊断可能含本地路径和节点配置，对外分享前请脱敏。
+
 ## 运行接口
 
 `swarmd` 使用本机回环 HTTP，每次请求要求 `X-Swarm-Protocol: swarm/4`、`X-Swarm-Instance: <instance>` 和 `Authorization: Bearer <本机授权令牌>`，拒绝携带 Origin 的浏览器请求。令牌只保存在 SWARM_HOME，工作台通过本机可信适配器或 MCP 调用。收到不同内容的重复幂等键返回 HTTP 409。创建 Run 和发送命令的 POST 需要 `Idempotency-Key`，请求体不超过 4 MiB。示例脚本见 `integrations/smoke.py`。

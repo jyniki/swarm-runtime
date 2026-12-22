@@ -25,4 +25,6 @@ Runtime 的失败响应使用 JSON 对象：
 | `unavailable` | Runtime、节点或上游暂时不可用 | 可在无副作用前提下重连，写操作先查回执 |
 | `internal_error` | 未分类服务错误 | 保留诊断，停止自动重试 |
 
-所有错误码都适用于 CLI、HTTP/SSE、Studio 和客户端回执查询。ACP、MCP 和 Multica 适配器可以使用各自的协议错误封装，但不得改变上述 Runtime 语义。
+Runtime HTTP 业务接口和 SSE 建连前的拒绝使用以上格式。授权失败先于协议和实例检查；通过身份验证后，协议不匹配优先于实例不匹配。响应不回显请求头、原始请求或底层异常。受限客户端不能通过 403 区分未授权资源与不存在的资源。404 `unknown_receipt` 只表示未确认原操作，不能据此创建替代操作。
+
+`swarmctl doctor` 和 `swarmctl route-check` 的标准输出使用[诊断结构](swarm-4-schema.json)，失败时附带 `code` 和 `error`，退出码非零。其他 CLI 命令可能只输出面向人的错误说明。Studio 读取本机授权文件时的 `descriptor_*` 诊断发生在 HTTP 握手前。ACP、MCP 和 Multica 可以使用各自的协议错误封装。
