@@ -2,7 +2,7 @@
 
 Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议和当前实例。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
-本机最新 Runtime 候选为 `6a3fed8`。它包含模型终态校验、失败回合禁止重发、脱敏工作台快照以及现场和双机验收收紧。该候选尚未推送或合入公开 `main`，不视为公开发行版。
+当前 Runtime 候选为 `052ebfedfaae83683f4d93200e0b9be61586f2e4`。它包含模型终态校验、失败回合禁止重发、脱敏工作台快照以及现场和双机验收收紧。候选已推送到 `fix/acp-current` 并创建 [Draft PR #4](https://github.com/jyniki/swarm-runtime/pull/4)，尚未合入公开 `main`。
 
 ## 当前已完成
 
@@ -13,6 +13,7 @@ Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接�
 - HTTP 错误保留人类可读消息，并提供稳定 `code` 字段。
 - 本版各项结果以[当前记录](release-4.md)及对应构建报告为准。
 - 旧版验收记录和旧 HTML 原型移到 `docs/archive/`，不再作为当前产品入口。
+- `rt_dev` 已完成 Git 固定提交、Linux amd64 原生构建和隔离安装；混合 CLI 10/10、120 秒断线 3/3、300 秒断线 3/3 全部通过。
 
 ## 产品化阶段
 
@@ -43,10 +44,10 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 ## 立即执行顺序
 
-1. 收敛错误码、API Schema 和 `doctor` 的正负例。
+1. 收敛错误码、API Schema 和 `doctor` 的正负例，并把当前版本的拒绝行为纳入托管 CI。
 2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-4.md` 和当前路线图。
-3. 在托管 CI 核验发布 workflow、按平台的 CycloneDX 清单、成品摘要与 Demo 证据导出。
-4. 完成 Studio 的前台窗口、中文输入、辅助功能和签名公证验收。
-5. 完成四个入口的独立原生验收与支持矩阵。
-6. 完成 `rt_dev` 当前版本的 Git 安装、常驻服务、恢复和接管验收。
-7. 以全新空目录和同版恢复为发布门槛，生成 RC 和正式发布包。
+3. 核验发布 workflow、按平台的 CycloneDX 清单、成品摘要与 Demo 证据导出，并为 RC 固定可复现构建输入。
+4. 完成 Studio 的前台窗口、中文输入、辅助功能、签名、公证和卸载验收。
+5. 完成 Orca 正式 Bot、T3、Multica 与 Studio 四个入口的独立原生支持矩阵；每端各自保留 1 Run、2 Worker、1 集成证据。
+6. 在 Draft PR 经过人工审阅后，再单独决定是否合入 Runtime `main`；Studio 继续独立发布。
+7. 以全新空目录和同版恢复为发布门槛，生成 `4.0.0-rc.1`，随后再进行正式版发布审核。
