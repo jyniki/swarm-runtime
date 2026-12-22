@@ -208,7 +208,14 @@ def check_client(exe, control):
                 res = conn.getresponse()
                 data = res.read()
                 assert res.status == expect, (path, res.status, data[:120])
-                return json.loads(data)
+                value = json.loads(data)
+                if expect >= 400:
+                    assert set(value) == {"code", "error"} and value["error"], (path, value)
+                    assert b"PRIVATE_SENTINEL" not in data
+                    if expect != 409:
+                        assert value["code"] == {400: "bad_request", 401: "unauthorized",
+                            403: "authorization_denied", 404: "unknown_receipt"}[expect]
+                return value
             finally:
                 conn.close()
 
@@ -254,7 +261,10 @@ def check_client(exe, control):
             ),
             "policy": {"autonomy": "L3"},
         }
-        api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})
+        assert api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})["code"] == "instance_mismatch"
+        assert api("runs", q, "wrong-both", 409, {"X-Swarm-Instance": "missing",
+            "X-Swarm-Protocol": "PRIVATE_SENTINEL"})["code"] == "contract_mismatch"
+        api("inbox?offset=-1", expect=400)
         api("runs", q, "swarm3", 409, {"X-Swarm-Protocol": "swarm/3"})
         api("runs", q, "swarm2", 409, {"X-Swarm-Protocol": "swarm/2"})
         api("runs", q, "wrong-contract", 409, {"X-Swarm-Protocol": "swarm/1"})
@@ -293,7 +303,7 @@ def check_client(exe, control):
         assert page["items"][0]["id"] == created["receipt"]["turn_id"]
         assert "synthetic" not in json.dumps(page) and "scoped:" not in json.dumps(page)
         assert api("runs", q, "studio-case")["id"] == rid
-        api("runs", {**q, "acceptance": "different"}, "studio-case", 409)
+        assert api("runs", {**q, "acceptance": "different"}, "studio-case", 409)["code"] == "conflict"
 
         def cli(*args):
             return json.loads(run(exe, *args).stdout)
@@ -317,7 +327,9 @@ def check_client(exe, control):
             a["ended"] for a in workers
         )
         rev = view["revision"]
-        api(path + "/delivery?revision=0", expect=409)
+        api(path + "/events?after=invalid", expect=400)
+        api(path + "/turns?after=invalid", expect=400)
+        assert api(path + "/delivery?revision=0", expect=409)["code"] == "stale_revision"
         result = api(path + "/delivery?revision=" + str(rev))
         assert result["hash"] == view["goal"]["delivery_hash"]
         assert sorted(f["path"] for f in result["files"]) == [
@@ -331,11 +343,13 @@ def check_client(exe, control):
             "value": result["hash"],
         }
         api(path + "/commands", {**approve, "value": "wrong"}, "bad-hash", 409)
+        stale = api(path + "/commands", {**approve, "revision": rev + 1}, "wrong-revision", 409)
+        assert stale["code"] == "stale_revision"
         assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
         assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
         assert not run("git", "status", "--porcelain").stdout
         (Path(result["worktree"]) / "intervals.py").write_text("changed")
-        api(path + "/delivery?revision=" + str(rev), expect=409)
+        assert api(path + "/delivery?revision=" + str(rev), expect=409)["code"] == "delivery_not_verified"
         run(
             "git",
             "-c",

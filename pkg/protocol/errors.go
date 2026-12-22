@@ -24,7 +24,7 @@ const (
 // Error is the stable machine-readable error projection used by HTTP clients.
 type Error struct {
 	Code    string `json:"code"`
-	Message string `json:"message"`
+	Message string `json:"error"`
 }
 
 func (e Error) Error() string { return e.Message }
@@ -53,7 +53,9 @@ func ClassifyError(err error) string {
 		return CodeUnknownReceipt
 	case strings.Contains(s, "project identity") || strings.Contains(s, "checkout") || strings.Contains(s, "git root"):
 		return CodeProjectIdentity
-	case strings.Contains(s, "budget") || strings.Contains(s, "limit") || strings.Contains(s, "quota"):
+	case strings.Contains(s, "idempotency key reused"):
+		return CodeConflict
+	case strings.HasSuffix(s, "budget exhausted") || strings.HasSuffix(s, "quota exhausted"):
 		return CodeBudgetExhausted
 	case strings.Contains(s, "delivery") || strings.Contains(s, "patch") || strings.Contains(s, "verification"):
 		return CodeDeliveryUnverified

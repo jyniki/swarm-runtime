@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 func scopedSnapshot(s *Grant, snap runSnapshot) object {
@@ -44,8 +47,8 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		}
 	}
 	m := http.NewServeMux()
-	deny := func(w http.ResponseWriter) { reply(w, 403, object{"error": "project or action unavailable"}) }
-	conflict := func(w http.ResponseWriter) { reply(w, 409, object{"error": "state, revision or request conflict"}) }
+	deny := func(w http.ResponseWriter) { problem(w, protocol.CodeAuthorizationDenied) }
+	conflict := func(w http.ResponseWriter) { problem(w, protocol.CodeConflict) }
 	snapshot := func(w http.ResponseWriter, q *http.Request, id string) (runSnapshot, *Grant, bool) {
 		r, e := en.store.snapshot(id)
 		if e == nil {
@@ -111,7 +114,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		m.HandleFunc("GET /v1/inbox", func(w http.ResponseWriter, q *http.Request) {
 			offset, snapshot, ok := inboxCursor(q)
 			if !ok {
-				reply(w, http.StatusBadRequest, object{"error": "invalid inbox cursor"})
+				problem(w, protocol.CodeBadRequest)
 				return
 			}
 			page, err := en.inbox(q.Context(), validGrants(q), offset, snapshot)
@@ -142,16 +145,16 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 			return
 		}
 		if q.URL.Query().Get("revision") != strconv.Itoa(r.Revision) {
-			conflict(w)
+			problem(w, protocol.CodeStaleRevision)
 			return
 		}
 		if r.Goal == nil || !r.Goal.Verified || r.Goal.Endpoint != "worktree" || !r.checksMatch(en.c) || r.validateAcceptance() != nil {
-			conflict(w)
+			problem(w, protocol.CodeDeliveryUnverified)
 			return
 		}
 		view, e := deliveryView(q.Context(), r.Run, q)
 		if e != nil {
-			conflict(w)
+			problem(w, protocol.CodeDeliveryUnverified)
 			return
 		}
 		reply(w, 200, view)
@@ -160,7 +163,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
 			id, e := en.store.db.ReceiptID(principal.key(q.PathValue("key")))
 			if e != nil {
-				reply(w, 404, object{"error": "receipt not confirmed"})
+				problem(w, protocol.CodeUnknownReceipt)
 				return
 			}
 			respond(w, q, id)
@@ -201,6 +204,10 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				req.Tasks = []Task{{ID: "normalize", Goal: "区间规范化", Action: "normalize", Write: []string{"intervals.py"}}, {ID: "serialize", Goal: "区间序列化", Action: "serialize", Write: []string{"serialize.py"}}}
 			}
 			r, e := en.create(q.Context(), req, s.key(q.Header.Get("Idempotency-Key")))
+			if errors.Is(e, errGoalBudgetExhausted) {
+				problem(w, protocol.CodeBudgetExhausted)
+				return
+			}
 			if e != nil {
 				conflict(w)
 				return
@@ -229,6 +236,10 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				}
 			}
 			r, e := en.commandContext(q.Context(), snap.ID, cmd, key)
+			if errors.Is(e, lifecycle.ErrStaleRevision) {
+				problem(w, protocol.CodeStaleRevision)
+				return
+			}
 			if e != nil {
 				conflict(w)
 				return

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/client"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
@@ -26,19 +27,50 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func reject(w http.ResponseWriter, err error) {
-	code := protocol.ClassifyError(err)
+	if errors.Is(err, lifecycle.ErrUnsupportedGoalCommand) {
+		reply(w, http.StatusBadRequest, protocol.Error{Code: protocol.CodeBadRequest, Message: lifecycle.ErrUnsupportedGoalCommand.Error()})
+		return
+	}
+	problem(w, protocol.ClassifyError(err))
+}
+
+var publicErrors = map[string]string{
+	protocol.CodeBadRequest:          "invalid request, key or cursor",
+	protocol.CodeUnauthorized:        "unauthorized",
+	protocol.CodeContractMismatch:    "runtime protocol mismatch",
+	protocol.CodeInstanceMismatch:    "runtime instance mismatch",
+	protocol.CodeNotFound:            "resource not found",
+	protocol.CodeConflict:            "state or request conflict",
+	protocol.CodeAuthorizationDenied: "project or action unavailable",
+	protocol.CodeStaleRevision:       "stale revision or epoch",
+	protocol.CodeUnknownReceipt:      "receipt not confirmed",
+	protocol.CodeProjectIdentity:     "project identity changed",
+	protocol.CodeBudgetExhausted:     "request or goal budget exhausted",
+	protocol.CodeDeliveryUnverified:  "delivery could not be verified",
+	protocol.CodeUnavailable:         "runtime unavailable",
+	protocol.CodeInternal:            "runtime request failed",
+}
+
+func problem(w http.ResponseWriter, code string) {
+	if _, ok := publicErrors[code]; !ok {
+		code = protocol.CodeInternal
+	}
 	status := http.StatusConflict
 	switch code {
 	case protocol.CodeBadRequest:
 		status = http.StatusBadRequest
 	case protocol.CodeUnauthorized:
 		status = http.StatusUnauthorized
+	case protocol.CodeAuthorizationDenied:
+		status = http.StatusForbidden
+	case protocol.CodeUnavailable:
+		status = http.StatusServiceUnavailable
 	case protocol.CodeNotFound, protocol.CodeUnknownReceipt:
 		status = http.StatusNotFound
 	case protocol.CodeBudgetExhausted:
 		status = http.StatusTooManyRequests
 	}
-	reply(w, status, map[string]string{"error": err.Error(), "code": code})
+	reply(w, status, protocol.Error{Code: code, Message: publicErrors[code]})
 }
 func (en *Engine) api(token string) http.Handler {
 	m := http.NewServeMux()
@@ -46,7 +78,7 @@ func (en *Engine) api(token string) http.Handler {
 		m.HandleFunc("POST /v1/demo/session", func(w http.ResponseWriter, q *http.Request) {
 			var s SessionRequest
 			if e := readBody(w, q, &s); e != nil {
-				reject(w, e)
+				problem(w, protocol.CodeBadRequest)
 				return
 			}
 			v, e := en.session(q.Context(), s)
@@ -66,11 +98,11 @@ func (en *Engine) api(token string) http.Handler {
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request
 		if e := readBody(w, q, &req); e != nil {
-			reject(w, e)
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "scoped:") {
-			reject(w, errors.New("reserved key prefix"))
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		if req.Commander != "manual" && req.Policy == nil {
@@ -86,7 +118,7 @@ func (en *Engine) api(token string) http.Handler {
 	m.HandleFunc("GET /v1/orca/{ref}", func(w http.ResponseWriter, q *http.Request) {
 		id, err := en.store.db.LatestOrca(q.PathValue("ref"))
 		if err != nil || id == "" {
-			reply(w, 404, object{"error": "unbound"})
+			problem(w, protocol.CodeNotFound)
 			return
 		}
 		reply(w, 200, object{"id": id})
@@ -119,11 +151,11 @@ func (en *Engine) api(token string) http.Handler {
 	m.HandleFunc("POST /v1/runs/{id}/commands", func(w http.ResponseWriter, q *http.Request) {
 		var cmd Command
 		if e := readBody(w, q, &cmd); e != nil {
-			reject(w, e)
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		if strings.HasPrefix(q.Header.Get("Idempotency-Key"), "session:") || strings.HasPrefix(q.Header.Get("Idempotency-Key"), "scoped:") {
-			reject(w, errors.New("reserved key prefix"))
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		r, e := en.commandContext(q.Context(), q.PathValue("id"), cmd, q.Header.Get("Idempotency-Key"))
@@ -138,12 +170,12 @@ func (en *Engine) api(token string) http.Handler {
 	m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
 		key := q.PathValue("key")
 		if !safeID.MatchString(key) {
-			reply(w, 400, object{"error": "invalid operation ID"})
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		rec, err := en.store.db.Receipt(key)
 		if err != nil {
-			reply(w, 404, object{"error": "receipt not confirmed"})
+			problem(w, protocol.CodeUnknownReceipt)
 			return
 		}
 		reply(w, 200, rec)
@@ -163,15 +195,15 @@ func (en *Engine) api(token string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		scoped, ok := auth.Authenticate(q.Header, token, clients)
 		if !ok {
-			reply(w, 401, object{"error": "unauthorized", "code": protocol.CodeUnauthorized})
+			problem(w, protocol.CodeUnauthorized)
 			return
 		}
-		if !auth.Matches(q.Header, auth.Instance(token)) {
-			reply(w, 409, object{"error": "protocol or instance mismatch", "code": protocol.CodeContractMismatch, "expected": Protocol, "actual": trim(q.Header.Get("X-Swarm-Protocol"), 40)})
+		if code := auth.Mismatch(q.Header, auth.Instance(token)); code != "" {
+			problem(w, code)
 			return
 		}
 		if q.Method == "POST" && len(q.Header.Values("Idempotency-Key")) > 1 {
-			reject(w, errors.New("ambiguous key"))
+			problem(w, protocol.CodeBadRequest)
 			return
 		}
 		if scoped != nil {
@@ -224,7 +256,7 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped *Gra
 	id := q.PathValue("id")
 	seq, err := eventCursor(q)
 	if err != nil {
-		reply(w, http.StatusBadRequest, object{"error": err.Error()})
+		problem(w, protocol.CodeBadRequest)
 		return
 	}
 	if _, e := en.store.get(id); e != nil {
@@ -232,7 +264,7 @@ func (en *Engine) eventsPage(w http.ResponseWriter, q *http.Request, scoped *Gra
 		return
 	}
 	if err := en.store.db.CheckCursor(id, seq); err != nil {
-		reject(w, err)
+		problem(w, protocol.CodeConflict)
 		return
 	}
 	live := strings.Contains(q.Header.Get("Accept"), "text/event-stream")

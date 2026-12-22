@@ -17,8 +17,14 @@ func SetProtocol(q *http.Request, id string) {
 	q.Header.Set("X-Swarm-Instance", id)
 }
 
-func Matches(h http.Header, instance string) bool {
-	return len(h.Values("X-Swarm-Protocol")) == 1 && h.Get("X-Swarm-Protocol") == protocol.Version && len(h.Values("X-Swarm-Instance")) == 1 && h.Get("X-Swarm-Instance") == instance
+func Mismatch(h http.Header, instance string) string {
+	if len(h.Values("X-Swarm-Protocol")) != 1 || h.Get("X-Swarm-Protocol") != protocol.Version {
+		return protocol.CodeContractMismatch
+	}
+	if len(h.Values("X-Swarm-Instance")) != 1 || h.Get("X-Swarm-Instance") != instance {
+		return protocol.CodeInstanceMismatch
+	}
+	return ""
 }
 
 func Authenticate(h http.Header, token string, clients map[string]http.Handler) (http.Handler, bool) {

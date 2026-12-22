@@ -112,15 +112,15 @@ func (c *Client) request(ctx context.Context, route string, payload any, key str
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		message := strings.TrimSpace(string(b))
+		message := "invalid runtime error response"
 		code := protocol.CodeInternal
-		var envelope struct{ Code, Error string }
+		var envelope protocol.Error
 		if json.Unmarshal(b, &envelope) == nil {
 			if envelope.Code != "" {
 				code = envelope.Code
 			}
-			if envelope.Error != "" {
-				message = envelope.Error
+			if envelope.Message != "" {
+				message = envelope.Message
 			}
 		}
 		if len(message) > 500 {
