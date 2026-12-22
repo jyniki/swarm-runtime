@@ -1,6 +1,10 @@
 package plan
 
-import "testing"
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestCandidateDecision(t *testing.T) {
 	tasks := []Task{
@@ -31,4 +35,27 @@ func TestCandidateDecision(t *testing.T) {
 	if err := Validate(tasks, 3); err == nil {
 		t.Fatal("dependent could consume an unselected candidate")
 	}
+}
+
+func FuzzWriteScope(f *testing.F) {
+	for _, seed := range []string{"src/main.go", "../outside", "a/.Git/config", "lib/../src", "目录/文件", "-option", "src//main"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		if !ValidPath(p) {
+			return
+		}
+		if !filepath.IsLocal(p) || strings.ContainsAny(p, "\x00\r\n\\") {
+			t.Fatal("invalid checkout path")
+		}
+		for _, part := range strings.Split(p, "/") {
+			if part == "." || part == ".." || part == "" || strings.EqualFold(part, ".git") {
+				t.Fatal("invalid path component")
+			}
+		}
+		scope := []string{p}
+		if !Within(p+"/child", scope) || Within(p+"-other/child", scope) || Overlap(scope, []string{p + "-other"}) {
+			t.Fatal("write scope crossed a component boundary")
+		}
+	})
 }
