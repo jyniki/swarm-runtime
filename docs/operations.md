@@ -22,6 +22,8 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample --confirm F
 
 确认摘要绑定当前预览内容，不能替代本机权限。项目基线、来源、权限、目录或监听地址变化时需要重新预览。Runtime 先占用回环端口，再独占创建目录并生成 Studio 授权，启动同一套协调器。首行 JSON 返回 `protocol`、`instance`、`fingerprint`、`address`、`binding` 和本次 `boot_id`。请保留实例和绑定以便后续核对。保持进程运行，用 Studio 选择 `$SWARM_HOME/studio.json`。新实例只登记该项目，不从其他目录发现项目，不授权远端、侧问或管理权限。只读实例不会自行升级权限。失败后如目录已产生，保留现场，不要对同一目录重复初始化。
 
+`studio setup` 将并行任务和最终交付的 Git Worktree 放在当前实例的 `$SWARM_HOME/worktrees/`，不占用个人 Codex 工作树目录。保留整个实例目录及原始 Git 仓库；删除实例也会删除尚未合入的交付。授权文件、令牌和状态库只供本机使用，分享代码时请仅导出已核对的交付补丁。
+
 `studio setup` 启动的服务不依赖 Studio 窗口存活。关闭 Studio 只断开观察，Runtime 继续持有同一实例、状态库和协调器。Studio 的「连接与恢复」会使用保存的实例绑定检查服务状态；不会因为重连创建新的 Run 或重复派工。
 
 只有在服务空闲时才允许停止。Runtime 会同时核对没有活动 Worker、未记录任务、Admission probe、待决问题或未知回执，并要求所有 Run 处于 `paused`、`ready`、`cancelled`、`awaiting_review`、`blocked` 或 `choosing`。业务仍在执行、结果未核实或存在待决事项时，停止请求返回 `busy`，服务保持运行。

@@ -90,6 +90,7 @@ func studioSetup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.Worktrees = filepath.Join(dir, "worktrees")
 	base, err := verifyBase(probe, root, "")
 	if err != nil || !hashRE.MatchString(base) {
 		return errors.New("project requires a committed HEAD")
