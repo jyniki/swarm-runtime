@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,7 @@ type acpTestClient struct {
 
 func acpFixture(t *testing.T, o acpOptions) *acpTestClient {
 	t.Helper()
+	o.instance = auth.Instance("test-local-token")
 	in, writer := io.Pipe()
 	reader, out := io.Pipe()
 	c := &acpTestClient{t: t, in: writer, out: make(chan object, 128), done: make(chan error, 1)}
@@ -137,6 +139,74 @@ func acpDemo(t *testing.T, slow bool) (acpOptions, *Engine) {
 	en := start(t, c)
 	acpServer(t, en.api("test-local-token"))
 	return acpOptions{project: "demo", root: repo, environment: "demo", demo: true, wait: 20 * time.Second}, en
+}
+
+func TestACPRejectsUnboundTranscriptsBeforeReplay(t *testing.T) {
+	opts, en := acpDemo(t, false)
+	c := acpFixture(t, opts)
+	created, _ := c.ask("session/new", object{"cwd": opts.root})
+	sid := created["sessionId"].(string)
+	c.end()
+	path := (&acpService{acpOptions: opts}).path(sid)
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	for _, change := range []object{{"format": nil}, {"format": "swarm/3"}, {"instance": uid()}, {"scope": "foreign"}, {"obsolete": true}, {"cursor": nil}, {"cursor": -1}, {"pending": object{"op": "new"}}} {
+		var record object
+		must(t, json.Unmarshal(raw, &record))
+		record["history"] = []object{acpText("user", "private fixture")}
+		for k, v := range change {
+			if v == nil {
+				delete(record, k)
+			} else {
+				record[k] = v
+			}
+		}
+		bad := jsonBytes(record)
+		must(t, atomicFile(path, bad))
+		reader := acpFixture(t, opts)
+		reader.send("session/load", object{"sessionId": sid, "cwd": opts.root})
+		if reader.read()["error"] == nil {
+			t.Fatalf("replayed invalid transcript: %v", change)
+		}
+		reader.end()
+		after, err := os.ReadFile(path)
+		must(t, err)
+		if !bytes.Equal(bad, after) {
+			t.Fatal("invalid transcript rewritten")
+		}
+	}
+	must(t, atomicFile(path, raw))
+	mismatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path != "/v1/health" {
+			t.Error("unexpected business access")
+		}
+		reply(w, 200, object{"protocol": "swarm/3"})
+	}))
+	defer mismatch.Close()
+	addressBefore := address()
+	t.Setenv("SWARM_ADDR", strings.TrimPrefix(mismatch.URL, "http://"))
+	wrong := acpFixture(t, opts)
+	wrong.send("session/load", object{"sessionId": sid, "cwd": opts.root})
+	if wrong.read()["error"] == nil {
+		t.Fatal("session loaded from incompatible service")
+	}
+	wrong.end()
+	t.Setenv("SWARM_ADDR", addressBefore)
+	resumed := acpFixture(t, opts)
+	resumed.ask("session/load", object{"sessionId": sid, "cwd": opts.root})
+	must(t, atomicFile(tokenFile(), []byte("other-instance")))
+	resumed.send("session/prompt", acpTextPrompt(sid, "/check"))
+	if resumed.read()["error"] == nil {
+		t.Fatal("instance switch accepted")
+	}
+	resumed.end()
+	after, err := os.ReadFile(path)
+	must(t, err)
+	ids, err := en.store.db.IDs(false)
+	must(t, err)
+	if !bytes.Equal(raw, after) || len(ids) != 0 {
+		t.Fatal("unexpected write after identity change")
+	}
 }
 
 func TestACPCancelAndReplay(t *testing.T) {
@@ -279,6 +349,63 @@ func TestACPExpiredApprovalCannotAuthorizeNextGoal(t *testing.T) {
 	c.end()
 }
 
+func TestACPRecoverCommittedCommandAfterLostResponse(t *testing.T) {
+	cfg, req := goalDemo(t)
+	en, err := engine(cfg)
+	must(t, err)
+	defer en.store.close()
+	var writes atomic.Int32
+	handler := en.api("test-local-token")
+	acpServer(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == "POST" {
+			writes.Add(1)
+			result := httptest.NewRecorder()
+			handler.ServeHTTP(result, q)
+			if result.Code != 200 {
+				t.Errorf("mutation not committed: %d", result.Code)
+			}
+			http.Error(w, "reply lost", 503)
+			return
+		}
+		handler.ServeHTTP(w, q)
+	}))
+	opts := acpOptions{project: req.Project, root: cfg.Projects[req.Project], environment: "lab", wait: time.Second, instance: auth.Instance("test-local-token")}
+	c := acpFixture(t, opts)
+	created, _ := c.ask("session/new", object{"cwd": opts.root})
+	sid := created["sessionId"].(string)
+	c.end()
+	req.Source, req.Reference = "t3", "lab:"+sid
+	s := acpService{acpOptions: opts}
+	r, err := s.read(sid)
+	must(t, err)
+	r.Pending, err = s.operation(t.Context(), r, "/new "+req.Goal)
+	must(t, err)
+	must(t, s.save(r))
+	run, err := en.create(t.Context(), req, r.Pending.Key)
+	must(t, err)
+	resume := func() *acpTestClient {
+		reader := acpFixture(t, opts)
+		reader.ask("session/load", object{"sessionId": sid, "cwd": opts.root})
+		_, text := reader.ask("session/prompt", acpTextPrompt(sid, "/recover"))
+		if !strings.Contains(text, run.ID) {
+			t.Fatal("wrong run after recovery")
+		}
+		return reader
+	}
+	c = resume()
+	c.send("session/prompt", acpTextPrompt(sid, "/pause"))
+	if c.read()["error"] == nil {
+		t.Fatal("lost response not reported")
+	}
+	c.end()
+	resume().end()
+	final, err := s.read(sid)
+	must(t, err)
+	if writes.Load() != 1 || final.Pending != nil || final.RunID != run.ID {
+		t.Fatal("command not reconciled exactly once")
+	}
+}
+
 func TestACPTrustedRecoveryContract(t *testing.T) {
 	// Force a lost response and assert that explicit recovery never changes
 	// the original mutation's idempotency key. No model or external services.
@@ -286,6 +413,8 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 	opts := acpOptions{project: "sample", environment: "demo", root: root, wait: time.Second}
 	var calls atomic.Int32
 	var first string
+	var reads atomic.Int32
+	goalID := uid()
 	var req Request
 	runID := uid()
 	acpServer(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -301,15 +430,30 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 				http.Error(w, "reply lost", 503)
 				return
 			}
-			if first == "" || q.Header.Get("Idempotency-Key") != first {
-				t.Error("unsafe recovery")
+			t.Error("retried mutation")
+		}
+		if q.Method == "GET" && q.URL.Path == "/v1/receipts/"+first {
+			if !safeID.MatchString(first) {
+				t.Error("unqueryable key")
 			}
+			rec := object{"operation_id": first, "status": "applied", "run_id": runID, "goal_id": goalID, "revision": 1, "applied_revision": 1, "epoch": 1}
+			switch reads.Add(1) {
+			case 1:
+				http.NotFound(w, q)
+				return
+			case 2:
+				rec["operation_id"] = "other"
+			case 3:
+				rec["goal_id"] = "other"
+			}
+			reply(w, 200, rec)
+			return
 		}
 		if strings.HasSuffix(q.URL.Path, "/events") {
 			reply(w, 200, []object{})
 			return
 		}
-		reply(w, 200, runSnapshot{Run: &Run{ID: runID, Request: req, Path: root, State: "ready", Summary: "fixture only"}})
+		reply(w, 200, object{"id": runID, "request": req, "path": root, "state": "ready", "summary": "fixture only", "epoch": 1, "revision": 1, "event_cursor": 0, "goal": object{"id": goalID, "revision": 1}})
 	}))
 	c := acpFixture(t, opts)
 	r, _ := c.ask("session/new", object{"cwd": filepath.Dir(root)})
@@ -334,10 +478,17 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 			t.Fatal("missing pending guard")
 		}
 	}
-	retry := c.send("session/prompt", acpTextPrompt(sid, "/recover"))
-	c.permit(true)
-	_, done := c.until(retry)
-	if !strings.Contains(done, runID) || !strings.Contains(done, "fixture only") || calls.Load() != 2 {
+	c.end()
+	c = acpFixture(t, opts)
+	c.ask("session/load", object{"sessionId": sid, "cwd": root})
+	for range 3 {
+		c.send("session/prompt", acpTextPrompt(sid, "/recover"))
+		if c.read()["error"] == nil {
+			t.Fatal("missing or mismatched receipt accepted")
+		}
+	}
+	_, done := c.ask("session/prompt", acpTextPrompt(sid, "/recover"))
+	if !strings.Contains(done, runID) || !strings.Contains(done, "fixture only") || calls.Load() != 1 || reads.Load() != 4 {
 		t.Fatal(done)
 	}
 	c.end()

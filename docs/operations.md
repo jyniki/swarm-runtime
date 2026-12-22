@@ -13,7 +13,7 @@
 |GET /v1/runs?source=…&ref=…|列出最近更新的至多 500 个，按绑定过滤|
 |GET /v1/runs/{id}|读取运行快照及 epoch、revision、同一数据库快照的 event_cursor|
 |POST /v1/runs/{id}/commands|`{"op":"pause","epoch":1,"revision":1}`。过时代次或修订被拒绝。CLI 会先读取当前版本|
-|POST /v1/demo/session|仅隔离 Demo 开启。由服务端按来源、环境和会话定位；`status`、`history` 只读，`new`、`use` 使用独立的 `event_id`|
+|POST /v1/demo/session|仅隔离 Demo 开启。按来源、环境和会话定位；`status`、`history`、`receipt` 只读。`new`、`use` 使用独立 `event_id`，`receipt` 用原 `event_id` 核对当前绑定；查询 `use` 还需原 `run_id`。|
 |GET /v1/runs/{id}/events|`after` 或 `Last-Event-ID` 指定上次序号，默认每批 256；`Accept: text/event-stream` 实时续传|
 |GET /v1/runs/{id}/artifacts|结果摘要、工作目录、每次尝试、路由与补丁路径|
 

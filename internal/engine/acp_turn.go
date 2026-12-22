@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/pkg/client"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 func (s *acpService) say(r *acpRecord, text string) error {
@@ -21,8 +22,6 @@ func (s *acpService) say(r *acpRecord, text string) error {
 	return nil
 }
 
-// This struct also accepts incremental gateway upgrades; unknown data never
-// propagates to the ACP client (in particular, source paths and raw traces).
 type acpView struct {
 	SessionView
 
@@ -40,13 +39,13 @@ func (s *acpService) demoCall(ctx context.Context, r *acpRecord, op, key, value 
 	if op == "status" {
 		payload["after"] = r.Cursor
 	}
-	if op == "new" || op == "use" {
+	if one(op, "new", "use", "receipt") {
 		payload["event_id"] = key
 	}
-	if one(op, "use", "attach") {
+	if one(op, "use", "attach", "receipt") && value != "" {
 		payload["run_id"] = value
 	}
-	b, e := call(ctx, "demo/session", payload, "")
+	b, e := s.call(ctx, "demo/session", payload, "")
 	var v acpView
 	if e == nil {
 		e = json.Unmarshal(b, &v)
@@ -67,12 +66,12 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 		var e error
 		if p.Op == "new" {
 			q := Request{Project: s.project, Goal: p.Text, Mode: "local", Source: "t3", Reference: s.environment + ":" + r.ID}
-			b, e = call(ctx, "runs", q, p.Key)
+			b, e = s.call(ctx, "runs", q, p.Key)
 		} else {
 			if _, e = s.trustedSnapshot(ctx, r); e != nil {
 				return v, e
 			}
-			b, e = call(ctx, "runs/"+r.RunID+"/commands", Command{Op: p.Op, Value: p.Text, Epoch: p.Epoch, Revision: p.Revision}, p.Key)
+			b, e = s.call(ctx, "runs/"+r.RunID+"/commands", Command{Op: p.Op, Value: p.Text, Epoch: p.Epoch, Revision: p.Revision}, p.Key)
 		}
 		if e != nil {
 			return v, e
@@ -86,6 +85,10 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 		}
 		v.ID, v.State = row.ID, row.State
 	}
+	return s.confirm(r, v)
+}
+
+func (s *acpService) confirm(r *acpRecord, v acpView) (acpView, error) {
 	if !acpID.MatchString(v.ID) {
 		return v, errors.New("malformed run receipt")
 	}
@@ -100,13 +103,59 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 	return v, nil
 }
 
+func (s *acpService) recoverPending(ctx context.Context, r *acpRecord) error {
+	p := r.Pending
+	var v acpView
+	if s.demo {
+		op := "status"
+		if one(p.Op, "new", "use") {
+			op = "receipt"
+		}
+		view, err := s.demoCall(ctx, r, op, p.Key, p.Text)
+		if err != nil {
+			return err
+		}
+		if one(p.Op, "use", "attach") && view.ID != p.Text || p.Op == "cancel" && !one(view.State, "cancelling", "cancelled") {
+			return errors.New("demo operation not confirmed")
+		}
+		v = view
+	} else {
+		b, err := s.call(ctx, "receipts/"+p.Key, nil, "")
+		if err != nil {
+			return err
+		}
+		var rec protocol.Receipt
+		if decode(b, &rec) != nil || rec.OperationID != p.Key || rec.Status != "applied" || rec.GoalID == "" || rec.AppliedRevision < 1 || rec.Revision < 1 || rec.Epoch < 1 || p.Op != "new" && rec.RunID != r.RunID {
+			return errors.New("invalid operation receipt")
+		}
+		probe := *r
+		if probe.RunID != rec.RunID {
+			probe.Cursor = 0
+		}
+		probe.RunID = rec.RunID
+		row, err := s.trustedSnapshot(ctx, &probe)
+		if err != nil {
+			return err
+		}
+		if row.Goal == nil || row.Goal.ID != rec.GoalID || row.Goal.Revision < rec.AppliedRevision || row.Epoch < rec.Epoch || row.Revision < rec.Revision {
+			return errors.New("operation receipt does not match current goal")
+		}
+		v.ID = rec.RunID
+	}
+	_, err := s.confirm(r, v)
+	return err
+}
+
 func (s *acpService) operation(ctx context.Context, r *acpRecord, msg string) (*acpPending, error) {
-	p := &acpPending{Key: "acp:" + r.ID + ":" + uid()}
+	p := &acpPending{Key: "acp-" + r.ID + "-" + uid()}
 	if r.Pending != nil {
 		if msg != "/recover" {
 			return nil, errors.New("operation pending; use /recover before sending new commands")
 		}
-		return r.Pending, nil
+		if err := s.recoverPending(ctx, r); err != nil {
+			return nil, err
+		}
+		return &acpPending{Op: "status"}, nil
 	}
 	if msg == "/recover" {
 		return nil, errors.New("nothing to recover")
@@ -185,8 +234,7 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 		return "end_turn", s.say(r, string(jsonBytes(v.History)))
 	}
 	if p.Op != "status" {
-		// Journal before crossing the process boundary. A lost response is
-		// recoverable by replaying the *same* request, never by resubmission.
+		// Journal before crossing the process boundary.
 		r.Pending = p
 		if e = s.save(r); e != nil {
 			return "", e
