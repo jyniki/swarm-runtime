@@ -1,64 +1,43 @@
-# Swarm Runtime 4.0.0-alpha.1 · 开发候选
+# Swarm Runtime 4.0.0-alpha.1 · 当前开发候选
 
-仅接受 `swarm/4`。本页区分实现、可复现测试和外部放行。历史真实模型 Run 归属 [v3 存档](archive/release-3.md)，不计入本版。
+当前协议是 `swarm/4`。Runtime 与 Studio 独立构建、独立发版；当前候选只支持全新空目录安装和同版恢复。协议、配置、SQLite 状态、授权、证据或模型绑定不匹配时直接拒绝业务访问和派工，不迁移、不覆盖、不隐式降级。
 
-## v4 验证范围
+## 当前候选
 
-|项目|证据边界|
-|---|---|
-|Runtime|`make acceptance` 使用自建仓库、隔离节点和合成上游；不证明真实模型可用或跨机交付。|
-|Studio|`make verify` 检查 Swift 契约与故障回放；独立运行 `Packaging/integration.py --runtime … --bin …` 才验证本机服务连接。|
-|发布|仅接受干净提交在新目录生成的 `make release-check` 报告。交叉编译不计作 Linux 原生运行。|
-|待复验|正式宿主与前台交互；同版双机、混合 CLI 和断线恢复；托管 CI、正式签名与公证。|
-
-## 连接与恢复专项 · 2026-12-22
-
-Runtime `7378d1e` 已通过本机 `make acceptance` 和临时 T3 宿主控制专项。测试使用隔离 Git Demo、固定动作，不调用模型。验证 100 个用例、同线程重开、运行中断、拒绝及过期审批零连接、退出宿主后继续执行和多线程切换。另用真实 SQLite 和本机 HTTP 注入已提交但丢响应的故障，重开 ACP 后 `/recover` 只查原回执，暂停仅提交一次。旧会话、异实例、错误作用域和未确认的回执不能继续执行。
-
-Studio `a923b34`：29 项 Swift 测试、4 项打包测试与 16 个回环场景通过。新包使用本机临时签名，未公证。以下真实模型样本使用较早构建，不计为新二进制的模型复验。
-
-## 本机真实模型基线 · 2026-12-22
-
-Runtime 源码 `46d2ced7cd656ec4e3703b5f74a4cfaf8f641ea9`，Darwin arm64 二进制 SHA-256 `16f54282ca55550779c02375f97cac93f1ac57ccefe87cd4c925d5ae8c37f237`，Studio 原生桥 `fea61bf`。仅自建 Git Demo，按样本分别核对 `swarm/4` 证据、交付摘要、原检出、并发、双组实际出口及复验结果。下表计数依次是 Run、成功 Worker、集成；均使用真实上游，宿主范围单独列明。
-
-|入口或专项|计数|判定与限制|
+| 产品 | 当前审查对象 | 状态 |
 |---|---|---|
-|CLI|1/2/1|通过；不依赖工作台。|
-|Studio|1/2/1|原生桥通过；受限侧问引用 `check:verify`，原尝试未变。未验正式窗口。|
-|T3 Code|1/2/1|临时本机宿主 ACP 通过。|
-|Orca 首测|1/2/1|模拟聊天身份。后端交付成功，但规划耗时约 49 秒，外层 35 秒超时，客户端失败。|
-|Orca 独立复测|1/2/1|MCP 验证脚本改为限时只查原 Run；新样本通过，三次回查零重派。模拟身份不证明正式 Bot 身份绑定。|
-|Multica|1/2/1|临时服务、数据库及隔离 Profile 通过；同标题未授权任务被拒，重复触发仅一份回执。|
-|CLI 返工|1/4/2|独立注入首次集成失败，重规划后修订 2 通过；不计入正常样本。|
+| Runtime | `fix/acp-current` · `b4ca08f850753a6a5bb8f7869360739aa83adbb9` | 本机 `make release-check` 通过 |
+| Studio | `fix/studio-current` · `1d716b7bd2e752708f8e330bce7da1e59571c5f4`，核心实现 `f72d1ca` | 本机 Swift、回放、实连和临时签名打包通过 |
+| 公开仓库 | `jyniki/swarm-runtime:main` · `7365f97d271a9eac8e9e41111111056a8ff36191` | 当前候选尚未推送或创建 PR |
 
-正常路径每样本 6 次生成，返工 11 次。两个模型出口可核实，发送强度有记录；Jev 分类建议与供应商实际生效强度均未观测，不能从发送值推断。
+Runtime release-check 使用 Go 1.27.5 Darwin arm64，生成 macOS arm64、Linux amd64 交叉包、Demo 包、CycloneDX 清单和 SHA-256 校验文件。Linux 产物是交叉构建，不能作为 Linux 原生运行证据。
 
-本地 `make acceptance`、干净构建 `make release-check`、八项摘要及 `govulncheck` 通过。macOS 原生解包运行，Linux amd64 仅交叉构建。另验 LayerFS 投影与共享、本机写入路径与决策解析短时 fuzz。Studio 通过 27 项 Swift 测试、14 种回环场景、服务实连与临时签名打包。上述证据均不能替代托管 CI、Linux 原生运行或正式签名公证。
+## 已验证边界
 
-固定路由为：
+- `go test -race ./...`、完整 `make acceptance`、故障注入、目标预算、回执恢复、候选 Git 传递、MCP、Orca 桥、Multica 读写边界、SBOM 和解包冒烟通过。
+- Magpie 固定路由：Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`；Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`。两组均使用 `jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。
+- 模型响应必须有可验证终态和对应内容。HTTP 200、单独响应标识、空文本、空工具调用、截断、模型冲突或错误事件都不能放行；失败回合和未确认回合禁止自动重发。
+- 工作台快照不暴露上游原始请求和响应标识。当前阻塞通过 `blocking_attempt` 绑定本修订、本代次和失败尝试；未知结果不反推原因。
+- Studio 对 403 授权拒绝、503 结果未知、429 `budget_exhausted` 分别处理。授权撤销、只读降权或 Git 基线变化时不查询旧回执，不保留旧项目视图。
+- 本机真实模型已经分别验证 CLI、临时 T3 ACP、Studio 原生桥、Orca 模拟聊天身份、Multica 隔离 Profile，以及自动返工专项。每个正常入口均为 1 Run、2 个并行 Worker、1 次集成；返工专项单独记录，不替代正常基线。
 
-```text
-Codex     → group/swarm-controller → openai/gpt-6.3-astra
-Jcode     → group/swarm-worker    → deepseek/deepseek-flash
-classifier=jevgo/jev-latest, effort=auto, stays=turn
+## 仍未放行
+
+1. Runtime 当前提交尚未推送 GitHub，也未创建 Draft PR，因此没有托管 CI 结果。
+2. `rt_dev` 尚未拉取当前候选，Linux 原生构建、服务安装、同版 Git 交付和远端恢复尚未计入本版证据。
+3. 混合 CLI 10 个独立样本，以及客户端断开 120 秒、300 秒各 3 次，尚未在 `rt_dev` 运行。
+4. Orca 正式 Bot 身份、Studio 正式窗口、中文输入法、键盘导航、VoiceOver、减少动效、Developer ID 签名、公证和卸载验收仍待独立放行。
+
+不要求关闭 Mac，也不要求等待 24 小时。真实模型额度不足、候选 SHA 不一致、回执未知、远端契约漂移或授权范围变化时，停止对应批次，不换模型、不重发、不降级。
+
+## 复验入口
+
+```sh
+make verify
+make acceptance
+make release-check RELEASE_DIR=/new/output
+python3 -B integrations/test_model_chain.py bin/swarmctl
+python3 -B integrations/live.py --execute --entry cli --bin /path/to/swarmctl --output /new/live
 ```
 
-请求档位、Jev 建议、网关发送、实际生效档位和服务模型分开记录。没有观测到的值保持 `unknown`，不由入口默认值推断。
-
-## 版本边界
-
-- 当前只支持 `swarm/4`。
-- 旧协议、旧配置、旧 SQLite 状态和旧证据格式直接拒绝。
-- 不迁移、不覆盖、不删除旧数据。
-- 只有全新空目录和同版恢复属于当前支持范围。
-- `rt_dev` 尚未完成当前 Runtime 4 的正式同版部署，因此不计入当前 alpha 发布通过证据。
-- 正式公证、托管 CI 和远端同版部署仍是独立放行项。
-
-## 当前后续门槛
-
-1. 通过 Git 将当前提交交付到隔离的 `rt_dev` 构建环境，完成 Linux 原生构建和同版服务验收。
-2. 用同一自建 Demo 验证远端断线恢复、服务重启、幂等回执和候选 Git 交付。
-3. 完成 Studio 前台中文输入、VoiceOver、减少动效和键盘矩阵的原生专项证据。
-4. 重新运行两个仓库的完整门禁并保持唯一干净 `main`。
-
-任何上游额度不足、远端版本不匹配、回执状态不明或契约不匹配都会停止对应路径，不自动换模、不重发、不降级。
+真实模型命令必须使用新的输出目录和自建 Demo。先核验成品 SHA、协议、模型策略和原检出状态，再执行入口验收。历史记录位于 `docs/archive/`，不作为当前放行证据。
