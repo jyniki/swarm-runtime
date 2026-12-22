@@ -66,8 +66,10 @@ def verify_setup(exe):
                     descriptor = target/'studio.json'
                     data = json.loads(descriptor.read_text())
                     assert data['token'] not in str(reply) and (target/'api.token').read_text() not in str(reply)
+                    binding = reply['binding']
+                    assert len(binding) == 64 and len(reply['boot_id']) == 24
                     assert reply == dict(instance=data['instance'], protocol='swarm/4', address=data['address'],
-                                         fingerprint=plan['fingerprint'])
+                                         fingerprint=plan['fingerprint'], binding=binding, boot_id=reply['boot_id'])
                     assert data['address'].startswith('127.0.0.1:') and not data['address'].endswith(':0')
                     assert descriptor.stat().st_mode & 0o777 == 0o600
                     config = json.loads((target/'config.json').read_text())
@@ -86,10 +88,66 @@ def verify_setup(exe):
                     before = descriptor.read_bytes()
                     run(*launch, ok=False, environment=session)
                     assert before == descriptor.read_bytes()
+                    restore = [exe, 'studio', 'restore', data['instance'], binding]
+                    stop = [exe, 'studio', 'stop', data['instance'], binding]
+                    status = [exe, 'studio', 'status', data['instance'], binding]
+                    assert json.loads(run(*status, environment=session)) == dict(status='running',boot_id=reply['boot_id'])
+                    run(*restore, ok=False, environment=session)
+                    run(*stop, 'f'*24, ok=False, environment=session)
+                    run(*stop[:4], '0'*64, reply['boot_id'], ok=False, environment=session)
+                    assert service.poll() is None
+                    ack = json.loads(run(*stop, reply['boot_id'], environment=session))
+                    assert ack['status'] == 'stopped' and ack['boot_id'] == reply['boot_id']
+                    assert service.wait(timeout=10) == 0
                 finally:
                     service.terminate()
                     service.wait(timeout=10)
             run(exe, 'coordinator', 'status', environment=session)
+            cfg = target/'config.json'
+            original = cfg.read_bytes()
+            cfg.write_bytes(original + b' ')
+            run(*restore, ok=False, environment=session)
+            cfg.write_bytes(original)
+            with socket.socket() as occupied:
+                occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                occupied.bind(('127.0.0.1', int(data['address'].split(':')[1])))
+                occupied.listen()
+                run(*status, ok=False, environment=session)
+                run(*restore, ok=False, environment=session)
+                assert not select.select([occupied], [], [], 0)[0]
+            with subprocess.Popen(restore, cwd=repo, env=session, stdout=subprocess.PIPE) as restarted:
+                try:
+                    assert select.select([restarted.stdout], [], [], 12)[0]
+                    ready = json.loads(restarted.stdout.readline())
+                    assert ready['instance'] == data['instance'] and ready['binding'] == binding
+                    assert ready['address'] == data['address'] and ready['boot_id'] != reply['boot_id']
+                    run(*stop, reply['boot_id'], ok=False, environment=session)
+                    assert json.loads(run(*status, environment=session))['boot_id'] == ready['boot_id']
+                    assert json.loads(run(exe, 'list', environment=dict(session, SWARM_ADDR=data['address']))) == []
+                    assert descriptor.read_bytes() == before and cfg.read_bytes() == original
+                    restarted.kill()
+                    restarted.wait(timeout=10)
+                finally:
+                    if restarted.poll() is None: restarted.terminate()
+                    restarted.wait(timeout=10)
+            run(*status, ok=False, environment=session)
+            with subprocess.Popen(restore, cwd=repo, env=session, stdout=subprocess.PIPE) as recovered:
+                try:
+                    assert select.select([recovered.stdout], [], [], 12)[0]
+                    current = json.loads(recovered.stdout.readline())
+                    assert current['boot_id'] != ready['boot_id'] and current['binding'] == binding
+                    run(*stop, ready['boot_id'], ok=False, environment=session)
+                    run(*stop, current['boot_id'], environment=session)
+                    assert recovered.wait(timeout=10) == 0
+                finally:
+                    if recovered.poll() is None: recovered.terminate()
+                    recovered.wait(timeout=10)
+            run('git', 'remote', 'add', 'origin', 'https://example.invalid/changed.git')
+            run(*restore, ok=False, environment=session)
+            run('git', 'remote', 'remove', 'origin')
+            commit()
+            run(*restore, ok=False, environment=session)
+        print('PASS: restored the original instance, refused duplicate and stale stop, busy port, config and Git drift')
         assert not run('git', 'status', '--porcelain')
         print('PASS: Studio fresh instance, explicit control, drift/occupied port refusal, no dispatch or overwrite')
 

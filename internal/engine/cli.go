@@ -29,6 +29,7 @@ const usage = `Swarm Runtime
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--confirm FINGERPRINT]
+  swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path] [--name NAME]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
@@ -121,9 +122,9 @@ func serve(ctx context.Context, c Config, owner coordinatorOwner) error {
 		return e
 	}
 	defer ln.Close()
-	return serveBound(ctx, c, owner, ln, nil)
+	return serveBound(ctx, c, owner, ln, uid(), nil)
 }
-func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Listener, ready func()) error {
+func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Listener, boot string, ready func(*Engine) func()) error {
 	tok, e := os.ReadFile(tokenFile())
 	if e != nil {
 		return e
@@ -137,7 +138,7 @@ func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Li
 		return e
 	}
 	defer en.store.close()
-	en.coordinator = coordinatorBoot{Owner: owner.Owner, Generation: owner.Generation, BootID: uid()}
+	en.coordinator = coordinatorBoot{Owner: owner.Owner, Generation: owner.Generation, BootID: boot}
 	sub, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
@@ -146,7 +147,7 @@ func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Li
 	exit := make(chan error, 1)
 	go func() { exit <- srv.Serve(ln) }()
 	if ready != nil {
-		ready()
+		defer ready(en)()
 	}
 	fmt.Fprintln(os.Stderr, "swarmd", Version, "listening", ln.Addr())
 	select {
@@ -264,6 +265,9 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	if op == "studio" && len(args) > 0 && args[0] == "setup" {
 		return studioSetup(ctx, args[1:])
+	}
+	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status") {
+		return studioServiceCLI(ctx, args)
 	}
 	if one(op, "studio", "multica", "orca") {
 		return grantClient(ctx, op, args)

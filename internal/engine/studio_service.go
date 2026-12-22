@@ -1,0 +1,235 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+type studioService struct {
+	Instance string `json:"instance"`
+	Binding  string `json:"binding"`
+	Boot     string `json:"boot_id"`
+}
+
+type studioControl struct {
+	studioService
+	Action string `json:"action"`
+}
+
+func studioBinding(c Config) (string, string, error) {
+	bad := errors.New("invalid local Studio instance")
+	dir := home()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil || os.Getenv("SWARM_HOME") != dir || len(c.Grants) != 1 || c.Grants[0].Client != "studio" || c.Grants[0].ExecutionMode != "" || len(c.Nodes) != 0 || len(c.Projects) != 1 || c.StudioDemo || c.DemoSessions {
+		return "", "", bad
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "studio.json"), filepath.Join(dir, "config.json")} {
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode().Perm()&0077 != 0 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) || (p != dir && !fi.Mode().IsRegular()) {
+			return "", "", bad
+		}
+	}
+	var d struct{ Protocol, Client, Instance, Address, Token string }
+	data, err := os.ReadFile(filepath.Join(dir, "studio.json"))
+	if err != nil || decode(data, &d) != nil || d.Protocol != Protocol || d.Instance != c.Instance || d.Client != "studio" || digest([]byte(d.Token)) != c.Grants[0].Digest {
+		return "", "", bad
+	}
+	addr, err := netip.ParseAddrPort(d.Address)
+	if err != nil || addr.Addr().String() != "127.0.0.1" || addr.Port() == 0 || addr.String() != d.Address {
+		return "", "", bad
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		return "", "", bad
+	}
+	cfg, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return "", "", bad
+	}
+	return digest(jsonBytes([]string{Protocol, Version, real, digest(cfg), digest(data), digest(binary)})), d.Address, nil
+}
+
+func studioServiceCLI(ctx context.Context, args []string) error {
+	withoutBoot := len(args) == 3 && one(args[0], "restore", "status")
+	stop := len(args) == 4 && args[0] == "stop" && validInstance(args[3])
+	if !(withoutBoot || stop) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
+		return errors.New("expected restore|status INSTANCE BINDING or stop INSTANCE BINDING BOOT_ID")
+	}
+	c, err := config()
+	if err != nil {
+		return err
+	}
+	binding, addr, err := studioBinding(c)
+	if err != nil || c.Instance != args[1] || binding != args[2] {
+		return errors.New("local Studio binding changed")
+	}
+	if stop || args[0] == "status" {
+		s := studioService{Instance: c.Instance, Binding: binding}
+		if stop {
+			s.Boot = args[3]
+		}
+		return s.request(args[0])
+	}
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if !c.Grants[0].valid(check, c) {
+		return errors.New("Studio project identity changed")
+	}
+	ln, err := net.Listen("tcp4", addr)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	return serveStudio(ctx, c, ln, "", binding)
+}
+
+func (en *Engine) stopIfIdle() bool {
+	en.mu.Lock()
+	defer en.mu.Unlock()
+	if en.stop || len(en.live)+len(en.unrecorded)+len(en.probes)+len(en.questions.active) != 0 {
+		return false
+	}
+	ids, err := en.store.db.IDs(false)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		r, err := en.store.get(id)
+		if err != nil || !one(r.State, "paused", "ready", "cancelled", "awaiting_review", "blocked", "choosing") || r.working() || r.hasUnknown() {
+			return false
+		}
+	}
+	en.stop = true
+	return true
+}
+
+func (s studioService) dir() string    { return filepath.Join("/tmp", "swarm-studio-"+s.Instance) }
+func (s studioService) socket() string { return filepath.Join(s.dir(), "control") }
+func (s studioService) privateDir() bool {
+	fi, err := os.Lstat(s.dir())
+	return err == nil && fi.IsDir() && fi.Mode().Perm() == 0700 && fi.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
+}
+func (s studioService) listen() (net.Listener, error) {
+	if err := os.Mkdir(s.dir(), 0700); err != nil {
+		if !os.IsExist(err) || !s.privateDir() {
+			return nil, err
+		}
+		fi, statErr := os.Lstat(s.socket())
+		if statErr == nil {
+			if fi.Mode()&os.ModeSocket == 0 {
+				return nil, errors.New("unexpected service control file")
+			}
+			conn, probeErr := net.DialTimeout("unix", s.socket(), time.Second)
+			if conn != nil {
+				conn.Close()
+			}
+			if !errors.Is(probeErr, syscall.ECONNREFUSED) {
+				return nil, errors.New("service control still in use")
+			}
+			if err := os.Remove(s.socket()); err != nil {
+				return nil, err
+			}
+		} else if !os.IsNotExist(statErr) {
+			return nil, statErr
+		}
+	}
+	return net.Listen("unix", s.socket())
+}
+func (s studioService) request(action string) error {
+	if !s.privateDir() {
+		return errors.New("local service boot unavailable")
+	}
+	conn, err := net.DialTimeout("unix", s.socket(), 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := json.NewEncoder(conn).Encode(studioControl{s, action}); err != nil {
+		return err
+	}
+	var result struct {
+		Status string `json:"status"`
+		Boot   string `json:"boot_id"`
+	}
+	if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&result) != nil || !validInstance(result.Boot) || (action == "stop" && result.Boot != s.Boot) ||
+		!(action == "status" && result.Status == "running" || action == "stop" && one(result.Status, "busy", "stopped")) {
+		return errors.New("local service state unconfirmed")
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		return err
+	}
+	if result.Status == "busy" {
+		return errors.New("service has pending work")
+	}
+	return nil
+}
+
+func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding string) error {
+	s := studioService{c.Instance, binding, uid()}
+	claim, err := claimOwner(c, nil)
+	if err != nil {
+		return err
+	}
+	listener, err := s.listen()
+	if err != nil {
+		claim.release()
+		return err
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var stopping net.Conn
+	done := make(chan struct{})
+	err = serveBound(child, c, claim.owner, ln, s.Boot, func(en *Engine) func() {
+		go func() {
+			defer close(done)
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+				var req studioControl
+				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) != nil || req.Instance != s.Instance || req.Binding != s.Binding || !one(req.Action, "status", "stop") || (req.Action == "stop" && req.Boot != s.Boot) {
+					conn.Close()
+					continue
+				}
+				if req.Action == "status" {
+					_ = json.NewEncoder(conn).Encode(object{"status": "running", "boot_id": s.Boot})
+					conn.Close()
+					continue
+				}
+				if en.stopIfIdle() {
+					stopping = conn
+					cancel()
+					return
+				}
+				_ = json.NewEncoder(conn).Encode(object{"status": "busy", "boot_id": s.Boot})
+				conn.Close()
+			}
+		}()
+		_ = json.NewEncoder(os.Stdout).Encode(object{"protocol": Protocol, "instance": c.Instance, "address": ln.Addr().String(), "fingerprint": pin, "binding": binding, "boot_id": s.Boot})
+		return func() { listener.Close(); <-done }
+	})
+	listener.Close()
+	os.Remove(s.dir())
+	claim.release()
+	if stopping != nil {
+		defer stopping.Close()
+		_ = stopping.SetWriteDeadline(time.Now().Add(time.Second))
+		_ = json.NewEncoder(stopping).Encode(object{"status": "stopped", "boot_id": s.Boot})
+	}
+	return err
+}

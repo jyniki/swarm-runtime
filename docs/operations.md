@@ -22,7 +22,19 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample --confirm F
 
 确认摘要绑定当前预览内容，不能替代本机权限。项目基线、来源、权限、目录或监听地址变化时需要重新预览。Runtime 先占用回环端口，再独占创建目录并生成 Studio 授权，启动同一套协调器。首行 JSON 仅含协议、实例、确认摘要和实际地址。保持进程运行，用 Studio 选择 `$SWARM_HOME/studio.json`。新实例只登记该项目，不从其他目录发现项目，不授权远端、侧问或管理权限。只读实例不会自行升级权限。失败后如目录已产生，保留现场，不要对同一目录重复初始化。
 
-停止终端服务使用 Ctrl+C。恢复时指定原 `SWARM_HOME` 和首行返回的实际 `SWARM_ADDR`，使用同版 `swarmctl serve`，再从 Studio 重连。不要重新执行 `setup`。关窗与关机后续跑是两个不同场景；该命令不安装系统启动项。
+`studio setup` 启动的服务不依赖 Studio 窗口存活。关闭 Studio 只断开观察，Runtime 继续持有同一实例、状态库和协调器。Studio 的「连接与恢复」会使用保存的实例绑定检查服务状态；不会因为重连创建新的 Run 或重复派工。
+
+只有在服务空闲时才允许停止。Runtime 会同时核对没有活动 Worker、未记录任务、Admission probe、待决问题或未知回执，并要求所有 Run 处于 `paused`、`ready`、`cancelled`、`awaiting_review`、`blocked` 或 `choosing`。业务仍在执行、结果未核实或存在待决事项时，停止请求返回 `busy`，服务保持运行。
+
+命令行也可以使用同一生命周期协议。`INSTANCE`、`BINDING` 和 `BOOT_ID` 必须来自当前服务的首行 JSON；绑定包含协议、实例目录、配置、授权文件和 Runtime 可执行文件摘要。
+
+```sh
+swarmctl studio status INSTANCE BINDING
+swarmctl studio stop INSTANCE BINDING BOOT_ID
+swarmctl studio restore INSTANCE BINDING
+```
+
+`restore` 只恢复原实例，不修改项目、状态或授权，成功后会生成新的 `boot_id`，但实例、地址和绑定保持不变。旧 `boot_id` 的停止请求会被拒绝。不要重新执行 `setup`，也不要同时启动两套协调器处理同一状态库。若服务被强制终止，先用 `restore`，再从 Studio 重连；普通 `swarmctl serve` 的手动恢复仍需指定原 `SWARM_HOME` 和实际 `SWARM_ADDR`。关窗与关机后续跑是两个不同场景；该命令不安装系统启动项。
 
 ## 连接排查
 

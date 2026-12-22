@@ -141,14 +141,11 @@ func studioSetup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	claim, err := claimOwner(c, nil)
+	binding, _, err := studioBinding(c)
 	if err != nil {
 		return err
 	}
-	defer claim.release()
 	unlock()
 	unlock = nil
-	return serveBound(ctx, c, claim.owner, ln, func() {
-		_ = json.NewEncoder(os.Stdout).Encode(object{"protocol": Protocol, "instance": c.Instance, "fingerprint": pin, "address": ln.Addr().String()})
-	})
+	return serveStudio(ctx, c, ln, pin, binding)
 }
