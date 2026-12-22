@@ -45,7 +45,7 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 1. `integrations/test_contract.py` 已覆盖 CLI 诊断、握手和交付拒绝。下一步在新提交上复核 Linux 与 macOS 的托管 CI 结果，单独记录远端实测。
 2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-4.md` 和当前路线图。
-3. 核验发布 workflow、按平台的 CycloneDX 清单、成品摘要与 Demo 证据导出，并为 RC 固定可复现构建输入。
+3. 发布流程已加入[同一批成品的原生复验](release.md#复验同一批成品)。正式发布前须核对两个平台的托管日志、同一制品 ID、CycloneDX 清单、成品摘要与 Demo 证据。静态检查和本机复验不能替代托管作业。
 4. 完成 Studio 的前台窗口、中文输入、辅助功能、签名、公证和卸载验收。
 5. 完成 Orca 正式 Bot、T3、Multica 与 Studio 四个入口的独立原生支持矩阵；每端各自保留 1 Run、2 Worker、1 集成证据。
 6. 在 Draft PR 经过人工审阅后，再单独决定是否合入 Runtime `main`；Studio 继续独立发布。

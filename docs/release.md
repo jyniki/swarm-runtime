@@ -11,6 +11,19 @@
 |`swarm-native-demo.tar.gz`|配合同批次运行包。含 Studio 合成启动器、本文、合成区间应用及其验证程序、Orca 安装脚本和专属 MCP 入口、Bot 卡片、Multica Profile、[独立取消确认工具](multica.md)及 `integrations/workbench.py` 命令行桥接。T3 的 ACP 入口已内置于二进制。|
 |`swarmctl-darwin-arm64`、`swarmctl-linux-amd64`|与相应运行包内的 `swarmctl` 内容一致；保留给已有脚本。|
 
+## 复验同一批成品
+
+源码维护者可在另一台原生主机复验下载的整套文件。使用与构建相同的干净 Git 提交、Go 工具链、Git 和 Python 3.11+；将九个文件放在检出目录之外，`CHECKSUMS` 取自可信构建记录中 `SHA256SUMS` 文件本身的 SHA-256。不要用待检查目录自行生成的值代替独立的摘要。核对来源后，在源码根目录执行：
+
+```sh
+python3 -B integrations/release_verify.py /path/to/release \
+  --checksums-sha256 "$CHECKSUMS" --host darwin-arm64
+```
+
+Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码快照、完整文件集合与两份 CycloneDX 清单，核对归档中的程序、别名、权限及 Demo 源码，然后在临时目录执行本机包的 CLI、授权契约、补丁重放、MCP 和 Multica 检查。它不重编译，也不会改动原始下载。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。
+
+GitHub 发布流程仅接受与程序版本匹配的已有 tag。Ubuntu 构建并运行 Linux 包，macOS Apple Silicon 按同一制品 ID 下载并复验 macOS 包。`local-check.json` 保留构建时的 `cross_compiled_only`，第二台机器的证据在 macOS 作业日志中。两个只读作业均通过后，发布作业重新下载原制品，复核摘要和远端 tag 对象，发布说明列出提交和校验文件摘要。常规 PR 检查、本机复验或 SSH 节点验收均不能代替这两个原生作业。
+
 ## 在独立目录试运行
 
 准备 Git、Python 3.11+。在已核对摘要的输出目录执行下列示例。Linux 改用 `swarm-runtime-linux-amd64.tar.gz`。两份包须来自同一构建。

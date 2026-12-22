@@ -27,6 +27,10 @@ DEMO = (
 ALIASES = ('swarm', 'swarmd', 'swarm-mcp')
 
 
+def file_mode(name):
+    return 0o755 if name in ('integrations/orca/swarm-demo-mcp', 'bin/swarmctl') else 0o644
+
+
 def archive(path, prefix, files, links=()):
     """Normalize metadata, including the gzip header, independent of the build machine."""
     with path.open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0) as gz, \
@@ -36,7 +40,7 @@ def archive(path, prefix, files, links=()):
                 raise ValueError(f'Expected regular release input: {name}')
             entry = tarfile.TarInfo(f'{prefix}/{name}')
             entry.size = source.stat().st_size
-            entry.mode = 0o755 if source.name == 'swarm-demo-mcp' or name == 'bin/swarmctl' else 0o644
+            entry.mode = file_mode(name)
             with source.open('rb') as data:
                 tar.addfile(entry, data)
         for alias in links:
@@ -53,7 +57,8 @@ def unpack(path, dest, prefix, files, links=()):
         for entry in tar:
             name = entry.name.removeprefix(prefix+'/')
             if name in files:
-                if not entry.isfile() or tar.extractfile(entry).read() != files[name].read_bytes():
+                if (not entry.isfile() or entry.mode != file_mode(name) or entry.size != files[name].stat().st_size
+                        or tar.extractfile(entry).read() != files[name].read_bytes()):
                     raise ValueError(f'Wrong file in archive: {name}')
             elif not entry.issym() or entry.linkname != 'swarmctl':
                 raise ValueError(f'Wrong entry point: {name}')
@@ -79,8 +84,14 @@ def package(root, info, binaries):
     contents[demo.name] = unpack(demo, root, 'swarm-native-demo', files)
     assets[demo.name] = demo
 
+    smoke(root, info['host'], info['version'])
+    info.update(package_members=contents, unpacked_smoke_host=info['host'])
+    return assets
+
+
+def smoke(root, host, version):
     # Use the extracted binaries and adapters, with no fallback to PATH or src/bin.
-    host = info['host']
+    src = root/'src'
     bin_dir = root/host/'swarm-runtime/bin'
     adapter_dir = root/'swarm-native-demo/integrations'
     env = dict(git_env(), HOME=str(root), SWARM_HOME=str(root/'isolated-state'))
@@ -89,7 +100,7 @@ def package(root, info, binaries):
         return subprocess.check_output(args, cwd=root, text=True, input=data, env=env, timeout=45).strip()
 
     for command in ('swarmctl', *ALIASES):
-        if run(bin_dir/command, 'version') != info['version']:
+        if run(bin_dir/command, 'version') != version:
             raise ValueError(f'Unexpected version from {command}')
     subprocess.run([sys.executable, '-B', src/'integrations/smoke.py', bin_dir/'swarmctl'],
                    cwd=root, env=env, check=True)
@@ -113,6 +124,4 @@ def package(root, info, binaries):
     run(sys.executable, '-B', adapter_dir/'multica/confirm_cancel.py', '--help')
     run(sys.executable, '-B', adapter_dir/'multica/cancel_goal.py', '--help')
     run(sys.executable, '-B', adapter_dir/'workbench.py', '--help')
-    info.update(package_members=contents, unpacked_smoke_host=host)
     print(f'PASS: extracted {host} entry points, CLI smoke, synthetic MCP Run and Multica model listing')
-    return assets

@@ -10,7 +10,7 @@
 | Studio | `fix/studio-current` · 以配对验收记录的 Studio 提交为准 | 本机 Swift、恢复中心实连、生命周期验收和带 Runtime 摘要的临时签名打包通过 |
 | 公开仓库 | `jyniki/swarm-runtime:main` · `7365f97d271a9eac8e9e41111111056a8ff36191` | [Draft PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 已创建，保持未合并 |
 
-按 `SHA256SUMS` 验证 `local-check.json` 和解包后的二进制，要求 `preflight_only=false`。Studio 的 `SwarmRuntimeSHA256` 必须匹配同批 macOS 成品。交叉编译不代表 Linux 原生验证。当前提交的托管 CI、`rt_dev` 原生安装、真实模型与跨机门禁需要单独复验。
+按 `SHA256SUMS` 验证 `local-check.json` 和解包后的二进制，要求 `preflight_only=false`。Studio 的 `SwarmRuntimeSHA256` 必须匹配同批 macOS 成品。交叉编译不代表 Linux 原生验证。发布流程要求 [Linux 构建及 macOS 同批原生复验](release.md#复验同一批成品)，托管作业通过前不能据此宣称已放行。当前提交的托管 CI、`rt_dev` 原生安装、真实模型与跨机门禁需要单独复验。
 
 ## 已有验证记录（按各自构建归档）
 
