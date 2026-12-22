@@ -19,6 +19,13 @@ func TestStudioStopRequiresQuiescentEngine(t *testing.T) {
 		t.Fatal("stopped with an unresolved attempt")
 	}
 	r.Attempts = nil
+	r.State = "paused"
+	r.gate("@plan", "confirm plan")
+	must(t, en.store.record(r, "fixture", nil))
+	if en.stopIfIdle() {
+		t.Fatal("stopped a paused run with a pending decision")
+	}
+	r.Goal.Decisions[0].Status = "approved"
 	must(t, en.store.record(r, "fixture", nil))
 	en.probes["pending"] = &pendingProbe{}
 	if en.stopIfIdle() {

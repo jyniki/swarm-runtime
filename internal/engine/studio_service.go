@@ -75,17 +75,23 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 	if err != nil || c.Instance != args[1] || binding != args[2] {
 		return errors.New("local Studio binding changed")
 	}
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if !c.Grants[0].valid(check, c) {
+		return errors.New("Studio project identity changed")
+	}
 	if stop || args[0] == "status" {
 		s := studioService{Instance: c.Instance, Binding: binding}
 		if stop {
 			s.Boot = args[3]
 		}
-		return s.request(args[0])
-	}
-	check, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if !c.Grants[0].valid(check, c) {
-		return errors.New("Studio project identity changed")
+		err := s.request(args[0])
+		if !stop && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
+			if e := json.NewEncoder(os.Stdout).Encode(object{"status": "offline"}); e != nil {
+				return e
+			}
+		}
+		return err
 	}
 	ln, err := net.Listen("tcp4", addr)
 	if err != nil {
@@ -110,6 +116,13 @@ func (en *Engine) stopIfIdle() bool {
 		if err != nil || !one(r.State, "paused", "ready", "cancelled", "awaiting_review", "blocked", "choosing") || r.working() || r.hasUnknown() {
 			return false
 		}
+		if r.Goal != nil {
+			for _, d := range r.Goal.Decisions {
+				if d.Revision == r.Revision && d.Status == "pending" {
+					return false
+				}
+			}
+		}
 	}
 	en.stop = true
 	return true
@@ -117,13 +130,19 @@ func (en *Engine) stopIfIdle() bool {
 
 func (s studioService) dir() string    { return filepath.Join("/tmp", "swarm-studio-"+s.Instance) }
 func (s studioService) socket() string { return filepath.Join(s.dir(), "control") }
-func (s studioService) privateDir() bool {
+func (s studioService) checkDir() error {
 	fi, err := os.Lstat(s.dir())
-	return err == nil && fi.IsDir() && fi.Mode().Perm() == 0700 && fi.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != 0700 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		return errors.New("invalid service control directory")
+	}
+	return nil
 }
 func (s studioService) listen() (net.Listener, error) {
 	if err := os.Mkdir(s.dir(), 0700); err != nil {
-		if !os.IsExist(err) || !s.privateDir() {
+		if !os.IsExist(err) || s.checkDir() != nil {
 			return nil, err
 		}
 		fi, statErr := os.Lstat(s.socket())
@@ -148,8 +167,8 @@ func (s studioService) listen() (net.Listener, error) {
 	return net.Listen("unix", s.socket())
 }
 func (s studioService) request(action string) error {
-	if !s.privateDir() {
-		return errors.New("local service boot unavailable")
+	if err := s.checkDir(); err != nil {
+		return err
 	}
 	conn, err := net.DialTimeout("unix", s.socket(), 2*time.Second)
 	if err != nil {

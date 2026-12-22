@@ -6,13 +6,13 @@
 
 | 产品 | 当前审查对象 | 状态 |
 |---|---|---|
-| Runtime | `fix/acp-current` · `ac92007` | 本机 `make acceptance`、本机 Studio 生命周期实连和当前协议门禁通过；Linux 原生 `rt_dev` 证据仍需按此提交复验 |
-| Studio | `fix/studio-current` · `70afef6` | 本机 Swift、恢复中心实连、生命周期验收和带 Runtime 摘要的临时签名打包通过 |
+| Runtime | `fix/acp-current` · 以本批 `local-check.json` 的 `head` 为准 | 本机 `make acceptance`、本机 Studio 生命周期实连和当前协议门禁通过；Linux 原生 `rt_dev` 证据仍需按此提交复验 |
+| Studio | `fix/studio-current` · 以配对验收记录的 Studio 提交为准 | 本机 Swift、恢复中心实连、生命周期验收和带 Runtime 摘要的临时签名打包通过 |
 | 公开仓库 | `jyniki/swarm-runtime:main` · `7365f97d271a9eac8e9e41111111056a8ff36191` | [Draft PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 已创建，保持未合并 |
 
-本地当前候选已通过 Go race、完整 `make acceptance` 和 Studio 生命周期实连；正式 `release-check`、Linux amd64 原生 `rt_dev` 复验和新的跨机安装摘要仍需按 `ac92007` 单独生成。此前 `052ebfe` 的 `rt_dev` 包与 SHA 只保留为历史记录，不能作为当前候选的放行证据。
+按 `SHA256SUMS` 验证 `local-check.json` 和解包后的二进制，要求 `preflight_only=false`。Studio 的 `SwarmRuntimeSHA256` 必须匹配同批 macOS 成品。交叉编译不代表 Linux 原生验证。当前提交的托管 CI、`rt_dev` 原生安装、真实模型与跨机门禁需要单独复验。
 
-## 已验证边界
+## 已有验证记录（按各自构建归档）
 
 - `go test -race ./...`、完整 `make acceptance`、故障注入、目标预算、回执恢复、候选 Git 传递、MCP、Orca 桥、Multica 读写边界、SBOM 和解包冒烟通过。
 - Magpie 固定路由：Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`；Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`。两组均使用 `jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。
@@ -23,7 +23,7 @@
 
 ## 已放行与剩余门槛
 
-以下 Runtime 门槛已通过：
+以下是 [052ebfe 批次](remote-acceptance.md) 的历史门槛，不能用于放行后续提交：
 
 1. 远端 Git 固定提交拉取、Linux amd64 原生构建、SHA-256 校验和 `deploy/verify_node.py`。
 2. 混合 CLI 真实模型 10/10 个独立样本。

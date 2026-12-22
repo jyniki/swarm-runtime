@@ -92,6 +92,10 @@ def verify_setup(exe):
                     stop = [exe, 'studio', 'stop', data['instance'], binding]
                     status = [exe, 'studio', 'status', data['instance'], binding]
                     assert json.loads(run(*status, environment=session)) == dict(status='running',boot_id=reply['boot_id'])
+                    run('git', 'remote', 'add', 'origin', 'https://example.invalid/drift.git')
+                    assert not run(*status, ok=False, environment=session)
+                    run(*stop, reply['boot_id'], ok=False, environment=session)
+                    run('git', 'remote', 'remove', 'origin')
                     run(*restore, ok=False, environment=session)
                     run(*stop, 'f'*24, ok=False, environment=session)
                     run(*stop[:4], '0'*64, reply['boot_id'], ok=False, environment=session)
@@ -112,7 +116,7 @@ def verify_setup(exe):
                 occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 occupied.bind(('127.0.0.1', int(data['address'].split(':')[1])))
                 occupied.listen()
-                run(*status, ok=False, environment=session)
+                assert json.loads(run(*status, ok=False, environment=session)) == {'status':'offline'}
                 run(*restore, ok=False, environment=session)
                 assert not select.select([occupied], [], [], 0)[0]
             with subprocess.Popen(restore, cwd=repo, env=session, stdout=subprocess.PIPE) as restarted:
@@ -130,7 +134,7 @@ def verify_setup(exe):
                 finally:
                     if restarted.poll() is None: restarted.terminate()
                     restarted.wait(timeout=10)
-            run(*status, ok=False, environment=session)
+            assert json.loads(run(*status, ok=False, environment=session)) == {'status':'offline'}
             with subprocess.Popen(restore, cwd=repo, env=session, stdout=subprocess.PIPE) as recovered:
                 try:
                     assert select.select([recovered.stdout], [], [], 12)[0]
