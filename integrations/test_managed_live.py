@@ -10,12 +10,24 @@ import unittest
 from unittest.mock import patch
 
 import managed_live as live
+import model_chain_orca as orca
 
 
 SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_orca_observes_slow_planning_without_resubmission(self):
+        rows = iter([dict(id="one", state="running"), dict(id="one", state="ready")])
+        def inspect(*args):
+            self.assertEqual(args, ("inspect", "one"))
+            return next(rows)
+        with patch.object(orca.time, "monotonic", side_effect=[0, 1, 68]), patch.object(orca.time, "sleep"):
+            self.assertEqual(orca.observe_delivery(inspect, "one")["state"], "ready")
+        with patch.object(orca.time, "monotonic", side_effect=[0, 230]):
+            with self.assertRaises(TimeoutError):
+                orca.observe_delivery(inspect, "one")
+
     def test_generated_harness_watchdog(self):
         # Run the actual script sent to the transient service with a fake Runtime.
         argv = ["managed_live.py", "--host", "demo", "--release", "abcdef1",
