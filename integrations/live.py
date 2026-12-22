@@ -22,6 +22,7 @@ GOAL = (
     "Each task must include its complete function spec, write only its own file once using write. "
     "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
 )
+ACCEPTANCE = "All verify.py checks pass, only two requested files change."
 VERIFY = """from intervals import normalize
 from serialize import serialize
 assert normalize([])==[] and serialize([])==''
@@ -236,7 +237,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                     "--protected",
                     "verify.py",
                     "--acceptance",
-                    "All verify.py checks pass, only two requested files change.",
+                    ACCEPTANCE,
                     GOAL
                     + (
                         " Also implement additional requirements if reported in verify.py failure output."

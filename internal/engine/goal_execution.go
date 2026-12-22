@@ -27,6 +27,24 @@ func (r *Run) stopGoal(reason string) {
 	r.Reason = reason
 }
 
+func (r *Run) minimumRepairAttempts(kind string) int {
+	if r.Goal.Endpoint == "report" {
+		return 1
+	}
+	workers, integration := 1, 1
+	if r.Request.Commander == "manual" {
+		if kind != "worker" {
+			workers = len(r.Request.Tasks)
+		}
+		return workers + integration
+	}
+	plan, review := 1, 1
+	if kind == "worker" {
+		plan = 0
+	}
+	return plan + workers + integration + review
+}
+
 // Keep all failed attempts for audit. Only a superseded, known failure can
 // be retried automatically. Unknown effects retain their original identity.
 func (r *Run) repairGoal(x *Attempt) {
@@ -36,7 +54,7 @@ func (r *Run) repairGoal(x *Attempt) {
 		reason = x.Result.Text
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
-	action := g.RepairAction(key, x.Kind)
+	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind))
 	r.recordRepair(x, class, key, action)
 	switch action {
 	case "stop_no_progress":
