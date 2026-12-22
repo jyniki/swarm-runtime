@@ -2,6 +2,7 @@ package engine
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
@@ -11,7 +12,11 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 	r := snap.Run
 	attempts := []object{}
 	for _, a := range r.Attempts {
-		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}
+		routes := slices.Clone(a.Result.Routes)
+		for i := range routes {
+			routes[i].Request, routes[i].Response = "", ""
+		}
+		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": routes}
 		// Only expose the checked candidate, never a pending publication or a local path.
 		if a.Kind == "worker" && a.Node != "local" && a.Status == "done" && a.Result.Passed &&
 			a.Result.GitRef == candidateRef(r, a) && hashRE.MatchString(a.Result.Commit) {
@@ -19,7 +24,16 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 		}
 		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": result})
 	}
-	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	view := object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	if r.State == "blocked" {
+		for _, a := range r.Attempts {
+			if a.Status == "failed" && a.Epoch == r.Epoch && a.Revision == r.Revision && r.Reason == a.Task+": "+a.Error && r.latest(a.Task) == a {
+				view["blocking_attempt"] = a.ID
+				break
+			}
+		}
+	}
+	return view
 }
 func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	principal := grants[0]

@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,11 +66,36 @@ func reserve(ctx context.Context, id string, max, count int) error {
 }
 
 type Relay struct {
+	admission   sync.Mutex
 	mu          sync.Mutex
 	firstSend   time.Time
 	rows        []Route
 	addr, token string
 	srv         *http.Server
+}
+
+func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, int) {
+	p.admission.Lock()
+	defer p.admission.Unlock()
+	p.mu.Lock()
+	index := len(p.rows)
+	blocked := index > 0 && (p.rows[index-1].Status != http.StatusOK || p.rows[index-1].Failure != "")
+	p.mu.Unlock()
+	if blocked {
+		return -1, http.StatusConflict
+	}
+	// Reserve both classification and generation before any upstream I/O.
+	// Without an explicit classifier receipt, conservatively retain both.
+	if reserve(ctx, id, max, 2) != nil {
+		return -1, http.StatusForbidden
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rows = append(p.rows, row)
+	if p.firstSend.IsZero() {
+		p.firstSend = time.Now()
+	}
+	return index, 0
 }
 
 func (p *Relay) close() { p.srv.Close() }
@@ -167,29 +190,23 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		// Reserve both classification and generation before any upstream I/O.
-		// Without an explicit classifier receipt, conservatively retain both.
-		if e = reserve(ctx, r.ID, c.MaxRequests, 2); e != nil {
-			http.Error(w, "budget exhausted", 403)
+		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
+		index, status := p.admit(ctx, r.ID, c.MaxRequests, row)
+		if status == http.StatusConflict {
+			http.Error(w, "previous generation unresolved or failed", status)
 			return
 		}
-		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
+		if status != 0 {
+			http.Error(w, "budget exhausted", status)
+			return
+		}
 		// A client can finish its turn on [DONE] before the upstream sends
 		// EOF. Publish metadata before forwarding the corresponding bytes.
-		p.mu.Lock()
-		index := len(p.rows)
-		p.rows = append(p.rows, row)
-		p.mu.Unlock()
 		publish := func() {
 			p.mu.Lock()
 			p.rows[index] = row
 			p.mu.Unlock()
 		}
-		p.mu.Lock()
-		if p.firstSend.IsZero() {
-			p.firstSend = time.Now()
-		}
-		p.mu.Unlock()
 		res, e := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: group, Payload: body, Session: a.ID, Accept: q.Header.Get("Accept")})
 		if e != nil {
 			row.Failure = "gateway unavailable"
@@ -209,9 +226,6 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 				return
 			}
 		}
-		if res.StatusCode != http.StatusOK {
-			row.Failure = "gateway rejected"
-		}
 		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
 		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
 		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
@@ -221,59 +235,19 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			http.Error(w, row.Failure, 502)
 			return
 		}
-		publish()
-		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
-		w.WriteHeader(res.StatusCode)
-		if res.StatusCode != 200 {
+		if res.StatusCode != http.StatusOK {
+			row.Failure = rejectedFailure(res.Body)
+			publish()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(res.StatusCode)
 			io.WriteString(w, `{"error":{"message":"Magpie rejected the request; check gateway health and route"}}`)
 			return
 		}
-		rd := bufio.NewReader(res.Body)
-		for {
-			line, err := rd.ReadBytes('\n')
-			if len(line) > 0 {
-				type response struct {
-					ID, Model string
-					Usage     struct {
-						Tokens int `json:"total_tokens"`
-					}
-				}
-				var o struct {
-					response
-					Response *response
-				}
-				if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &o) == nil {
-					if o.Response != nil {
-						o.response = *o.Response
-					}
-					before := row
-					if o.ID != "" {
-						row.Response = o.ID
-					}
-					if o.Model != "" && o.Model != group {
-						row.Served = o.Model
-						if !sameModel(model, o.Model) {
-							row.Failure = "unexpected upstream model"
-							publish()
-							return
-						}
-					}
-					if o.Usage.Tokens > 0 {
-						row.Tokens = o.Usage.Tokens
-					}
-					if row != before {
-						publish()
-					}
-				}
-				if _, e = w.Write(line); e != nil {
-					return
-				}
-				w.(http.Flusher).Flush()
-			}
-			if err != nil {
-				return
-			}
-		}
+		row.Failure = "response_truncated"
+		publish()
+		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
+		w.WriteHeader(res.StatusCode)
+		relayResponse(w, res, &row, model, publish)
 	})}
 	go p.srv.Serve(l)
 	return p, nil

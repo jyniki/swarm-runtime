@@ -17,6 +17,22 @@ SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_incomplete_stream_is_not_offline_delivery(self):
+        policy = dict(policy_fingerprint="p", controller=dict(group="gc", expected_model="o/c"),
+                      worker=dict(group="gw", expected_model="d/w"))
+        kinds = ["plan", "worker", "worker", "integration", "review"]
+        calls = []
+        for i in (1, 2, 3, 5):
+            role = "worker" if kinds[i-1] == "worker" else "controller"
+            model = policy[role]["expected_model"]
+            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p",
+                              requested_model=policy[role]["group"], sent_model=model, served_model=model[-1]))
+        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k) for k in kinds],
+                      evidence=dict(schema="swarm/4", run_id="r", calls=calls))
+        self.assertTrue(live.routes_verified(report))
+        calls[0]["failure"] = "response_incomplete"
+        self.assertFalse(live.routes_verified(report))
+
     def test_orca_observes_slow_planning_without_resubmission(self):
         rows = iter([dict(id="one", state="running"), dict(id="one", state="ready")])
         def inspect(*args):

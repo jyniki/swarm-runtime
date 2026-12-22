@@ -135,6 +135,7 @@ def service(exe, root, client, *, repair=False, question=False):
 
 
 def verify_evidence(row, report):
+    assert report["calls"] and all(c.get("http_status") == 200 and not c.get("failure") for c in report["calls"])
     assert report.get("schema") == "swarm/4" and report["run_id"] == row["id"]
     assert report["goal_id"] == row["goal"]["id"] and report["goal_revision"] == row["goal"]["revision"]
     assert report["state"] == row["state"] and report["revision"] == row["revision"]

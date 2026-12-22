@@ -370,6 +370,7 @@ def routes_verified(report):
         and all(
             c["kind"] == expected[c["attempt_index"]]
             and c["http_status"] == 200
+            and not c.get("failure")
             and c["policy_fingerprint"] == policy["policy_fingerprint"]
             and c["sent_model"] == policy[c["kind"]]["expected_model"]
             and c["served_model"] == c["sent_model"].split("/")[-1]

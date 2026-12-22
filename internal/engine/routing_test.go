@@ -108,7 +108,9 @@ func TestRoleRelay(t *testing.T) {
 		}
 		w.Header().Set("X-Magpie-Classifier-Effort", "high")
 		w.Header().Set("X-Magpie-Sent-Effort", "medium")
-		fmt.Fprintln(w, `data: {"type":"response.completed","response":{"id":"resp","model":"gpt-6.3-astra","usage":{"total_tokens":9}}}`)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"type":"response.completed","response":{"id":"resp","status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}],"model":"gpt-6.3-astra","usage":{"total_tokens":9}}}`)
+		fmt.Fprintln(w)
 	}))
 	defer srv.Close()
 	c.Magpie = srv.URL + "/v1"
@@ -133,7 +135,7 @@ func TestRoleRelay(t *testing.T) {
 		t.Fatal("budget bypass")
 	}
 	rows := p.snapshot()
-	if len(rows) != 2 || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "medium" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" {
+	if len(rows) != 2 || verifyRoutes(rows, routing.ControllerModel) != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "medium" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" {
 		t.Fatal(rows)
 	}
 }

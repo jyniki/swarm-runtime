@@ -63,6 +63,7 @@ def evaluate(record, window, pin):
     assert report['revision'] == report['goal_revision'] == 1
     assert re.fullmatch('[a-f0-9]{64}', report['delivery_hash'])
     calls = report['calls']
+    assert all(c.get('http_status') == 200 and not c.get('failure') for c in calls)
     assert 4 <= len(calls) <= 16 and {c['attempt_index'] for c in calls} == {1,2,3,5}
     return run, len(calls)
 

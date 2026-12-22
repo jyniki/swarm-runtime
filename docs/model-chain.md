@@ -4,6 +4,14 @@
 
 `swarmctl route-check` 对照本机 Magpie CLI 的版本、模型组和分类器清单，以及所配 loopback `/v1/models` 的组、模型与可用档位。`route_available=true` 仅表示这些声明通过检查；CLI 版本不等于服务版本，不能证明上游账号、余额、判档效果或模型在线。状态为 `missing group` 或 `unverified binding` 时，模型任务在创建 Run 前即拒绝；已启动的 Run 在每个模型尝试开始前核对原策略指纹。纯固定动作的手动测试不请求模型。预检只支持同节点同一配置下的 CLI 和服务，不证明独立隧道与本机配置相同。无法核对时不要放行该节点。
 
+## 模型请求与失败判定
+
+HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.completed`、完成状态、同一响应标识和非空文本。Worker 的 Chat Completions 须有响应标识，且 `stop` 对应有效文本，`tool_calls` 对应具名工具调用。正常工具轮次可继续；只有 `[DONE]`、空结果、截断、显式失败、模型或标识冲突都不能证明成功。单个 SSE 帧与普通 JSON 的上限均为 16 MiB。
+
+同一回合已有未确认或失败的请求时，中继拒绝重复生成（409），不重复计数。`quota_exhausted` 表示上游明确报告额度耗尽，`rate_limited` 表示限流；单独的 429、零用量或进程退出码不能区分二者。`response_truncated` 表示未收到可验证的终态，先核销原请求，不自动重放。`response_empty`、`response_incomplete`、`response_invalid`、`response_failed` 分别表示空输出、未完成、回执无效和明确失败。
+
+工作台按快照 `blocking_attempt` 关联当前修订、当前代次的失败尝试；不从历史尝试推断阻塞原因。`result.routes[]` 的 `status` 为上游 HTTP 状态（0 表示未收到），`failure` 为失败分类，不提供原始请求或响应标识。`swarmctl evidence` 中对应字段为 `http_status` 和 `failure`。真实模型验收要求每次 HTTP 200、无失败分类，另核对模型、策略指纹、交付哈希与检查结果。
+
 ## 复验
 
 在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。

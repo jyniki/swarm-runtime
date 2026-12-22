@@ -27,7 +27,8 @@ class GateTests(unittest.TestCase):
         for change in [dict(schema=2), dict(schema='swarm/3'), dict(goal_revision=2), dict(base='c'*40), dict(delivery_hash='a'*64)]:
             with self.assertRaises(AssertionError):
                 verify_live(row, dict(evidence, **change), policy)
-        for change in [dict(node='local'), dict(served_model='c'), dict(policy_fingerprint='old')]:
+        for change in [dict(node='local'), dict(served_model='c'), dict(policy_fingerprint='old'),
+                       dict(failure='response_truncated')]:
             bad = deepcopy(evidence)
             bad['calls'][1].update(change)
             with self.assertRaises(AssertionError):
@@ -45,7 +46,7 @@ class GateTests(unittest.TestCase):
     def test_reject_drift_independent_of_price(self):
         tools = dict(jcode='j', magpie='m', git='g')
         pin = dict(policy='p', mac='m', linux='l', baseline='b'*40, tools=tools, local_tools=tools)
-        calls = [dict(attempt_index=i, reported_usd=.01) for i in (1,2,3,5)]
+        calls = [dict(attempt_index=i, reported_usd=.01, http_status=200) for i in (1,2,3,5)]
         live = dict(run='x', workers=2, integrations=1, nodes=['local','peer'], parallel=True,
                     ref_removed=True, original_clean=True, checks_replayed=True, delivery_sha256='d'*64,
                     evidence=dict(schema='swarm/4', run_id='x', revision=1, goal_revision=1, goal_id='g', base='b'*40,
@@ -54,6 +55,11 @@ class GateTests(unittest.TestCase):
                     remote_sha256='l', policy='p', baseline_sha='b'*40, entry='cli', receipts=1,
                     remote_fixed_actions=0, delivery=dict(live=live))
         self.assertEqual(evaluate(data, 0, pin), ('x', 4))
+        for fault in [dict(http_status=429), dict(failure='response_failed')]:
+            bad = deepcopy(data)
+            bad['delivery']['live']['evidence']['calls'][0].update(fault)
+            with self.assertRaises(AssertionError):
+                evaluate(bad, 0, pin)
         for change in [dict(remote_sha256='other'), dict(receipts=2), dict(remote_cleanup=False)]:
             with self.assertRaises(AssertionError):
                 evaluate(dict(data, **change), 0, pin)

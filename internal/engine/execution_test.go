@@ -100,7 +100,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case <-ctx.Done():
@@ -129,7 +129,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 		}
 	}
 	rows := p.snapshot()
-	if len(rows) != 1 || rows[0].Tokens != 42 || rows[0].Served != "deepseek-flash" || rows[0].Status != 200 {
+	if len(rows) != 1 || rows[0].Failure != "" || rows[0].Tokens != 42 || rows[0].Served != "deepseek-flash" || rows[0].Status != 200 {
 		t.Fatal("delayed EOF lost gateway evidence", rows)
 	}
 }
