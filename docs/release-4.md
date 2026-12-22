@@ -1,6 +1,6 @@
 # Swarm Runtime 4.0.0-alpha.1 当前发布记录
 
-更新：2026-12-21｜当前提交：`f89b70a875326d51c4fda144a244611612ae7c7f`
+更新：2026-12-21｜当前提交：`d57201a02424400db7b1df689398bbfbd47c3cdf`
 
 这是当前 `swarm/4` 的权威状态记录。`docs/archive/acceptance-v2.md`、`docs/archive/evaluation.md` 和 `docs/archive/evidence.json` 中的历史样本仅用于历史追溯，不能作为当前版本的兼容性、远端版本或真实模型通过证据。
 
