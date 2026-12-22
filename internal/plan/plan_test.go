@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestTaskLimitIncludesReadOnlyTasks(t *testing.T) {
+	tasks := []Task{{ID: "write", Goal: "write", Write: []string{"out"}}, {ID: "read", Goal: "inspect"}}
+	if err := Validate(tasks, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(nil, 2); err == nil || !strings.Contains(err.Error(), "empty plan") {
+		t.Fatalf("expected an empty plan diagnostic, got %v", err)
+	}
+	if err := Validate(tasks, 1); err == nil || !strings.Contains(err.Error(), "2 tasks exceed max_tasks=1") {
+		t.Fatalf("expected the rejected count and limit, got %v", err)
+	}
+}
+
 func TestCandidateDecision(t *testing.T) {
 	tasks := []Task{
 		{ID: "a", Goal: "first", Candidate: "parser"},

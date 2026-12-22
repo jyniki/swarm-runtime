@@ -155,6 +155,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             entry if entry in ("studio", "multica", "orca") else None,
             repair=repair, question=question,
         ) as (ctl, run, env, policy):
+            task_limit = json.loads((root / "state/config.json").read_text())["max_tasks"]
             client_ok = True
 
             def submit(fn, *args, **kw):
@@ -278,6 +279,15 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 "counts": counts,
                 "verified": row["goal"]["verified"],
                 "attempts": [(a["kind"], a["status"]) for a in attempts],
+                "plans": [
+                    {
+                        "revision": a["revision"],
+                        "status": a["status"],
+                        "max_tasks": task_limit,
+                        "task_count": len(a["result"].get("plan", [])) if a["result"].get("passed") else None,
+                    }
+                    for a in attempts if a["kind"] == "plan"
+                ],
                 "evidence": evidence,
                 "source_clean": not run("git", "status", "--porcelain"),
             }
