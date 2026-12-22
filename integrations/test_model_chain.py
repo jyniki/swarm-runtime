@@ -15,6 +15,7 @@ from pathlib import Path
 
 from benchmark import command, env_for, service
 from route_fixture import MODELS
+from live import verify_evidence
 
 WORK = {
     "intervals": """def normalize(data):
@@ -250,6 +251,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     )
     assert hashlib.sha256(patch.encode()).hexdigest() == run["goal"]["delivery_hash"]
     report = ctl("evidence", rid)
+    verify_evidence(run, report)
     assert report["configured_checks_passed"] and len(report["calls"]) == 6
     for row in report["calls"]:
         assert row["policy_fingerprint"] == check["routing"]["policy_fingerprint"]

@@ -136,6 +136,8 @@ def exercise(exe, expected, demo_instance, save, duration=DAY, period=PERIOD):
             check()
             assert cli("events", rid) == events + tail
             evidence = cli("evidence", rid)
+            assert evidence["schema"] == "swarm/4" and evidence["run_id"] == rid
+            assert evidence["delivery_hash"] == done["goal"]["delivery_hash"]
             assert evidence["configured_checks_passed"] and evidence["calls"] == []
             assert not run("git", "status", "--porcelain").stdout
             delivery = Path(done["delivery"]).resolve(strict=True)

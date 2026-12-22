@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from fixture import binary
-from live import GOAL, VERIFY
+from live import GOAL, VERIFY, verify_evidence
 
 # Run identical source on each host. The origin is an offline identity label only.
 # Only the peer publishes, exclusively into its own temporary bare repository.
@@ -136,7 +136,7 @@ def verify_live(row, report, policy):
     attempts = row["attempts"]
     assert sorted(a["kind"] for a in attempts) == ["integration", "plan", "review", "worker", "worker"]
     assert all(a["status"] == "done" and not a.get("reused_from") for a in attempts)
-    assert report["run_id"] == row["id"] and report["configured_checks_passed"]
+    verify_evidence(row, report)
     assert row["goal"]["verified"] and row["revision"] == 1
     expected = {
         i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
@@ -297,7 +297,6 @@ assert not hub('for-each-ref')
             a["ended"] for a in workers
         )
         verify_live(row, report, cli("route-check")["routing"])
-        calls = report["calls"]
         assert all(a["result"].get("routes") for a in workers)
         work = Path(row["delivery"])
         assert (work / "verify.py").read_text() == VERIFY
@@ -316,7 +315,7 @@ assert not hub('for-each-ref')
             checks_replayed=True,
             nodes=[a["node"] for a in workers],
             attempts=evidence["observed"]["attempts"],
-            calls=calls,
+            evidence=report,
         )
     return result
 

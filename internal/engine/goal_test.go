@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,17 @@ func TestGoalDeliveryAndSeparateAcceptance(t *testing.T) {
 	if !g.Verified || g.Accepted || g.Autonomy != "L3" || g.AttemptsUsed != 3 || g.Repairs != 0 || len(g.Decisions) != 0 || len(g.Evidence) != 1 || g.Evidence[0].Hash != g.DeliveryHash || g.Evidence[0].Run != r.ID || g.Evidence[0].Base != r.Request.Base {
 		t.Fatal("goal did not produce a single verified delivery", g)
 	}
+	var report map[string]any
+	must(t, json.Unmarshal(jsonBytes(evidenceFor(r)), &report))
+	if report["schema"] != Protocol || report["goal_id"] != g.ID || report["goal_revision"] != float64(g.Revision) || report["base"] != r.Request.Base || report["delivery_hash"] != g.DeliveryHash {
+		t.Fatal("unbound delivery evidence", report)
+	}
+	g.DeliveryHash = digest([]byte("drift"))
+	must(t, json.Unmarshal(jsonBytes(evidenceFor(r)), &report))
+	if report["delivery_hash"] != "" {
+		t.Fatal("unverified delivery exported", report)
+	}
+	g.DeliveryHash = g.Evidence[0].Hash
 	if dirty, err := gStatus(c.Projects["sample"]); err != nil || dirty != "" {
 		t.Fatal("source checkout changed", dirty, err)
 	}

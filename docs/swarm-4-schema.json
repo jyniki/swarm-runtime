@@ -4,11 +4,29 @@
   "title": "Swarm Runtime swarm/4 public envelope",
   "oneOf": [
     { "$ref": "#/$defs/health" },
+    { "$ref": "#/$defs/evidence" },
     { "$ref": "#/$defs/error" },
     { "$ref": "#/$defs/receipt" },
     { "$ref": "#/$defs/turnPage" }
   ],
   "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["schema", "run_id", "goal_id", "goal_revision", "revision", "base", "delivery_hash", "state", "configured_checks_passed", "calls"],
+      "properties": {
+        "schema": {"const": "swarm/4"},
+        "run_id": {"type": "string", "minLength": 1},
+        "goal_id": {"type": "string"},
+        "goal_revision": {"type": "integer", "minimum": 0},
+        "revision": {"type": "integer", "minimum": 0},
+        "base": {"type": "string", "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"},
+        "delivery_hash": {"type": "string", "pattern": "^([a-f0-9]{64})?$"},
+        "state": {"type": "string"},
+        "configured_checks_passed": {"type": "boolean"},
+        "calls": {"type": "array", "items": {"type": "object", "required": ["kind", "node", "turn", "request_index", "attempt_index", "revision", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "target_effort", "sent_effort", "effective_effort", "http_status"]}}
+      },
+      "additionalProperties": false
+    },
     "health": {
       "type": "object",
       "required": ["protocol", "version", "instance", "capabilities", "adapters", "routing_policy", "coordinator"],

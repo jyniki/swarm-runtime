@@ -164,6 +164,7 @@ def finish(root, exe, ready, session):
     )
     if row["state"] != "ready":
         return result
+    verify_evidence(row, evidence)
     assert row["event_cursor"] > session["cursor"]
     assert [x["id"] for x in ctl("list")] == [rid]
     assert len({a["id"] for a in attempts}) == 5
@@ -361,7 +362,8 @@ def routes_verified(report):
         if a["kind"] != "integration"
     }
     return (
-        report["evidence"]["run_id"] == report["run"]
+        report["evidence"].get("schema") == "swarm/4"
+        and report["evidence"]["run_id"] == report["run"]
         and sorted(a["kind"] for a in report["attempts"])
         == ["integration", "plan", "review", "worker", "worker"]
         and {c["attempt_index"] for c in calls} == set(expected)
@@ -439,7 +441,7 @@ def main():
             fixture.git_env, fixture.fixture_env, live.service, wait_for, publish, clock_offset, host_service
         ]
     )
-    source = Path(__file__).read_text()
+    source = inspect.getsource(live.verify_evidence) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (
