@@ -43,7 +43,7 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 1. 收敛错误码、API Schema 和 `doctor` 的正负例。
 2. 将旧版脚本和旧 HTML 继续清理到 `docs/archive/` 或删除，所有当前文档只指向 `release-4.md` 和当前路线图。
-3. 完成 Runtime 发布 workflow、安装说明、Demo 和证据导出。
+3. 在托管 CI 核验发布 workflow、按平台的 CycloneDX 清单、成品摘要与 Demo 证据导出。
 4. 完成 Studio 的前台窗口、中文输入、辅助功能和签名公证验收。
 5. 完成四个入口的独立原生验收与支持矩阵。
 6. 完成 `rt_dev` 当前版本的 Git 安装、常驻服务、恢复和接管验收。

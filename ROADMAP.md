@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-21（上海）｜Runtime 4.0.0-alpha.1 产品化阶段｜[当前发布记录](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
+2026-12-22（上海）｜Runtime 4.0.0-alpha.1 产品化阶段｜[当前发布记录](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。`swarm/4` 正在独立验收，历史证据不计入放行。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
@@ -8,10 +8,10 @@
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/4`、[持久对话、原回执、受限侧问及审查](docs/turns.md)、新实例、项目授权、Goal 单活、请求预算、重规划、审批、证据与同版恢复已接入 Go Engine。|真实模型 CLI、自动修复和侧问、Linux 原生同版远端复验、托管 CI、正式公证和未观测的供应商生效档位。|
-|工作台|Studio、T3、Multica、Orca MCP 各有接入路径；四端可独立选择。|Orca 真实宿主聊天身份和各端正式发布仍需独立原生窗口/宿主放行。|
+|Runtime|`swarm/4`、[持久对话、原回执、受限侧问及审查](docs/turns.md)、新实例、项目授权、Goal 单活、请求预算、重规划、审批、证据与同版恢复已接入 Go Engine。本机真实模型 CLI、失败后重规划、Studio 侧问通过。|Linux 原生同版远端复验、托管 CI、正式公证和未观测的供应商生效档位。|
+|工作台|真实模型通过 Studio 桥、T3 临时 ACP、Multica 隔离服务；Orca MCP 用模拟身份复测通过。|Orca 真实宿主聊天身份和各端正式发布仍需独立原生窗口/宿主放行。|
 |Studio|同级 `swarm-studio` 独立 Git、SwiftUI、macOS 打包脚本与恢复测试。|正式分发、公证和中文输入/VoiceOver/减少动效的前台全量回归；V2 HTML 仅供设计追溯。|
-|容量与节点|Git 候选传递、只读节点和回执核销有本地测试。|同版双机 Git 交付、客户端断开期间完整交付、混合 CLI 实测、LayerFS、远端常驻和接管均需独立复验。|
+|容量与节点|Git 候选传递、只读节点和回执核销有本地测试；本机 LayerFS 投影与共享专项通过。|同版双机 Git 交付、客户端断开期间完整交付、混合 CLI 实测、并发容量、远端常驻和接管均需独立复验。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
 
