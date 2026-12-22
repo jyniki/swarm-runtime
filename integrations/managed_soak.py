@@ -27,16 +27,18 @@ def fingerprint(exe):
 
 
 def observe(check, save, duration, period=PERIOD, max_gap=MAX_GAP):
-    start = last = time.monotonic()
+    boot = last = time.monotonic()
     wall = time.time()
     peak = count = 0
     while True:
         check()
         now = time.monotonic()
-        elapsed = now - start
         peak = max(peak, now - last)
-        if peak > max_gap or abs(time.time() - wall - elapsed) > 5:
+        if peak > max_gap or abs(time.time() - wall - (now - boot)) > 5:
             raise RuntimeError("monitoring interrupted")
+        if count == 0:
+            first_sample = now
+        elapsed = now - first_sample
         last = now
         count += 1
         save(samples=count, elapsed_seconds=elapsed, peak_gap_seconds=peak)
