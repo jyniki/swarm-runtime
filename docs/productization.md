@@ -2,14 +2,14 @@
 
 Runtime 和 Studio 独立发版。Runtime 当前进入 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议和当前实例。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
-当前 Runtime 候选为 `052ebfedfaae83683f4d93200e0b9be61586f2e4`。它包含模型终态校验、失败回合禁止重发、脱敏工作台快照以及现场和双机验收收紧。候选已推送到 `fix/acp-current` 并创建 [Draft PR #4](https://github.com/jyniki/swarm-runtime/pull/4)，尚未合入公开 `main`。
+当前本地 Runtime 候选为 `ac92007`，Studio 候选为 `70afef6`。本批新增本机 Studio 生命周期协议、macOS 路径别名绑定修复、恢复中心停止/恢复操作和恢复失败进程清理。候选仍在独立分支，未推送、未合入公开 `main`；旧 `052ebfe` 远端记录只能作为历史证据，不能替代当前候选复验。
 
 ## 当前已完成
 
 - Runtime Engine、生命周期、存储、执行分派、工作区和 LayerFS 已拆分。
 - Goal、自主执行、回执、事件、侧问、跨修订审查和 Git Worktree 交付已接入。
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
-- 当前开发树的 `doctor` 与 `route-check` 区分本地配置拒绝、执行工具不足和 Magpie 双组预检失败；HTTP 握手区分协议、实例与授权错误。[连接排查](operations.md#连接排查)与[错误码](error-codes.md)说明客户端如何处理。下述 `052ebfe` 的实测记录不覆盖这些新改动。
+- 当前开发树的 `doctor` 与 `route-check` 区分本地配置拒绝、执行工具不足和 Magpie 双组预检失败；HTTP 握手区分协议、实例与授权错误。[连接排查](operations.md#连接排查)与[错误码](error-codes.md)说明客户端如何处理。当前候选还通过本机 `make acceptance` 与 Studio 生命周期实连；`rt_dev` 旧记录不覆盖本批新增改动。
 - 本版各项结果以[当前记录](release-4.md)及对应构建报告为准。
 - 旧版验收记录和旧 HTML 原型移到 `docs/archive/`，不再作为当前产品入口。
 - `rt_dev` 已完成 Git 固定提交、Linux amd64 原生构建和隔离安装；混合 CLI 10/10、120 秒断线 3/3、300 秒断线 3/3 全部通过。
