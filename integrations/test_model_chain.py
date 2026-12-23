@@ -365,7 +365,8 @@ def configure_gateway(cmd, root, upstream_port):
 
 
 def fault_passed(fault, row):
-    if fault not in GATEWAY_FAULTS or row['state'] != 'blocked' or row['verified'] or row['delivered']:
+    if (fault not in GATEWAY_FAULTS or row['state'] != 'blocked'
+            or row['verified'] is not False or row['delivered'] is not False):
         return False
     calls = row['upstream']
     attempts = [tuple(a) for a in row['attempts']]
@@ -401,9 +402,14 @@ def observe_fault(ctl, cmd, rid, check, server):
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
                calls=[{k: c.get(k) for k in ('kind', 'requested_effort', 'sent_effort', 'target_effort',
                                              'served_model', 'http_status', 'failure')} for c in evidence['calls']])
-    row['passed'] = fault_passed(server.fault, row)
-    print(json.dumps(row), flush=True)
-    return row['passed']
+    return row
+
+
+def gateway_results(exe):
+    for case in GATEWAY_FAULTS:
+        row = exercise(exe, fault=case)
+        row['passed'] = fault_passed(case, row)
+        yield row
 
 
 def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False, fault=None):
@@ -514,8 +520,11 @@ if __name__ == "__main__":
     if not __debug__:
         parser.error("Python assertions required")
     if args.gateway_faults:
-        results = [exercise(args.binary.resolve(strict=True), fault=case) for case in GATEWAY_FAULTS]
-        sys.exit(0 if all(results) else 1)
+        passed = True
+        for row in gateway_results(args.binary.resolve(strict=True)):
+            print(json.dumps(row), flush=True)
+            passed &= row['passed']
+        sys.exit(0 if passed else 1)
     exercise(
         args.binary.resolve(strict=True),
         args.studio_dir.resolve(strict=True) if args.studio_dir else None,

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **稳定性验收变更**：混合与断线批次连接远端前须用本机原生候选通过五项隔离网关故障检查。缺少 Worker 写入次数、节点或连续请求回执均不能计入通过样本。见[复验要求](docs/stability-gate.md)。
+
 - **真实模型验收变更**：独立 Jcode 只开放 `write` 时，使用完整工具事件核对每名 Worker 的写入次数。区间 Demo 不接受没有写入证据的历史样本。新增 `test_model_chain.py --gateway-faults`，分类器失效后仍生成的网关不能通过正式模型验收。见[模型链检查](docs/model-chain.md)。
 
 - **总控决策契约变更**：规划、评审、交接与候选选择要求明确的 `accepted`、`reason`、`tasks`、`selections` 和任务级 `write`、`depends`。不接受缺失、重复、大小写别名、`null` 或非法 UTF-8，不会用最后一个值覆盖审批或写入范围。见[适配契约](docs/adapter-contract.md#总控决策)。

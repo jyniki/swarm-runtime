@@ -8,6 +8,9 @@ import subprocess
 import sys
 import time
 
+from live import verify_routes
+from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_results
+
 ROOT = Path(__file__).resolve().parent
 WINDOWS = {"hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3}
 
@@ -19,7 +22,8 @@ def digest(file):
 def frozen(release):
     info = json.loads((release / 'local-check.json').read_text())
     revision = info['head']
-    if info['preflight_only'] or not re.fullmatch('[0-9a-f]{40}', revision):
+    if (info['preflight_only'] is not False or info['host'] not in ('darwin-arm64', 'linux-amd64')
+            or not re.fullmatch('[0-9a-f]{40}', revision)):
         raise ValueError('requires a pinned release-check candidate')
     for name in ['swarmctl-darwin-arm64', 'swarmctl-linux-amd64']:
         if digest(release / name) != info['sha256'][name]:
@@ -28,9 +32,52 @@ def frozen(release):
         return subprocess.check_output(['git', '-C', ROOT.parent, *args], text=True).strip()
     if git('rev-parse', 'HEAD') != revision or git('status', '--porcelain', '--untracked-files=all'):
         raise ValueError('use a clean checkout at the release revision')
-    return dict(head=revision, mac=info['sha256']['swarmctl-darwin-arm64'],
+    return dict(head=revision, host=info['host'], mac=info['sha256']['swarmctl-darwin-arm64'],
                 linux=info['sha256']['swarmctl-linux-amd64'],
                 scripts={p.name: digest(p) for p in sorted(ROOT.glob('*.py'))})
+
+
+def local_tools():
+    return {k: subprocess.check_output([k, '--version'], text=True, timeout=8).strip().splitlines()[0][:96]
+            for k in ('codex', 'jcode', 'magpie', 'git')}
+
+
+def gateway_failures(rows, version):
+    if tuple(row['fault'] for row in rows) != GATEWAY_FAULTS:
+        return ['fault coverage']
+    seen, failed = set(), []
+    for row in rows:
+        rid = row['run']
+        failures = [c['kind'] for c in row['calls'] if c.get('failure') or c['http_status'] != 200]
+        roles = ['controller', 'worker', 'worker'] if row['fault'] == 'worker_down' else ['controller']
+        if (not rid or rid in seen or row['models'] != 'synthetic' or row['gateway'] != version
+                or [c['kind'] for c in row['calls']] != roles
+                or failures != row['failed'] or not fault_passed(row['fault'], row)):
+            failed.append(row['fault'])
+        seen.add(rid)
+    return failed
+
+
+def check_gateway(release, out, summary, save):
+    pin = summary['candidate']
+    summary['active'] = 'gateway.jsonl'
+    summary['gateway'] = dict(passed=False, completed=0)
+    save()
+    pin['local_tools'] = local_tools()
+    rows = []
+    log = out / summary['active']
+    with log.open('x') as stream:
+        for row in gateway_results(release / ('swarmctl-' + pin['host'])):
+            print(json.dumps(row), file=stream, flush=True)
+            rows.append(row)
+            summary['gateway']['completed'] = len(rows)
+            save()
+    failed = gateway_failures(rows, pin['local_tools']['magpie'])
+    summary['gateway'].update(failed=failed, sha256=digest(log))
+    if failed:
+        raise RuntimeError('gateway checks failed: ' + ', '.join(failed))
+    assert pin['local_tools'] == local_tools() and all(pin[k] == v for k, v in frozen(release).items())
+    summary['gateway']['passed'] = True
 
 
 def evaluate(record, window, pin):
@@ -42,12 +89,14 @@ def evaluate(record, window, pin):
         assert record['first_session']['run'] == record['run'] == record['evidence']['run_id']
         assert record['first_session']['instance'] == record['runtime']['instance']
         assert record['cursor'] > record['first_session']['cursor']
-        assert record['runtime']['policy']['policy_fingerprint'] == pin['policy']
+        assert record['runtime']['policy'] == pin['routing']
         assert record['runtime']['tools'] == pin['tools']
+        attempts, writes = record['attempts'], record['worker_write_calls']
+        assert record['state'] == 'ready' and all(a['node'] == 'local' for a in attempts)
         run, report = record['run'], record['evidence']
         assert report['delivery_hash'] == record['delivery_hash']
     else:
-        assert record['passed'] and record['local_cleanup'] and record['remote_cleanup']
+        assert all(record[k] is True for k in ('passed', 'local_cleanup', 'remote_cleanup'))
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
         assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'magpie', 'git'))
@@ -55,16 +104,29 @@ def evaluate(record, window, pin):
         assert record['entry'] == 'cli' and record['receipts'] == 1 and record['remote_fixed_actions'] == 0
         live = record['delivery']['live']
         assert live['workers'] == 2 and live['integrations'] == 1 and sorted(live['nodes']) == ['local','peer']
-        assert live['parallel'] and live['ref_removed'] and live['original_clean'] and live['checks_replayed']
+        assert all(live[k] is True for k in ('parallel', 'ref_removed', 'original_clean', 'checks_replayed'))
+        attempts = live['attempts']
+        writes = [a.get('jcode_write_calls') for a in attempts if a['kind'] == 'worker']
+        assert [a['node'] for a in attempts if a['kind'] == 'worker'] == live['nodes']
+        assert all(a['node'] == 'local' for a in attempts if a['kind'] != 'worker')
         run, report = live['run'], live['evidence']
         assert report['base'] == pin['baseline'] and report['delivery_hash'] == live['delivery_sha256']
+    assert [a['kind'] for a in attempts] == ['plan', 'worker', 'worker', 'integration', 'review']
+    assert len({a['id'] for a in attempts}) == 5 and all(a['id'] and a['status'] == 'done' for a in attempts)
+    assert len(writes) == 2 and all(type(n) is int and n == 1 for n in writes), 'unverified worker writes'
     assert report.get('schema') == 'swarm/4' and report['run_id'] == run and report['goal_id']
     assert report['state'] == 'ready' and report['configured_checks_passed'] is True
     assert report['revision'] == report['goal_revision'] == 1
     assert re.fullmatch('[a-f0-9]{64}', report['delivery_hash'])
     calls = report['calls']
-    assert all(c.get('http_status') == 200 and not c.get('failure') for c in calls)
-    assert 4 <= len(calls) <= 16 and {c['attempt_index'] for c in calls} == {1,2,3,5}
+    assert 4 <= len(calls) <= 16
+    sequence = {}
+    for c in calls:
+        index = c['attempt_index']
+        assert type(index) is int and type(c['request_index']) is int
+        sequence[index] = sequence.get(index, 0) + 1
+        assert c['request_index'] == sequence[index], 'missing or duplicate generation receipt'
+    verify_routes(attempts, calls, pin['routing'])
     return run, len(calls)
 
 
@@ -82,6 +144,8 @@ def main():
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
     pin = frozen(release)
+    if args.series == 'hybrid' and pin['host'] != 'darwin-arm64':
+        p.error('hybrid requires a native darwin-arm64 candidate')
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     windows = WINDOWS[args.series]
     summary = dict(passed=False, series=args.series, host=args.host, candidate=pin, windows=windows,
@@ -103,17 +167,22 @@ def main():
     node = ['--node-version', args.node_version]
     mac = ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
+        check_gateway(release, out, summary, save)
+        summary['active'] = 'preflight.json'
+        save()
         pre = run('preflight.json', 'managed_live.py', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
-        pin.update(policy=pre['policy']['policy_fingerprint'], tools=pre['tools'])
+        pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
+        assert pin['tools']['magpie'] == pin['routing']['magpie_cli_version'] == pin['local_tools']['magpie']
         if args.series == 'hybrid':
+            summary['active'] = 'fixed.json'
+            save()
             fixed = run('fixed.json', 'dual_node.py', mac, 220)
             assert fixed['passed'] and fixed['policy'] == pin['policy'] and fixed['remote_cleanup']
             pin['baseline'] = fixed['baseline_sha']
-            pin['local_tools'] = {k: subprocess.check_output([k, '--version'], text=True, timeout=8)
-                                  .strip().splitlines()[0][:96] for k in ('codex', 'jcode', 'magpie', 'git')}
         for i, window in enumerate(windows, 1):
             assert all(pin[k] == v for k,v in frozen(release).items())
+            assert pin['local_tools'] == local_tools()
             name = f'{i:02d}.json'
             summary['active'] = name
             save()

@@ -213,7 +213,7 @@ def finish(root, exe, ready, session):
             and not (root / "clock-changed").exists()
         ),
         attempts=[
-            {k: a.get(k) for k in ("kind", "status", "started", "ended", "failure_class", "id")}
+            {k: a.get(k) for k in ("kind", "node", "status", "started", "ended", "failure_class", "id")}
             for a in attempts
         ],
     )
