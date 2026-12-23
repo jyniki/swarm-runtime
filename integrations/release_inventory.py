@@ -29,21 +29,37 @@ def inventory(build, platform, version, sha256):
                 metadata=dict(component=application), components=components)
 
 
+def release_revision(info, revision):
+    if (info['preflight_only'] is not False or info['head'] != revision
+            or not re.fullmatch('[0-9a-f]{40}', revision)
+            or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', info['version'])):
+        raise ValueError('Expected a clean, versioned build at the requested revision')
+
+
 def release_tag(info, tag, revision):
-    if (info['preflight_only'] or tag != 'v' + info['version'] or info['head'] != revision
-            or not re.fullmatch('[0-9a-f]{40}', revision)):
-        raise ValueError('Release tag, version or source revision mismatch')
+    release_revision(info, revision)
+    if tag != 'v' + info['version']:
+        raise ValueError('Release tag and version mismatch')
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('report', type=Path)
-    parser.add_argument('tag')
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--tag')
     args = parser.parse_args()
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', args.tag):
-        parser.error('expected a version tag')
-    rev = subprocess.check_output(['git', 'rev-parse', '--verify', 'refs/tags/' + args.tag + '^{commit}'], text=True)
-    release_tag(json.loads(args.report.read_text()), args.tag, rev.strip())
+    info = json.loads(args.report.read_text())
+    release_revision(info, args.revision)
+
+    def commit(ref):
+        return subprocess.check_output(['git', 'rev-parse', '--verify', ref + '^{commit}'], text=True).strip()
+
+    if commit('HEAD') != args.revision:
+        parser.error('checkout differs from requested revision')
+    if args.tag is not None:
+        release_tag(info, args.tag, args.revision)
+        if commit('refs/tags/' + args.tag) != args.revision:
+            parser.error('tag differs from requested revision')
 
 
 if __name__ == '__main__':

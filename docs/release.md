@@ -28,7 +28,13 @@ Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码�
 
 两份程序均匹配后，检查归档中的程序、别名、权限及 Demo 源码，再用原始归档里的本机程序执行 CLI、授权契约、补丁重放、ACP 会话恢复、MCP 和 Multica 检查。下载目录保持不变。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。重建另一个平台的程序不代表已经在该平台运行过它。
 
-GitHub 发布流程仅接受与程序版本匹配的已有 tag。Ubuntu 构建并运行 Linux 包，macOS Apple Silicon 按同一制品 ID 下载并复验 macOS 包。`local-check.json` 保留构建时的 `cross_compiled_only`，第二台机器的证据在 macOS 作业日志中。两个只读作业均通过后，发布作业重新下载原制品，复核摘要和远端 tag 对象，发布说明列出提交和校验文件摘要。常规 PR 检查、本机复验或 SSH 节点验收均不能代替这两个原生作业。
+### GitHub 双平台预演和发布
+
+在 Actions → Swarm Runtime release → Run workflow 选择包含此工作流的候选分支。手动运行固定到触发时的提交，只执行两个只读验证作业；即使选中 tag 也不发布。核对作业摘要中的提交与 `SHA256SUMS` 摘要，下载同一次运行的 `swarm-release-<attempt>` 制品（保留 7 天）。预演不创建 tag 或 GitHub Release，旧的手动 `tag` 输入已移除。
+
+Ubuntu 构建并运行 Linux 包，macOS Apple Silicon 按同一制品 ID 下载并复验 macOS 包。`local-check.json` 保留构建时的 `cross_compiled_only`，第二台机器的证据在 macOS 作业日志中。常规 PR 检查、本机复验或 SSH 节点验收均不能代替这两个原生作业。
+
+只有推送与程序版本一致的 `v*` tag 才进入正式发布流程。工作流重新构建并验证，不提升预演制品。触发提交、检出、报告和 tag 解析出的提交必须一致。两项验证成功后，发布作业重新下载原制品，复核摘要和远端 tag 对象，发布说明列出提交和校验文件摘要。需重试时在原 tag 的工作流运行中重跑失败作业。
 
 ## 在独立目录试运行
 

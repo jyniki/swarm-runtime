@@ -1,7 +1,10 @@
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from fixture import git_env
 from release_check import digest
 from release_inventory import inventory, release_tag
 from release_verify import check_files, check_inventories
@@ -167,6 +170,45 @@ class InventoryTests(unittest.TestCase):
         self.build['Deps'][0]['Replace'] = dict(Path='/local/replacement')
         with self.assertRaises(ValueError):
             self.create()
+
+    def test_manual_rehearsal_pins_a_clean_commit_without_a_tag(self):
+        tool = Path(__file__).resolve().with_name('release_inventory.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / 'report.json'
+
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', *args],
+                                               cwd=root, env=git_env(), text=True, timeout=10).strip()
+
+            git('init', '-q')
+            git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                'commit', '-qm', 'fixture', '--allow-empty')
+            revision = git('rev-parse', 'HEAD')
+
+            def check(*args, **changes):
+                info = dict(version='4.0.0-alpha.1', head=revision, preflight_only=False)
+                report.write_text(json.dumps({**info, **changes}))
+                return subprocess.run([sys.executable, '-B', tool, report, '--revision', revision, *args],
+                                      cwd=root, env=git_env(), capture_output=True, timeout=10).returncode
+
+            self.assertEqual(check(), 0)
+            self.assertEqual(git('tag'), '')
+            for changes in (dict(head='b'*40), dict(preflight_only=True), dict(preflight_only=None),
+                            dict(version='development')):
+                self.assertNotEqual(check(**changes), 0)
+            tag = 'v4.0.0-alpha.1'
+            self.assertNotEqual(check('--tag', tag), 0)
+            git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid', 'tag', '-a', '-m', 'fixture', tag)
+            self.assertEqual(check('--tag', tag), 0)
+            self.assertNotEqual(check('--tag', tag, version='4.0.0'), 0)
+            git('-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                'commit', '-qm', 'different checkout', '--allow-empty')
+            self.assertNotEqual(check(), 0)
+            self.assertNotEqual(check('--tag', tag), 0)
+            revision = git('rev-parse', 'HEAD')
+            self.assertEqual(check(), 0)
+            self.assertNotEqual(check('--tag', tag), 0)
 
     def test_tag_and_provenance(self):
         info = dict(version='4.0.0-alpha.1', preflight_only=False, head='d'*40)

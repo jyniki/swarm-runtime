@@ -23,7 +23,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 - 提供 macOS arm64、Linux amd64 包和校验文件。
 - 空目录安装、`swarmctl init`、`project add`、`doctor`、Demo 和证据导出独立完成。
 - 连接失败、协议不匹配、实例不匹配、授权不足、项目身份变化、过期操作、未知回执和额度停止有稳定错误码。
-- CI 只接受干净提交，发布 workflow 只从版本 tag 构建。
+- CI 只接受干净提交。手动[预演双平台包](release.md#github-双平台预演和发布)只验证，推送匹配的版本 tag 才发布。
 
 ### Beta：稳定运行和恢复
 
