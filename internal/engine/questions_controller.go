@@ -142,7 +142,10 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 			row.Served = "unknown"
 		}
 	}()
-	if res.StatusCode != 200 || res.Header.Get("X-Magpie-Classifier-Status") == "failed" || verifyRoutes([]Route{row}, routing.ControllerModel) != nil {
+	if classificationFailed(res.Header) {
+		row.Failure = "classification failed"
+	}
+	if verifyRoutes([]Route{row}, routing.ControllerModel) != nil {
 		return result, errQuestionUnknown
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, (256<<10)+1))

@@ -297,9 +297,12 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != routing.ControllerGroup || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
 			t.Error("unexpected inference payload")
 		}
-		if calls.Add(1) > 1 {
+		switch calls.Add(1) {
+		case 2:
 			http.Error(w, "test", 503)
 			return
+		case 3:
+			w.Header().Set("X-Magpie-Classifier-Status", "timeout")
 		}
 		reply(w, 200, object{"id": "fake-id", "model": "gpt-6.3-astra", "status": "completed", "output": []object{{"type": "reasoning"}, {"type": "message", "role": "assistant", "content": []object{{"type": "output_text", "text": `{"answer":"unproven","sources":[]}`}}}}})
 	}))
@@ -316,8 +319,12 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 	if _, err = askController(t.Context(), c, p); !errors.Is(err, errQuestionUnknown) || calls.Load() != 2 {
 		t.Fatal("retried uncertain inference", err)
 	}
+	result, err = askController(t.Context(), c, p)
+	if !errors.Is(err, errQuestionUnknown) || result.Answer != "" || result.Route == nil || result.Route.Failure != "classification failed" {
+		t.Fatalf("classifier timeout produced answer or lost the failure: %+v %v", result, err)
+	}
 	c.DemoSessions = true
-	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 2 {
+	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 {
 		t.Fatal("demo sent inference")
 	}
 }

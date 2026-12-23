@@ -163,7 +163,7 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 		return "ok"
 	}, "--version")
 	read(2, func(v string) string {
-		status.JevConfigured = slices.Contains(strings.Fields(v), routing.Classifier)
+		status.JevConfigured = routing.ClassifierListed(v)
 		if !status.JevConfigured {
 			return "classifier_missing"
 		}

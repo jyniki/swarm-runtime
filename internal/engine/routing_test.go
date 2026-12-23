@@ -22,7 +22,7 @@ func simulatedGateway(t *testing.T, bin string) string {
 	must(t, os.WriteFile(filepath.Join(bin, "magpie"), []byte(`#!/bin/sh
 case "$1" in
  --version) echo 'magpie fixture';;
- provider) echo jevgo/jev-latest;;
+ provider) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
  group)
   case "$2" in
    swarm-controller) model=openai/gpt-6.3-astra;;
@@ -107,6 +107,7 @@ func TestRoleRelay(t *testing.T) {
 			t.Errorf("bad routing: %s %s", q.URL.Path, body)
 		}
 		w.Header().Set("X-Magpie-Classifier-Effort", "high")
+		w.Header().Set("X-Magpie-Classifier-Status", "ok")
 		w.Header().Set("X-Magpie-Sent-Effort", "medium")
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprintln(w, `data: {"type":"response.completed","response":{"id":"resp","status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}],"model":"gpt-6.3-astra","usage":{"total_tokens":9}}}`)
@@ -159,6 +160,7 @@ func TestUnambiguousUsageOnly(t *testing.T) {
 
 func TestRouteAdmissionDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ fault, code string }{
+		{"extra member", "binding_mismatch"}, {"classifier in description", "classifier_missing"},
 		{"wrong", "binding_mismatch"}, {"missing", "missing_group"}, {"cli", "cli_failed"}, {"down", "http_503"}, {"invalid", "invalid_catalog"},
 		{"duplicate levels", "invalid_levels"}, {"empty level", "invalid_levels"}, {"padded level", "invalid_levels"},
 	} {
@@ -167,6 +169,15 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 			bin := t.TempDir()
 			c.Magpie = simulatedGateway(t, bin)
 			switch tc.fault {
+			case "extra member", "classifier in description":
+				path := filepath.Join(bin, "magpie")
+				raw, err := os.ReadFile(path)
+				must(t, err)
+				from, to := "models 1 %s", "models 1 %s openai/other"
+				if tc.fault == "classifier in description" {
+					from, to = "   jevgo/jev-latest", "   jevgo/other  jevgo/jev-latest"
+				}
+				must(t, os.WriteFile(path, []byte(strings.Replace(string(raw), from, to, 1)), 0700))
 			case "cli", "wrong":
 				path := filepath.Join(bin, "magpie")
 				raw, err := os.ReadFile(path)
