@@ -105,6 +105,9 @@ func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error)
 	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.Valid()) {
 		return Result{}, recovery.ErrUnknown
 	}
+	if n := out.Result.JcodeWriteCalls; n != 0 && (n < 0 || job.ModelPolicy == "" || len(job.Task.Write) == 0 || !out.Result.Passed || out.Result.SharedTrace != nil || out.Result.JcodeDiagnostic != nil) {
+		return Result{}, recovery.ErrUnknown
+	}
 	if out.Error != "" {
 		if strings.Contains(out.Error, "publication unconfirmed") {
 			return Result{}, fmt.Errorf("%w: %s", recovery.ErrUnknown, out.Error)

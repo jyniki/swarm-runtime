@@ -31,6 +31,9 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	var diag workers.JcodeDiagnostic
 	if isJcode {
 		defer func() {
+			if err == nil && ret.SharedTrace == nil && len(t.Write) > 0 && c.JcodeTools == "write" {
+				ret.JcodeWriteCalls = diag.WriteCalls()
+			}
 			if err != nil && diag.Stage != "" {
 				ret.Text, ret.Session = "", ""
 				if ret.SharedTrace == nil {

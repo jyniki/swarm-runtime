@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from fixture import binary
-from live import GOAL, VERIFY, verify_evidence, verify_routes
+from live import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
 # Only the peer publishes, exclusively into its own temporary bare repository.
@@ -126,7 +126,7 @@ def attempt_summary(a):
     # No prompt, error text, stderr, patch or model output in the gate report.
     item = {k: a.get(k) for k in ("id", "task", "kind", "node", "status", "failure_class")}
     result = a.get("result") or {}
-    for key in ("git_ref", "commit", "jcode_diagnostic"):
+    for key in ("git_ref", "commit", "jcode_diagnostic", "jcode_write_calls"):
         if key in result:
             item[key] = result[key]
     return item
@@ -136,6 +136,7 @@ def verify_live(row, report, policy):
     attempts = row["attempts"]
     assert sorted(a["kind"] for a in attempts) == ["integration", "plan", "review", "worker", "worker"]
     assert all(a["status"] == "done" and not a.get("reused_from") for a in attempts)
+    verify_demo_writes(a for a in attempts if a["kind"] == "worker")
     verify_evidence(row, report)
     assert row["goal"]["verified"] and row["revision"] == 1
     verify_routes(attempts, report["calls"], policy)

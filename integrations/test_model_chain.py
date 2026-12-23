@@ -15,12 +15,12 @@ from pathlib import Path
 
 from benchmark import command, env_for, service
 from route_fixture import MODELS
-from live import verify_evidence
+from live import VERIFY, verify_evidence
 
 WORK = {
     "intervals": """def normalize(data):
     out = []
-    for a, b in sorted(data):
+    for a, b in sorted(map(tuple, data)):
         if a >= b:
             raise ValueError('empty')
         if out and a <= out[-1][1]:
@@ -33,13 +33,6 @@ WORK = {
     return ','.join(f'{a}:{b}' for a, b in data)
 """,
 }
-CHECK = """from intervals import normalize
-from serialize import serialize
-assert normalize([]) == []
-assert serialize([]) == ''
-assert serialize(normalize([(5, 8), (2, 3), (1, 2), (6, 9)])) == '1:3,5:9'
-print('verified')
-"""
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -248,6 +241,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert len(ctl("list")) == 1
     assert [a["kind"] for a in run["attempts"]] == ["plan", "worker", "worker", "integration", "review"]
     assert all(a["status"] == "done" for a in run["attempts"])
+    assert [a["result"].get("jcode_write_calls") for a in run["attempts"]] == [None, 1, 1, None, None]
     assert not cmd("git", "status", "--porcelain")
     work = Path(run["delivery"])
     assert work.is_relative_to(root / "trees")
@@ -315,6 +309,8 @@ def verify_repair(ctl, cmd, root, rid, calls):
     assert len(reused) == 1 and reused[0]["task"] == "intervals"
     assert reused[0]["reused_from"] == next(a["id"] for a in workers if a["task"] == "intervals")
     assert [a["task"] for a in workers] == ["intervals", "serialize", "serialize"]
+    assert all(a["result"].get("jcode_write_calls") == 1 for a in workers)
+    assert "jcode_write_calls" not in reused[0]["result"]
     assert len(integrations) == 2 and all(a["status"] == "done" for a in integrations)
     assert integrations[0]["check_receipts"] != integrations[1]["check_receipts"]
     assert goal["evidence"][0]["attempt"] == integrations[-1]["id"]
@@ -380,7 +376,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
 
         configure_gateway(cmd, root, server.server_port)
         cmd("git", "init", "-q")
-        (repo / "verify.py").write_text(CHECK)
+        (repo / "verify.py").write_text(VERIFY)
         cmd("git", "add", "verify.py")
         cmd(
             "git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"

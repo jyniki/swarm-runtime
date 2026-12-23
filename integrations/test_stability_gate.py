@@ -1,20 +1,53 @@
 """Exercise negative evidence paths without network or model calls."""
 from copy import deepcopy
 import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from dual_node import attempt_summary, verify_live
-from live import verify_routes
+from live import VERIFY, check_failure, verify_routes
 from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
+    def test_interval_failure_is_named_on_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'verify.py').write_text(VERIFY)
+            (root / 'serialize.py').write_text("def serialize(pairs): return ''")
+            for body in ['return pairs', "if pairs: raise ValueError('private detail')\n    return []"]:
+                (root / 'intervals.py').write_text('def normalize(pairs):\n    ' + body)
+                run = subprocess.run([sys.executable, '-B', 'verify.py'], cwd=root, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout.strip(), 'check failed: single_list_to_tuple')
+                attempt = dict(failure_class='check_failed', result=dict(text='verify: ' + run.stdout))
+                self.assertEqual(check_failure(attempt), 'single_list_to_tuple')
+                attempt['result']['text'] += 'private detail'
+                self.assertEqual(check_failure(attempt), 'unknown')
+
+    def test_reversed_and_empty_are_distinct_failures(self):
+        from test_model_chain import WORK
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'verify.py').write_text(VERIFY)
+            (root / 'serialize.py').write_text(WORK['serialize'])
+            for comparison, expected in [('>', 'reject_empty_tuple'), ('==', 'reject_reversed_tuple')]:
+                (root / 'intervals.py').write_text(WORK['intervals'].replace('>=', comparison))
+                run = subprocess.run([sys.executable, '-B', 'verify.py'], cwd=root, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(check_failure(dict(failure_class='check_failed', result=dict(text='verify: ' + run.stdout))), expected)
+
     def test_model_coverage(self):
         policy = dict(policy_fingerprint='p', controller=dict(group='group/swarm-controller', expected_model='openai/gpt-6.3-astra'),
                       worker=dict(group='group/swarm-worker', expected_model='deepseek/deepseek-flash'))
         attempts = [dict(kind=k, node=n, status='done') for k,n in [
             ('plan','local'), ('worker','peer'), ('worker','local'),
             ('integration','local'), ('review','local')]]
+        for a, name in zip(attempts[1:3], ('intervals.py', 'serialize.py')):
+            a['result'] = dict(files=[name], jcode_write_calls=1)
         row = dict(attempts=attempts, goal=dict(id='g', revision=1, verified=True, delivery_hash='d'*64), request=dict(base='b'*40), revision=1, id='a', state='ready')
         calls = []
         for idx in (1,2,3,5):
@@ -25,6 +58,12 @@ class GateTests(unittest.TestCase):
                               sent_model=expected['expected_model'], served_model=expected['expected_model'].split('/')[-1]))
         evidence = dict(schema='swarm/4', calls=calls, run_id='a', configured_checks_passed=True, state='ready', revision=1, goal_id='g', goal_revision=1, base='b'*40, delivery_hash='d'*64)
         verify_live(row, evidence, policy)
+        for override in [dict(jcode_write_calls=2), dict(jcode_write_calls=None),
+                         dict(jcode_write_calls=True), dict(files=['serialize.py'])]:
+            invalid = deepcopy(row)
+            invalid['attempts'][1]['result'].update(override)
+            with self.assertRaisesRegex(AssertionError, 'write'):
+                verify_live(invalid, evidence, policy)
         verify_routes(attempts, calls, policy)
         with self.assertRaisesRegex(AssertionError, 'coverage'):
             verify_routes(attempts, calls[:-1], policy)

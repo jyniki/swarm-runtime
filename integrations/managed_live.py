@@ -204,6 +204,7 @@ def finish(root, exe, ready, session):
         run=rid,
         state=row["state"],
         evidence=evidence,
+        worker_write_calls=[a["result"].get("jcode_write_calls") for a in attempts if a["kind"] == "worker"],
         observed_ns=observed,
         elapsed_ns=elapsed,
         clock_stable=(
@@ -219,6 +220,7 @@ def finish(root, exe, ready, session):
     if row["state"] != "ready":
         return result
     verify_evidence(row, evidence)
+    verify_demo_writes(a for a in attempts if a["kind"] == "worker")
     assert row["event_cursor"] > session["cursor"]
     assert [x["id"] for x in ctl("list")] == [rid]
     assert len({a["id"] for a in attempts}) == 5
@@ -564,7 +566,7 @@ def main():
             wait_for, publish, clock_offset, host_service
         ]
     )
-    source = inspect.getsource(live.verify_evidence) + "\n" + Path(__file__).read_text()
+    source = inspect.getsource(live.verify_demo_writes) + "\n" + inspect.getsource(live.verify_evidence) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (

@@ -43,7 +43,10 @@ type JcodeDiagnostic struct {
 	ErrorEvents   int    `json:"error_events"`
 	DoneEvents    int    `json:"done_events"`
 	InvalidEvents int    `json:"invalid_events"`
+	writeCalls    int
 }
+
+func (d JcodeDiagnostic) WriteCalls() int { return d.writeCalls }
 
 func (d JcodeDiagnostic) Valid() bool {
 	return slices.Contains([]string{"setup", "preflight", "timeout", "cancelled", "exit", "signal", "process", "route", "missing_done", "candidate"}, d.Stage) &&
@@ -85,23 +88,35 @@ func (d *JcodeDiagnostic) Observe(out []byte, err error) (text, session string) 
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	scanner.Buffer(make([]byte, 8192), 16<<20)
+	stages := map[string]string{}
+	complete := err == nil
+	d.writeCalls = 0
 	for scanner.Scan() {
 		var ev struct {
-			Type, Text string
-			Session    string          `json:"session_id"`
-			Error      json.RawMessage `json:"error"`
+			Type, Text, ID, Name string
+			Session              string          `json:"session_id"`
+			Error                json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &ev) != nil || ev.Type == "" {
 			d.InvalidEvents++
 			continue
 		}
+		if d.DoneEvents != 0 {
+			complete = false
+		}
 		switch ev.Type {
 		case "tool_start":
 			d.ToolStarts++
+			complete = complete && ev.ID != "" && ev.Name == "write" && stages[ev.ID] == ""
+			stages[ev.ID] = ev.Type
 		case "tool_exec":
 			d.ToolCalls++
+			complete = complete && ev.Name == "write" && stages[ev.ID] == "tool_start"
+			stages[ev.ID] = ev.Type
 		case "tool_done":
 			d.ToolResults++
+			complete = complete && ev.Name == "write" && stages[ev.ID] == "tool_exec" && bytes.Equal(ev.Error, []byte("null"))
+			stages[ev.ID] = ev.Type
 			if len(ev.Error) > 0 && !bytes.Equal(ev.Error, []byte("null")) {
 				d.ToolErrors++
 			}
@@ -116,6 +131,9 @@ func (d *JcodeDiagnostic) Observe(out []byte, err error) (text, session string) 
 	}
 	if scanner.Err() != nil {
 		d.InvalidEvents++
+	}
+	if complete && d.DoneEvents == 1 && d.InvalidEvents == 0 && d.ErrorEvents == 0 && d.ToolResults == len(stages) {
+		d.writeCalls = d.ToolResults
 	}
 	return text, session
 }

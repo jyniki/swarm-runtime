@@ -17,34 +17,50 @@ from fixture import binary, fixture_env
 GOAL = (
     "In exactly two parallel, independent Python tasks, one file per task, "
     "accept a list of signed integer pairs (tuples or two-element lists, possibly mixed) in both functions. "
-    "Implement intervals.py: normalize(pairs) sorts half-open intervals, rejects start>=end with ValueError "
-    "and merges overlaps and touching intervals. Always return a list of tuples: [] for empty, [[1,2]] gives [(1,2)], [(2,4),[1,2]] gives [(1,4)]. "
+    "Implement intervals.py: normalize(pairs) requires start < end. Raise ValueError for equal or reversed endpoints "
+    "for both pair types, e.g. (1,1), (3,2), [1,1], [3,2]. Sort and merge overlapping and touching half-open intervals. "
+    "Always return a list of tuples: [] for empty, [[1,2]] gives [(1,2)], [(2,4),[1,2]] gives [(1,4)]. "
     'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
-    "Each task must include its complete function spec, write only its own file once using write. "
-    "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
+    "Each task must include its complete function spec and use write exactly once for its own file. "
+    "No imports or other files. Runtime runs verify.py separately. Review the patch, checks and recorded jcode_write_calls."
 )
 ACCEPTANCE = "All verify.py checks pass, only two requested files change."
-VERIFY = """from intervals import normalize
-from serialize import serialize
-assert normalize([])==[] and serialize([])==''
-assert normalize([[1,2]])==[(1,2)]
-assert normalize([[5,7],[-1,2]])==[(-1,2),(5,7)]
-assert normalize([(2,4),[1,2],[6,8]])==[(1,4),(6,8)]
-assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
-assert serialize([[5,7],(-1,2)])=='5:7,-1:2'
-assert serialize(normalize([(1,2),(-4,-1),(4,9),(3,7)]))=='-4:-1,1:2,3:9'
-for pair in [(3,2),(1,1),[3,2],[1,1]]:
-    try: normalize([pair])
-    except ValueError: pass
-    else: raise AssertionError('invalid interval accepted')
+VERIFY = """try:
+    step = 'imports'
+    from intervals import normalize
+    from serialize import serialize
+    step = 'empty_input'
+    assert normalize([])==[] and serialize([])==''
+    step = 'single_list_to_tuple'
+    assert normalize([[1,2]])==[(1,2)]
+    step = 'sort_disjoint_lists'
+    assert normalize([[5,7],[-1,2]])==[(-1,2),(5,7)]
+    step = 'merge_mixed_pairs'
+    assert normalize([(2,4),[1,2],[6,8]])==[(1,4),(6,8)]
+    step = 'overlap_and_touch'
+    assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
+    step = 'serialize_input_order'
+    assert serialize([[5,7],(-1,2)])=='5:7,-1:2'
+    step = 'serialize_normalized'
+    assert serialize(normalize([(1,2),(-4,-1),(4,9),(3,7)]))=='-4:-1,1:2,3:9'
+    assert serialize(normalize([(5,8),(2,3),(1,2),(6,9)]))=='1:3,5:9'
+    for step, pair in [('reject_reversed_tuple',(3,2)), ('reject_empty_tuple',(1,1)),
+                       ('reject_reversed_list',[3,2]), ('reject_empty_list',[1,1])]:
+        try: normalize([pair])
+        except ValueError: pass
+        else: raise AssertionError('invalid interval accepted')
+except Exception:
+    print('check failed:', step)
+    raise
 print('verified')
 """
 
 
-REPAIR_CHECK = """try:
+REPAIR_FEEDBACK = "Correction required by verify.py: serialize(pairs, separator=',') must accept the optional keyword separator, used instead of comma between pairs. Preserve all other behavior."
+REPAIR_CHECK = f"""try:
     assert serialize([(1,2),(3,4)], separator='|')=='1:2|3:4'
 except (TypeError, AssertionError):
-    print("Correction required by verify.py: serialize(pairs, separator=',') must accept the optional keyword separator, used instead of comma between pairs. Preserve all other behavior.")
+    print({REPAIR_FEEDBACK!r})
     raise
 """
 
@@ -159,6 +175,34 @@ def verify_evidence(row, report):
     assert report["base"] == row["request"]["base"]
     assert report["delivery_hash"] and report["delivery_hash"] == row["goal"]["delivery_hash"]
     assert report["configured_checks_passed"] and row["goal"]["verified"]
+
+
+def verify_demo_writes(workers):
+    files = []
+    for worker in workers:
+        result = worker["result"]
+        count = result.get("jcode_write_calls")
+        assert type(count) is int and count == 1, "expected one confirmed write per worker"
+        assert len(result.get("files") or []) == 1, "each write must produce one file"
+        files.extend(result["files"])
+    assert sorted(files) == ["intervals.py", "serialize.py"], "wrong write targets"
+
+
+def check_failure(attempt):
+    if attempt.get("failure_class") != "check_failed":
+        return None
+    output = attempt["result"].get("text", "").strip()
+    if output == "verify: " + REPAIR_FEEDBACK:
+        return "optional_separator"
+    prefix = "verify: check failed: "
+    label = output.removeprefix(prefix)
+    if output.startswith(prefix) and label in {
+        "imports", "empty_input", "single_list_to_tuple", "sort_disjoint_lists", "merge_mixed_pairs",
+        "overlap_and_touch", "serialize_input_order", "serialize_normalized",
+        "reject_reversed_tuple", "reject_empty_tuple", "reject_reversed_list", "reject_empty_list",
+    }:
+        return label
+    return "unknown"
 
 
 def verify_routes(attempts, calls, policy):
@@ -319,6 +363,11 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 "counts": counts,
                 "verified": row["goal"]["verified"],
                 "attempts": [(a["kind"], a["status"]) for a in attempts],
+                "worker_write_calls": [a["result"].get("jcode_write_calls") for a in workers],
+                "failed_checks": [
+                    {"revision": a["revision"], "check": label}
+                    for a in attempts if (label := check_failure(a)) is not None
+                ],
                 "plans": [
                     {
                         "revision": a["revision"],
@@ -336,6 +385,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             )
             print(row["state"], counts, summary["attempts"], flush=True)
             if row["state"] != "ready":
+                print("Failed checks:", summary["failed_checks"], flush=True)
                 print(
                     "Failure detail:",
                     [
@@ -373,6 +423,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 assert counts == [1, 2, 1] and len(attempts) == 5
             for revision in range(1, row["revision"] + 1):
                 batch = [a for a in workers if a["revision"] == revision]
+                verify_demo_writes(batch)
                 assert len(batch) == 2 and max(a["started"] for a in batch) < min(
                     a["ended"] for a in batch
                 )

@@ -55,6 +55,10 @@ Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试
 
 前四条可指定 `--bin`，Multica 使用 `SWARM_TEST_BIN`。Orca 为模拟宿主身份，Studio 使用原生连接层。生产宿主未接入。`python3 -B integrations/test_model_chain.py --repair` 单独验证合成上游评审拒绝、自动修复和不变任务复用。
 
+区间 Demo 在每个修订中要求两个 Worker 各调用一次 `write`，分别产出 `intervals.py` 和 `serialize.py`。独立 Jcode 仅开放 `write` 时，Runtime 按调用 ID 核对 `tool_start → tool_exec → tool_done` 顺序、工具名和明确的空错误值。进程成功且候选通过后，管理端 `inspect` 与总控快照中的 `attempts[].result.jcode_write_calls` 仅保存完整的成功调用数。它不是文件系统写操作次数。缺失表示未知；事件不完整、重复 ID、工具报错、共享执行和复用结果都不能提供新的写入证明。不能用生成请求数或 Worker 自述补齐。
+
+本机真实验收的 `evidence.json` 外层按成功 Worker 的尝试顺序列出 `worker_write_calls`。`failed_checks` 记录失败修订和固定检查名，例如 `single_list_to_tuple`。无法识别的输出只记 `unknown`。有检查名不代表交付成功，仍要核对检查回执、评审、路由和补丁摘要。
+
 `python3 -B integrations/live.py --execute --entry repair --output /new/repair` 为独立的真实模型返工专项（另计费，9 次执行尝试、28 个推理请求预算）。可信检查多验证一个可选分隔符参数。首次缺失时输出明确约束；只有重规划的总控收到集成缺口，各 Worker 仅执行自己的修订任务。要求同一 Run、4 次成功 Worker、两次集成、一次返工，且第 2 次修订通过验证。若首轮直接满足要求，不计为返工测试通过。
 
 ### 预检诊断与冷启动复验

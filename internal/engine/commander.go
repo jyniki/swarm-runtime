@@ -45,7 +45,7 @@ func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, er
 		op = fmt.Sprintf(`Return a topologically valid plan for this goal. If accepted, return 1 to %d Worker tasks in total, including read-only tasks. Runtime handles integration, configured checks and final review separately. If the goal cannot be safely met within the limit, set accepted=false, explain why and return no tasks.
 Use independent tasks when safe. Only Jcode actions, node auto. Include relevant requirements from the goal and context in each task, never raw attachments or secrets. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Do not modify files yourself.`, c.MaxTasks)
 	case "review":
-		op = "Review the actual integrated patch, verification evidence, constraints and goal. Accept only if all acceptance criteria were met. Return an empty tasks array."
+		op = "Review the actual integrated patch, verification evidence, constraints and goal. For write-only Jcode attempts, result.jcode_write_calls counts completed write tool calls; missing means unknown. Use these counts rather than worker prose or model request counts to check write-once requirements. Reused outputs reference the original attempt. Accept only if all acceptance criteria were met. Return an empty tasks array."
 	case "handoff":
 		op = "Check if the new commander can resume using the following handoff and preserve the goal, limits and permissions. Do not change the plan. Set accepted true only if it can."
 	case "selection":
