@@ -108,9 +108,13 @@ def smoke(root, host, version):
     trial = root/'quickstart'
     summary = json.loads(run(sys.executable, '-B', adapter_dir/'quickstart.py',
                              '--bin', bin_dir/'swarmctl', '--output', trial))
-    run('git', '-C', trial, 'apply', 'delivery.patch')
-    if summary['counts'] != [1, 2, 1] or run(sys.executable, '-B', trial/'verify.py') != '3 checks passed':
+    if (summary['counts'] != [1, 2, 1] or
+            run(sys.executable, '-B', adapter_dir/'quickstart.py', '--verify', trial) != '3 checks passed'):
         raise ValueError('Packaged CLI Demo failed replay')
+    run('git', '-C', trial, 'init', '-q')
+    run('git', '-C', trial, 'apply', '--index', 'delivery.patch')
+    if run(sys.executable, '-B', trial/'verify.py') != '3 checks passed':
+        raise ValueError('Independent Git replay failed')
     launcher = run(sys.executable, '-B', adapter_dir/'orca/install_demo.py',
                    '--root', root/'pilot', '--bin', bin_dir/'swarmctl')
     request = dict(jsonrpc='2.0', id=1, method='tools/call',

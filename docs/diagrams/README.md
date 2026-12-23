@@ -6,11 +6,18 @@ README 展示的架构图和执行流程图使用 Mermaid 源文件生成，导�
 
 - [`swarm-architecture.mmd`](swarm-architecture.mmd)
 - [`swarm-execution-flow.mmd`](swarm-execution-flow.mmd)
+- 英文版：[架构](swarm-architecture.en.mmd) · [目标流程](swarm-execution-flow.en.mmd)
 
 重新生成 SVG 和 PNG：
 
 ```sh
 mkdir -p docs/diagrams/rendered
+mmdc -i docs/diagrams/swarm-architecture.en.mmd \
+  -o docs/diagrams/rendered/swarm-architecture.en.svg \
+  -b white -t neutral -w 1600 -H 980
+mmdc -i docs/diagrams/swarm-execution-flow.en.mmd \
+  -o docs/diagrams/rendered/swarm-execution-flow.en.svg \
+  -b white -t neutral -w 1500 -H 1200
 mmdc -i docs/diagrams/swarm-architecture.mmd \
   -o docs/diagrams/rendered/swarm-architecture.svg \
   -b white -t neutral -w 1600 -H 980

@@ -434,8 +434,10 @@ def check_client(exe, control):
 def check_quickstart(exe, script):
     with tempfile.TemporaryDirectory(prefix='swarm-quickstart-') as tmp:
         root = Path(tmp).resolve()
-        out = root / 'my result'
+        out = root / '交付 my result'
         env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root / 'existing'))
+        subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+        env.update(GIT_DIR=str(root / '.git'), GIT_WORK_TREE=tmp, GIT_INDEX_FILE=str(root / 'outer-index'), TMPDIR=tmp)
         command = [sys.executable, '-B', script, '--bin', exe, '--output', out]
         result = json.loads(subprocess.check_output(command, cwd=root, env=env, text=True))
         assert result['models'] == 'synthetic' and result['counts'] == [1, 2, 1]
@@ -447,9 +449,39 @@ def check_quickstart(exe, script):
         before = snapshot(out)
         retry = subprocess.run(command, cwd=root, env=env, capture_output=True)
         assert retry.returncode != 0 and snapshot(out) == before and not (root / 'existing').exists()
-        subprocess.run(['git', 'apply', 'delivery.patch'], cwd=out, env=env, check=True)
-        assert subprocess.check_output([sys.executable, '-B', 'verify.py'], cwd=out, env=env).strip() == b'3 checks passed'
-        print('PASS: CLI quickstart, isolated export, no overwrite, patch replay without models')
+        verify = [sys.executable, '-B', script, '--verify', out]
+        original = snapshot(root)
+        for _ in range(2):
+            assert subprocess.check_output(verify, cwd=root, env=env, timeout=15).strip() == b'3 checks passed'
+            assert snapshot(root) == original
+
+        def reject():
+            before = snapshot(root)
+            failed = subprocess.run(verify, cwd=root, env=env, capture_output=True, timeout=15)
+            assert failed.returncode != 0 and b'Traceback' not in failed.stderr and not failed.stdout
+            assert snapshot(root) == before
+
+        evidence = out / 'evidence.json'
+        original_report = evidence.read_bytes()
+        for change in [dict(schema='swarm/3'), dict(calls=None), dict(configured_checks_passed=1),
+                       dict(goal_revision=True), dict(revision=2), dict(state='waiting'), dict(goal_id=''),
+                       dict(base='missing'), dict(delivery_hash='0'*64), dict(unexpected=True)]:
+            evidence.write_text(json.dumps({**report, **change}))
+            reject()
+        evidence.write_bytes(b'{"calls":[{}],'+original_report[1:])
+        reject()
+        evidence.write_bytes(original_report)
+        checker = out / 'verify.py'
+        original_check = checker.read_bytes()
+        checker.write_text("print('3 checks passed')")
+        reject()
+        checker.write_bytes(original_check)
+        patch = out / 'delivery.patch'
+        changed = patch.read_bytes().replace(b'+    return result', b'+    return list(result)')
+        patch.write_bytes(changed)
+        evidence.write_text(json.dumps({**report, 'delivery_hash': hashlib.sha256(changed).hexdigest()}))
+        reject()
+        print('PASS: CLI quickstart, nested Git isolation, repeatable offline replay and altered evidence rejection')
 
 
 def check_cli(exe):

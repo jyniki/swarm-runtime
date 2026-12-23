@@ -41,11 +41,12 @@ tar -xzf swarm-native-demo.tar.gz -C "$trial"
 "$trial/swarm-runtime/bin/swarmctl" version
 python3 -B "$trial/swarm-native-demo/integrations/quickstart.py" \
   --bin "$trial/swarm-runtime/bin/swarmctl" --output "$trial/result"
-git -C "$trial/result" apply delivery.patch
-python3 -B "$trial/result/verify.py"
+python3 -B "$trial/swarm-native-demo/integrations/quickstart.py" --verify "$trial/result"
 ```
 
 CLI Demo 使用合成任务，不请求模型。应得到 `[1, 2, 1]` 和 `3 checks passed`。`result/evidence.json` 中的 `delivery_hash` 是 `delivery.patch` 的 SHA-256。输出路径已存在时直接拒绝，服务及私有状态在退出时清理。
+
+最后一行可以单独重复运行，只需同批次 Demo 包、Python 和 Git。`--verify` 检查当前合成证据、补丁摘要和检查脚本，在独立临时 Git 索引中重放并逐字节比对两个预期文件，再执行随包的三项检查。它不启动 Runtime，也不会在 `result` 中生成代码。此检查不验证来源签名或真实模型的交付。
 
 需要另试 Orca 时，再执行：
 

@@ -1,0 +1,42 @@
+---
+config:
+  theme: base
+  themeVariables:
+    background: '#ffffff'
+    primaryColor: '#f8fafc'
+    primaryTextColor: '#0f172a'
+    primaryBorderColor: '#64748b'
+    lineColor: '#64748b'
+    secondaryColor: '#eef2ff'
+    tertiaryColor: '#ecfdf5'
+    fontFamily: 'Arial, Helvetica, sans-serif'
+    fontSize: '16px'
+---
+flowchart TD
+    A[Submit a goal] --> B[Resolve project and Git baseline]
+    B --> C{Protocol, grant, routes<br/>and checks valid?}
+    C -- No --> X[Report diagnostics<br/>No dispatch]
+    C -- Yes --> D[Create goal and run<br/>Pin revision and grant]
+    D --> E[Codex investigates and plans]
+    E --> F[Jcode runs scoped tasks in parallel]
+    F --> G[Integrate in a Git worktree]
+    G --> H[Run registered checks and verify evidence]
+    H --> I{Goal Judge}
+    I -- Pass --> J[Deliver worktree and patch hash]
+    I -- Repair allowed --> K[Revise and replan]
+    K --> F
+    I -- Decision needed --> L[Decision Inbox<br/>Pause affected tasks only]
+    L --> M{User decision}
+    M -- Approve --> G
+    M -- Reject --> K
+    I -- Uncertain or out of budget --> N[blocked<br/>Preserve state for review]
+    J --> O[Inspect receipt, evidence and diff]
+
+    classDef input fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
+    classDef control fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
+    classDef success fill:#ecfdf5,stroke:#059669,stroke-width:1.5px,color:#064e3b
+    classDef blocked fill:#fff7ed,stroke:#ea580c,stroke-width:1.5px,color:#7c2d12
+    class A,B input
+    class C,D,E,F,G,H,I,K,L,M control
+    class J,O success
+    class X,N blocked
