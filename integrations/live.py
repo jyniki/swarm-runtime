@@ -16,8 +16,9 @@ from fixture import binary, fixture_env
 
 GOAL = (
     "In exactly two parallel, independent Python tasks, one file per task, "
-    "implement intervals.py: normalize(pairs) sorts half-open signed integer intervals, rejects start>=end "
-    "with ValueError (both (1,1) and (3,2) are invalid; require strictly positive length) and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. "
+    "accept a list of signed integer pairs (tuples or two-element lists, possibly mixed) in both functions. "
+    "Implement intervals.py: normalize(pairs) sorts half-open intervals, rejects start>=end with ValueError "
+    "and merges overlaps and touching intervals. Always return a list of tuples: [] for empty, [[1,2]] gives [(1,2)], [(2,4),[1,2]] gives [(1,4)]. "
     'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
     "Each task must include its complete function spec, write only its own file once using write. "
     "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
@@ -26,9 +27,13 @@ ACCEPTANCE = "All verify.py checks pass, only two requested files change."
 VERIFY = """from intervals import normalize
 from serialize import serialize
 assert normalize([])==[] and serialize([])==''
+assert normalize([[1,2]])==[(1,2)]
+assert normalize([[5,7],[-1,2]])==[(-1,2),(5,7)]
+assert normalize([(2,4),[1,2],[6,8]])==[(1,4),(6,8)]
 assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
+assert serialize([[5,7],(-1,2)])=='5:7,-1:2'
 assert serialize(normalize([(1,2),(-4,-1),(4,9),(3,7)]))=='-4:-1,1:2,3:9'
-for pair in [(3,2),(1,1)]:
+for pair in [(3,2),(1,1),[3,2],[1,1]]:
     try: normalize([pair])
     except ValueError: pass
     else: raise AssertionError('invalid interval accepted')

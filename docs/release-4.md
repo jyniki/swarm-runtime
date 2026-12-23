@@ -54,3 +54,5 @@ python3 -B integrations/live.py --execute --entry cli --bin /path/to/swarmctl --
 ```
 
 真实模型命令必须使用新的输出目录和自建 Demo。先核验成品 SHA、协议、模型策略和原检出状态，再执行入口验收。`preflight_only=true` 只算预检；交叉编译不能作为原生平台验证。
+
+区间 Demo 的两个函数都接受元组和双元素列表混合输入。`normalize([[1,2]])` 必须得到 `[(1,2)]`，即使不发生合并也要返回元组；`serialize([[5,7],(-1,2)])` 必须按原顺序得到 `5:7,-1:2`。复查样本时要对照当次的 `verify.py`。集成检查通过但最终评审拒绝的 Run 仍算失败，不能用重跑覆盖。
