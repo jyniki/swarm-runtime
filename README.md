@@ -65,7 +65,7 @@ python3 -B "$trial/result/verify.py"
 
 `go install ./cmd/swarmctl` 仅安装 `swarmctl`，请将 `GOBIN`（默认 `$(go env GOPATH)/bin`）加入 PATH。`make build` 和本地候选压缩包还提供 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。
 
-源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
+源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 
 ```sh
 python3 -B integrations/studio_demo.py --bin bin/swarmctl

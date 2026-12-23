@@ -13,14 +13,16 @@
 
 ## 复验同一批成品
 
-源码维护者可在另一台原生主机复验下载的整套文件。使用与构建相同的干净 Git 提交、Go 工具链、Git 和 Python 3.11+；将九个文件放在检出目录之外，`CHECKSUMS` 取自可信构建记录中 `SHA256SUMS` 文件本身的 SHA-256。不要用待检查目录自行生成的值代替独立的摘要。核对来源后，在源码根目录执行：
+源码维护者可在另一台原生主机复验下载的整套文件。使用可信的同一 Git 提交、相同补丁版本的 Go 工具链、Make、Git 和 Python 3.11+。先在干净的源码根目录用 `go mod download` 准备模块缓存。将九个文件放在检出目录之外，`CHECKSUMS` 取自可信构建记录中 `SHA256SUMS` 文件本身的 SHA-256。不要用待检查目录自行生成的值代替独立的摘要。核对来源后，在源码根目录执行：
 
 ```sh
 python3 -B integrations/release_verify.py /path/to/release \
   --checksums-sha256 "$CHECKSUMS" --host darwin-arm64 --source /path/to/swarm-runtime
 ```
 
-Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码快照、完整文件集合与两份 CycloneDX 清单，核对归档中的程序、别名、权限及 Demo 源码，然后在临时目录执行本机包的 CLI、授权契约、补丁重放、MCP 和 Multica 检查。它不重编译，也不会改动原始下载。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。
+Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码快照、完整文件集合与两份 CycloneDX 清单，在临时源码树离线校验模块并重建两个平台的程序。任一程序与下载件摘要不一致时，检查在运行下载件前停止。遇到 `Rebuilt ... differs` 时核对 `local-check.json` 的工具链、源码提交和构建参数，不要重写清单。
+
+两份程序均匹配后，检查归档中的程序、别名、权限及 Demo 源码，再用原始归档里的本机程序执行 CLI、授权契约、补丁重放、MCP 和 Multica 检查。下载目录保持不变。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。重建另一个平台的程序不代表已经在该平台运行过它。
 
 GitHub 发布流程仅接受与程序版本匹配的已有 tag。Ubuntu 构建并运行 Linux 包，macOS Apple Silicon 按同一制品 ID 下载并复验 macOS 包。`local-check.json` 保留构建时的 `cross_compiled_only`，第二台机器的证据在 macOS 作业日志中。两个只读作业均通过后，发布作业重新下载原制品，复核摘要和远端 tag 对象，发布说明列出提交和校验文件摘要。常规 PR 检查、本机复验或 SSH 节点验收均不能代替这两个原生作业。
 

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 from release_assets import ALIASES, DEMO, smoke, unpack
-from release_check import TARGETS, digest, snapshot
+from release_check import TARGETS, build_env, digest, snapshot
 from release_inventory import inventory
 
 
@@ -44,8 +44,19 @@ def check_inventories(folder, info, read_build):
             raise ValueError(f'Inventory does not describe {name}')
 
 
+def verify_rebuild(src, hashes, go):
+    env = build_env()
+    subprocess.run([go, 'mod', 'verify'], cwd=src, env=env, check=True)
+    subprocess.run(['make', 'linux', 'darwin', 'GO='+go], cwd=src, env=env, check=True)
+    for target in TARGETS:
+        name = 'swarmctl-'+target
+        if digest(src/'bin'/name) != hashes[name]:
+            raise ValueError(f'Rebuilt {name} differs from the release; check source and Go toolchain')
+
+
 def verify(folder, pin, host, go, source_repo):
-    actual = '-'.join(subprocess.check_output([go, 'env', 'GOHOSTOS', 'GOHOSTARCH'], text=True).splitlines())
+    env = build_env()
+    actual = '-'.join(subprocess.check_output([go, 'env', 'GOHOSTOS', 'GOHOSTARCH'], env=env, text=True).splitlines())
     if actual != host:
         raise ValueError(f'Expected {host}, running on {actual}')
     with tempfile.TemporaryDirectory(prefix='swarm-native-check-') as tmp:
@@ -54,9 +65,10 @@ def verify(folder, pin, host, go, source_repo):
         info = check_files(folder, source, pin)
 
         def read_build(path):
-            return json.loads(subprocess.check_output([go, 'version', '-m', '-json', path]))
+            return json.loads(subprocess.check_output([go, 'version', '-m', '-json', path], env=env))
 
         check_inventories(folder, info, read_build)
+        verify_rebuild(root/'src', info['sha256'], go)
         members = {}
         for target in TARGETS:
             name = f'swarm-runtime-{target}.tar.gz'

@@ -89,7 +89,12 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/swarm-release
-      - name: Verify release on Apple Silicon
+      - name: Cache verified dependencies for the offline rebuild
+        run: |
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+      - name: Reproduce both commands and verify the original release on Apple Silicon
         env:
           CHECKSUMS: ${{ needs.build.outputs.checksums }}
         run: |
