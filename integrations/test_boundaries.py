@@ -1,9 +1,14 @@
 """Check the Go production import graph, excluding test-only fault injection."""
 import subprocess
 import sys
+from pathlib import Path
 
 
 def check(go):
+    roadmap = Path(__file__).resolve().parents[1] / 'docs' / 'studio-roadmap.md'
+    text = roadmap.read_text()
+    if '0.10.0-alpha.5' not in text or '0.10.0-alpha.1' in text:
+        raise SystemExit('Studio roadmap does not identify the current paired candidate')
     def output(*args):
         return subprocess.check_output([go, *args], text=True).strip()
 
