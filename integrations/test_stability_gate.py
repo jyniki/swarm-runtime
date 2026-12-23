@@ -4,13 +4,14 @@ import json
 import unittest
 
 from dual_node import attempt_summary, verify_live
+from live import verify_routes
 from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
     def test_model_coverage(self):
-        policy = dict(policy_fingerprint='p', controller=dict(group='gc', expected_model='o/c'),
-                      worker=dict(group='gw', expected_model='d/w'))
+        policy = dict(policy_fingerprint='p', controller=dict(group='group/swarm-controller', expected_model='openai/gpt-6.3-astra'),
+                      worker=dict(group='group/swarm-worker', expected_model='deepseek/deepseek-flash'))
         attempts = [dict(kind=k, node=n, status='done') for k,n in [
             ('plan','local'), ('worker','peer'), ('worker','local'),
             ('integration','local'), ('review','local')]]
@@ -21,9 +22,24 @@ class GateTests(unittest.TestCase):
             expected = policy[role]
             calls.append(dict(attempt_index=idx, node=attempts[idx-1]['node'], kind=role,
                               http_status=200, policy_fingerprint='p', requested_model=expected['group'],
-                              sent_model=expected['expected_model'], served_model=expected['expected_model'][-1]))
+                              sent_model=expected['expected_model'], served_model=expected['expected_model'].split('/')[-1]))
         evidence = dict(schema='swarm/4', calls=calls, run_id='a', configured_checks_passed=True, state='ready', revision=1, goal_id='g', goal_revision=1, base='b'*40, delivery_hash='d'*64)
         verify_live(row, evidence, policy)
+        verify_routes(attempts, calls, policy)
+        with self.assertRaisesRegex(AssertionError, 'coverage'):
+            verify_routes(attempts, calls[:-1], policy)
+        swapped = deepcopy(calls)
+        swapped[0]['served_model'], swapped[1]['served_model'] = calls[1]['served_model'], calls[0]['served_model']
+        with self.assertRaisesRegex(AssertionError, 'served_model'):
+            verify_routes(attempts, swapped, policy)
+        with self.assertRaisesRegex(AssertionError, 'attempt 5.*served_model'):
+            verify_routes(attempts, calls + [dict(calls[-1], served_model='unknown')], policy)
+        drift = deepcopy(policy)
+        drift['controller']['expected_model'] = 'other/alternate'
+        rerouted = [dict(c, sent_model='other/alternate', served_model='alternate')
+                    if c['kind'] == 'controller' else c for c in calls]
+        with self.assertRaisesRegex(AssertionError, 'binding'):
+            verify_routes(attempts, rerouted, drift)
         for change in [dict(schema=2), dict(schema='swarm/3'), dict(goal_revision=2), dict(base='c'*40), dict(delivery_hash='a'*64)]:
             with self.assertRaises(AssertionError):
                 verify_live(row, dict(evidence, **change), policy)

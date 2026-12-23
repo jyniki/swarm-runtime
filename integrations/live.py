@@ -161,6 +161,27 @@ def verify_evidence(row, report):
     assert report["configured_checks_passed"] and row["goal"]["verified"]
 
 
+def verify_routes(attempts, calls, policy):
+    for role, model in (("controller", "openai/gpt-6.3-astra"), ("worker", "deepseek/deepseek-flash")):
+        assert policy[role]["group"] == f"group/swarm-{role}", f"{role}: group binding"
+        assert policy[role]["expected_model"] == model, f"{role}: model binding"
+    expected = {
+        i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
+        for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
+    }
+    assert {c["attempt_index"] for c in calls} == set(expected), "incomplete model attempt coverage"
+    for c in calls:
+        index = c["attempt_index"]
+        role, node = expected[index]
+        label = f"attempt {index} ({role})"
+        assert (c["kind"], c["node"]) == (role, node), f"{label}: attribution"
+        assert c["http_status"] == 200 and not c.get("failure"), f"{label}: request failed"
+        assert c["policy_fingerprint"] == policy["policy_fingerprint"], f"{label}: policy"
+        assert c["requested_model"] == policy[role]["group"], f"{label}: requested_model"
+        assert c["sent_model"] == policy[role]["expected_model"], f"{label}: sent_model"
+        assert c["served_model"] == c["sent_model"].split("/")[-1], f"{label}: unverified served_model"
+
+
 def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
     if question and entry != "studio":
         raise ValueError("question requires isolated Studio")
@@ -380,27 +401,19 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 (destination / file).write_bytes((work / file).read_bytes())
             assert run(sys.executable, "-B", destination / "verify.py") == "verified"
             verify_evidence(row, evidence)
-            calls = evidence["calls"]
-            assert {c["served_model"] for c in calls} == {
-                "gpt-6.3-astra",
-                "deepseek-flash",
-            }
-            assert all(
-                c["http_status"] == 200
-                and c["policy_fingerprint"] == policy["policy_fingerprint"]
-                and c["sent_model"] == policy[c["kind"]]["expected_model"]
-                and c["requested_model"] == policy[c["kind"]]["group"]
-                for c in calls
-            )
             summary.update(
                 delivery_hash=sha,
                 checks_replayed=True,
                 parallel=True,
-                verified_routes=True,
+                verified_routes=False,
             )
-            (destination / "evidence.json").write_text(
-                json.dumps(summary, indent=2) + "\n"
-            )
+            try:
+                verify_routes(attempts, evidence["calls"], policy)
+                summary["verified_routes"] = True
+            finally:
+                (destination / "evidence.json").write_text(
+                    json.dumps(summary, indent=2) + "\n"
+                )
             assert client_ok
             print("Verified delivery:", sha)
 

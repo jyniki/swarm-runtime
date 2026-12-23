@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from fixture import binary
-from live import GOAL, VERIFY, verify_evidence
+from live import GOAL, VERIFY, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
 # Only the peer publishes, exclusively into its own temporary bare repository.
@@ -138,19 +138,7 @@ def verify_live(row, report, policy):
     assert all(a["status"] == "done" and not a.get("reused_from") for a in attempts)
     verify_evidence(row, report)
     assert row["goal"]["verified"] and row["revision"] == 1
-    expected = {
-        i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
-        for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
-    }
-    calls = report["calls"]
-    assert {c["attempt_index"] for c in calls} == set(expected)
-    for c in calls:
-        role, node = expected[c["attempt_index"]]
-        assert (c["kind"], c["node"]) == (role, node)
-        assert c["http_status"] == 200 and c["policy_fingerprint"] == policy["policy_fingerprint"]
-        assert c["requested_model"] == policy[role]["group"]
-        assert c["sent_model"] == policy[role]["expected_model"]
-        assert c["served_model"] == c["sent_model"].split("/")[-1]
+    verify_routes(attempts, report["calls"], policy)
 
 
 def check_delivery(cli, git, remote_script, root, sha, live, studio, env, evidence, normal_only):
