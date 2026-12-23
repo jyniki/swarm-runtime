@@ -29,7 +29,7 @@ swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
 | `unavailable` | 无法确认任务状态。先恢复服务或存储连接，再查原聊天，禁止根据错误重新派工。 |
 | `no authorized goal in this chat` | 仅当 Runtime 明确返回当前聊天未绑定时显示；查询到此结束。 |
 
-当前管理接口 `GET /v1/orca/{ref}` 成功返回 `bound` 和 `id`，无绑定时分别为 `false` 和空字符串；存储查询失败返回 HTTP 503。缺少 `bound`、字段矛盾或 Run ID 不一致时，客户端拒绝展示结果。
+当前管理接口 `GET /v1/orca/{ref}` 成功返回 `bound` 和 `id`，无绑定时分别为 `false` 和空字符串；存储查询失败返回 HTTP 503。两个字段必须各出现一次且类型正确。缺失、重复、值为 `null`、大小写不符、额外字段、字段矛盾或 Run ID 不一致时，客户端返回 `contract_mismatch`，不会把不完整的回复解释成空聊天。
 
 ## 本轮增量 · 2026-12-18
 

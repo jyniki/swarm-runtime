@@ -34,3 +34,26 @@ func TestOrcaLookupDoesNotHideStorageFailure(t *testing.T) {
 		t.Fatalf("storage failure should be unavailable, got %v", err)
 	}
 }
+
+func TestOrcaBindingRequiresAnExplicitUnambiguousAnswer(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"bound":false,"id":""}`:          "",
+		`{ "id": "run-1", "bound": true }`: "run-1",
+	} {
+		if id, err := orcaBindingID([]byte(raw)); err != nil || id != want {
+			t.Errorf("binding %q: got %q, %v", raw, id, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"bound":false}`, `{"id":""}`, `{"bound":false,"id":null}`, `{"bound":null,"id":""}`,
+		`{"bound":true,"bound":false,"id":""}`, `{"bound":false,"id":"","id":""}`,
+		`{"bound":false,"ID":""}`, `{"bound":false,"id":"","extra":0}`,
+		`{"bound":false,"id":"run-1"}`, `{"bound":true,"id":""}`, `{"bound":true,"id":"../other"}`,
+		`{"bound":"false","id":""}`, `{"bound":false,"id":0}`, `{"bound":false,"id":""} {}`,
+		`["bound",false,"id",""]`, `null`, `{"bound":false,"id":""`,
+	} {
+		if id, err := orcaBindingID([]byte(raw)); err == nil || id != "" {
+			t.Errorf("accepted ambiguous binding %q as %q", raw, id)
+		}
+	}
+}

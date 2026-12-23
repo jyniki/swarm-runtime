@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,6 +159,38 @@ func orcaReadError(err error) error {
 	return errors.New("unavailable: cannot confirm Runtime status; reconnect before retrying")
 }
 
+func orcaBindingID(data []byte) (string, error) {
+	invalid := errors.New("contract_mismatch: invalid chat binding response")
+	if !json.Valid(data) {
+		return "", invalid
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if first, _ := d.Token(); first != json.Delim('{') {
+		return "", invalid
+	}
+	var bound *bool
+	var id *string
+	for d.More() {
+		key, _ := d.Token()
+		switch key {
+		case "bound":
+			if bound != nil || d.Decode(&bound) != nil || bound == nil {
+				return "", invalid
+			}
+		case "id":
+			if id != nil || d.Decode(&id) != nil || id == nil {
+				return "", invalid
+			}
+		default:
+			return "", invalid
+		}
+	}
+	if bound == nil || id == nil || *bound != (*id != "") || (*bound && !safeID.MatchString(*id)) {
+		return "", invalid
+	}
+	return *id, nil
+}
+
 func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string) ([]byte, error) {
 	if name != "goal_status" && name != "goal_start" || name == "goal_status" && len(args) != 0 || name == "goal_start" && (!o.control || len(args) != 2 || !safeID.MatchString(args["key"]) || strings.TrimSpace(args["goal"]) == "") {
 		return nil, errors.New("invalid or unauthorized goal action")
@@ -186,24 +219,18 @@ func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string)
 		if e != nil {
 			return nil, orcaReadError(e)
 		}
-		var row struct {
-			Bound *bool
-			ID    string
+		id, e := orcaBindingID(data)
+		if e != nil {
+			return nil, e
 		}
-		if decode(data, &row) != nil || row.Bound == nil || *row.Bound != (row.ID != "") {
-			return nil, errors.New("contract_mismatch: invalid chat binding response")
-		}
-		if !*row.Bound {
+		if id == "" {
 			return nil, errors.New("no authorized goal in this chat")
 		}
-		if !safeID.MatchString(row.ID) {
-			return nil, errors.New("contract_mismatch: invalid run identifier")
-		}
-		data, e = conn.admin.Call(ctx, "runs/"+row.ID, nil, "")
+		data, e = conn.admin.Call(ctx, "runs/"+id, nil, "")
 		if e != nil {
 			return nil, orcaReadError(e)
 		}
-		if json.Unmarshal(data, &r) != nil || r.ID != row.ID {
+		if json.Unmarshal(data, &r) != nil || r.ID != id {
 			return nil, errors.New("contract_mismatch: unexpected run response")
 		}
 	}
