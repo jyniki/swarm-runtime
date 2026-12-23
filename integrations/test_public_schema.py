@@ -1,0 +1,86 @@
+"""Check the published Draft 2020-12 envelope against a disposable Runtime."""
+import http.client
+import json
+from pathlib import Path
+import sys
+
+from jsonschema import Draft202012Validator
+
+from fixture import binary
+from quickstart import request
+from studio_demo import demo
+from test_contract import check_diagnostics
+
+
+def check(exe):
+    schema = json.loads((Path(__file__).resolve().parents[1] / 'docs/swarm-4-schema.json').read_text())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    invalid = []
+
+    def reject(name, value):
+        if validator.is_valid(value):
+            invalid.append(name)
+
+    with demo(exe) as (state, _, run):
+        def cli(*args):
+            return json.loads(run(exe, *args).stdout)
+
+        settings = json.loads((state / 'studio.json').read_text())
+        headers = {'Authorization': 'Bearer ' + settings['token'], 'X-Swarm-Protocol': 'swarm/4',
+                   'X-Swarm-Instance': settings['instance']}
+
+        def health(protocol, status):
+            conn = http.client.HTTPConnection(settings['address'], timeout=10)
+            try:
+                conn.request('GET', '/v1/health', headers={**headers, 'X-Swarm-Protocol': protocol})
+                response = conn.getresponse()
+                assert response.status == status
+                return json.loads(response.read())
+            finally:
+                conn.close()
+
+        admin = cli('health')
+        client = health('swarm/4', 200)
+        error = health('swarm/3', 409)
+        payload = state / 'request.json'
+        payload.write_text(json.dumps(request('L3')))
+        rid = cli('submit', payload, '--key', 'schema-demo')['id']
+        assert cli('wait', rid, '20')['state'] == 'ready'
+        receipt = cli('receipt', 'schema-demo')
+        page = cli('turns', rid)
+        evidence = cli('evidence', rid)
+        assert receipt['turn_id'] == page['items'][0]['id']
+        assert evidence['configured_checks_passed'] and not evidence['calls']
+        for value in (admin, client, error, receipt, page, evidence):
+            validator.validate(value)
+        reject('admin/client fields mixed', dict(client, workers=1))
+        reject('running as text', dict(admin, running='true'))
+        reject('health leaking a credential', dict(client, token='sentinel'))
+        reject('wrong protocol', dict(client, protocol='swarm/3'))
+        reject('error leaking context', dict(error, context='sentinel'))
+        reject('empty receipt', dict(receipt, operation_id=''))
+        reject('turn without identity', dict(page, items=[{}]))
+        reject('unexpected turn data', dict(page, items=[dict(page['items'][0], private='sentinel')]))
+        call = dict(kind='worker', node='local', turn=1, request_index=1, attempt_for_task=1,
+                    task_index=1, attempt_index=2, revision=1, attempt_status='done', attempt_ms=None,
+                    policy_fingerprint='a' * 64, requested_model='group/swarm-worker',
+                    sent_model='deepseek/deepseek-flash', served_model='deepseek-flash',
+                    requested_effort='auto', target_effort='unknown', sent_effort='medium',
+                    effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
+        validator.validate(dict(evidence, calls=[call]))
+        for key, bad in [('http_status', '200'), ('request_index', 0), ('effective_effort', None),
+                         ('raw_request_id', 'sentinel'), ('reported_tokens', -1)]:
+            reject(key, dict(evidence, calls=[dict(call, **{key: bad})]))
+        assert len(cli('list')) == 1
+    def diagnostic(report):
+        validator.validate(report)
+        reject('contradictory diagnostic verdict', dict(report, ok=not report['ok']))
+
+    check_diagnostics(exe, validate=diagnostic)
+    assert not invalid, f'Schema accepted: {invalid}'
+    print('PASS: six public envelopes, admin and scoped health, model call redaction and malformed fields')
+
+
+if __name__ == '__main__':
+    check(binary(sys.argv[1] if len(sys.argv) > 1 else None))

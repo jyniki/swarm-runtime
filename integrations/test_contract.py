@@ -103,7 +103,7 @@ def check_install(exe):
     )
 
 
-def check_diagnostics(exe):
+def check_diagnostics(exe, *, validate=None):
     with tempfile.TemporaryDirectory(prefix="swarm-doctor-") as tmp, ExitStack() as stack:
         root = Path(tmp).resolve()
         state = root / "state"
@@ -126,6 +126,8 @@ def check_diagnostics(exe):
             assert b"PRIVATE_SENTINEL" not in result.stdout + result.stderr
             assert (result.returncode == 0) == (code is None), (command, code, result.returncode)
             report = json.loads(result.stdout)
+            if validate is not None:
+                validate(report)
             assert report["ok"] is (code is None) and report.get("code") == code
             assert report["protocol"] == "swarm/4" and report["check"] == command
             assert bool(report.get("error")) == bool(code)

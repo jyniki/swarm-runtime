@@ -34,6 +34,10 @@ git diff --check
 
 涉及协议、安装、发布、授权、恢复或安全边界时，必须说明测试范围和未覆盖的边界。真实模型试验不能替代离线测试，也不能放入默认 CI。
 
+修改公开 JSON 契约时，在安装了 `jsonschema==4.26.0` 的 Python 环境中运行 `make schema-check`。也可在 `make build` 后用 `uv run --no-project --with jsonschema==4.26.0 python -B integrations/test_public_schema.py bin/swarmctl`。此专项复用临时 Git 项目与回环服务，无需模型、账号或 SSH；默认构建与离线发布不安装 Python 依赖。
+
+检查覆盖[六种公开响应结构](docs/swarm-4-schema.json)：健康、诊断、错误、回执、对话页及执行证据。管理员与工作台的健康字段不可混用。模型调用行使用合成字段核验，缺少用量时保留 `null`，未确认的推理强度保留 `unknown`。Schema 校验结构，不代替投递哈希、授权、版本与任务身份的运行时核对。
+
 ## Pull Request
 
 PR 需要说明问题、行为变化、影响模块、验证命令和限制。破坏性变化必须说明当前协议、状态库、配置或 CLI 的影响。不要把 `bin/`、`SWARM_HOME`、SQLite 状态、模型日志或真实项目提交进仓库。

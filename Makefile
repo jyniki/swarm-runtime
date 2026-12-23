@@ -27,7 +27,10 @@ install: build
 	ln -s swarmctl "$(BIN)/swarm-mcp"
 	ln -s swarmctl "$(BIN)/swarm"
 
-.PHONY: acceptance demo-acp release-check
+.PHONY: acceptance demo-acp release-check schema-check
+schema-check: build
+	python3 -B integrations/test_public_schema.py bin/swarmctl
+
 acceptance: verify build
 	python3 -B integrations/test_release_inputs.py
 	GO="$(GO)" python3 -B integrations/test_release_build.py

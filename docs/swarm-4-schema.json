@@ -24,12 +24,44 @@
         "delivery_hash": {"type": "string", "pattern": "^([a-f0-9]{64})?$"},
         "state": {"type": "string"},
         "configured_checks_passed": {"type": "boolean"},
-        "calls": {"type": "array", "items": {"type": "object", "required": ["kind", "node", "turn", "request_index", "attempt_index", "revision", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "target_effort", "sent_effort", "effective_effort", "http_status"]}}
+        "calls": {"type": "array", "items": {"$ref": "#/$defs/call"}}
       },
       "additionalProperties": false
     },
+    "text": {"type": "string", "minLength": 1},
+    "index": {"type": "integer", "minimum": 1},
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "target_effort", "sent_effort", "effective_effort", "http_status", "reported_tokens", "reported_usd"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/text"},
+        "node": {"$ref": "#/$defs/text"},
+        "turn": {"type": "integer", "minimum": 0},
+        "request_index": {"$ref": "#/$defs/index"},
+        "attempt_for_task": {"$ref": "#/$defs/index"},
+        "task_index": {"$ref": "#/$defs/index"},
+        "attempt_index": {"$ref": "#/$defs/index"},
+        "revision": {"type": "integer", "minimum": 0},
+        "attempt_status": {"$ref": "#/$defs/text"},
+        "attempt_ms": {"type": ["integer", "null"], "minimum": 0},
+        "policy_fingerprint": {"type": "string", "pattern": "^(unknown|[a-f0-9]{64})$"},
+        "requested_model": {"$ref": "#/$defs/text"},
+        "sent_model": {"$ref": "#/$defs/text"},
+        "served_model": {"$ref": "#/$defs/text"},
+        "requested_effort": {"$ref": "#/$defs/text"},
+        "target_effort": {"$ref": "#/$defs/text"},
+        "sent_effort": {"$ref": "#/$defs/text"},
+        "effective_effort": {"$ref": "#/$defs/text"},
+        "http_status": {"type": "integer", "minimum": 0, "maximum": 599},
+        "failure": {"$ref": "#/$defs/text"},
+        "reported_tokens": {"type": ["integer", "null"], "minimum": 1},
+        "reported_usd": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
     "health": {
       "type": "object",
+      "unevaluatedProperties": false,
       "required": ["protocol", "version", "instance", "capabilities", "adapters", "routing_policy", "coordinator"],
       "properties": {
         "protocol": {"const": "swarm/4"},
@@ -39,7 +71,7 @@
         "adapters": {"$ref": "#/$defs/adapters"},
         "routing_policy": {"$ref": "#/$defs/routingPolicy"},
         "coordinator": {
-          "type": "object", "required": ["owner", "generation", "boot_id"],
+          "type": "object", "additionalProperties": false, "required": ["owner", "generation", "boot_id"],
           "properties": {
             "owner": {"type": "string", "minLength": 1},
             "generation": {"type": "integer", "minimum": 1},
@@ -48,7 +80,7 @@
         }
       },
       "oneOf": [
-        {"required": ["workers", "running"], "properties": {"capabilities": {"contains": {"const": "admin"}}}},
+        {"required": ["workers", "running"], "properties": {"workers": {"type": "integer", "minimum": 0}, "running": {"type": "boolean"}, "capabilities": {"contains": {"const": "admin"}}}},
         {"required": ["client", "demo"], "properties": {"client": {"enum": ["orca", "studio", "multica"]}, "demo": {"type": "boolean"}, "capabilities": {"not": {"contains": {"const": "admin"}}}}}
       ]
     },
@@ -114,8 +146,8 @@
       "type": "object",
       "required": ["operation_id", "run_id", "goal_id", "applied_revision", "revision", "epoch", "status"],
       "properties": {
-        "operation_id": { "type": "string" },
-        "run_id": { "type": "string" },
+        "operation_id": {"$ref": "#/$defs/text"},
+        "run_id": {"$ref": "#/$defs/text"},
         "goal_id": { "type": "string" },
         "applied_revision": { "type": "integer", "minimum": 0 },
         "revision": { "type": "integer", "minimum": 0 },
@@ -125,13 +157,35 @@
       },
       "additionalProperties": false
     },
+    "turn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "id", "run_id", "goal_id", "goal_revision", "revision", "epoch", "kind", "text", "time", "source"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/index"},
+        "id": {"$ref": "#/$defs/text"},
+        "run_id": {"$ref": "#/$defs/text"},
+        "goal_id": {"$ref": "#/$defs/text"},
+        "goal_revision": {"$ref": "#/$defs/index"},
+        "revision": {"$ref": "#/$defs/index"},
+        "epoch": {"type": "integer", "minimum": 0},
+        "kind": {"$ref": "#/$defs/text"},
+        "text": {"type": "string"},
+        "time": {"$ref": "#/$defs/text"},
+        "source": {"type": "string"},
+        "delivery_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "operation_id": {"$ref": "#/$defs/text"},
+        "parent_id": {"$ref": "#/$defs/text"},
+        "task": {"$ref": "#/$defs/text"}
+      }
+    },
     "turnPage": {
       "type": "object",
       "required": ["through", "next_after", "items"],
       "properties": {
         "through": { "type": "integer", "minimum": 0 },
         "next_after": { "type": "integer", "minimum": 0 },
-        "items": { "type": "array", "items": { "type": "object" } }
+        "items": { "type": "array", "items": {"$ref": "#/$defs/turn"} }
       },
       "additionalProperties": false
     }
