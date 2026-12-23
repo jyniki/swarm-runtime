@@ -102,6 +102,11 @@ func routeModels(ctx context.Context, c Config) (map[string][]string, string) {
 			return nil, "duplicate_entry"
 		}
 		slices.Sort(m.Levels)
+		for i, level := range m.Levels {
+			if level == "" || strings.TrimSpace(level) != level || (i > 0 && m.Levels[i-1] == level) {
+				return nil, "invalid_levels"
+			}
+		}
 		models[m.ID] = m.Levels
 	}
 	return models, "ok"

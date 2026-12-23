@@ -160,6 +160,7 @@ func TestUnambiguousUsageOnly(t *testing.T) {
 func TestRouteAdmissionDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ fault, code string }{
 		{"wrong", "binding_mismatch"}, {"missing", "missing_group"}, {"cli", "cli_failed"}, {"down", "http_503"}, {"invalid", "invalid_catalog"},
+		{"duplicate levels", "invalid_levels"}, {"empty level", "invalid_levels"}, {"padded level", "invalid_levels"},
 	} {
 		t.Run(tc.fault, func(t *testing.T) {
 			c, _ := fixture(t)
@@ -187,6 +188,22 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 						http.Error(w, "PRIVATE_OUTPUT", 503)
 					case "invalid":
 						fmt.Fprint(w, "PRIVATE_OUTPUT")
+					case "duplicate levels", "empty level", "padded level":
+						bad := map[string][]string{
+							"duplicate levels": {"low", "high", "low"},
+							"empty level":      {"low", ""},
+							"padded level":     {"\u3000high", "low"},
+						}[tc.fault]
+						controller, worker := []string{"low", "high"}, bad
+						if tc.fault == "empty level" {
+							controller, worker = worker, controller
+						}
+						json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+							{"id": routing.ControllerGroup, "reasoning_levels": controller},
+							{"id": routing.ControllerModel, "reasoning_levels": controller},
+							{"id": routing.WorkerGroup, "reasoning_levels": worker},
+							{"id": routing.WorkerModel, "reasoning_levels": worker},
+						}})
 					}
 				}))
 				defer srv.Close()

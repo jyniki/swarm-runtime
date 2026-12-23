@@ -76,6 +76,36 @@ def check(exe):
     def diagnostic(report):
         validator.validate(report)
         reject('contradictory diagnostic verdict', dict(report, ok=not report['ok']))
+        reject('unknown diagnostic field', dict(report, private='sentinel'))
+        if report.get('nodes'):
+            optional = [dict(c, required=False) if c['name'] == 'ssh' else c for c in report['checks']]
+            reject('remote without mandatory SSH', dict(report, checks=optional))
+        if report.get('route_available') is False:
+            reject('failed route with fingerprint', dict(report, routing=dict(report['routing'], policy_fingerprint='a'*64)))
+            if len(report['route_checks']) == 1:
+                reject('catalog success without CLI probes', dict(report, route_checks=[dict(report['route_checks'][0], code='ok')]))
+        if report['check'] != 'doctor' or not report['ok']:
+            return
+        reject('missing tool path field', {k: v for k, v in report.items() if k != 'git'})
+        route = report['routing']
+        for key, value in [('classifier_configured', False), ('magpie_cli_version', ''),
+                           ('effort', 'high'), ('stays', 'session'), ('classifier', 'other')]:
+            reject(key, dict(report, routing=dict(route, **{key: value})))
+        for role in ('controller', 'worker'):
+            for key, value in [('group', 'other'), ('expected_model', 'other'), ('status', 'unknown'),
+                               ('reasoning_levels', []), ('reasoning_levels', ['low', 'low']),
+                               ('reasoning_levels', ['high\n']), ('reasoning_levels', ['\u3000high'])]:
+                binding = dict(route[role], **{key: value})
+                reject(f'{role}.{key}={value!r}', dict(report, routing=dict(route, **{role: binding})))
+        probes = report['route_checks']
+        reject('incomplete probes', dict(report, route_checks=probes[:-1]))
+        reject('reordered probes', dict(report, route_checks=probes[::-1]))
+        for key, value in [('elapsed_ms', -1), ('code', 'cli_failed'), ('debug', 'sentinel')]:
+            reject(key, dict(report, route_checks=[*probes[:-1], dict(probes[-1], **{key: value})]))
+        tools = report['checks']
+        reject('missing tool', dict(report, checks=tools[1:]))
+        reject('duplicate tool', dict(report, checks=[*tools[:-1], tools[0]]))
+        reject('mandatory tool absent', dict(report, checks=[dict(name='git', required=True, available=False), *tools[1:]]))
 
     check_diagnostics(exe, validate=diagnostic)
     assert not invalid, f'Schema accepted: {invalid}'
@@ -83,4 +113,6 @@ def check(exe):
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('Python assertions must be enabled')
     check(binary(sys.argv[1] if len(sys.argv) > 1 else None))

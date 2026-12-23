@@ -95,8 +95,97 @@
         "error": { "type": "string", "minLength": 1, "maxLength": 500 }
       }
     },
+    "tool": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "required", "available"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"}, "required": {"type": "boolean"},
+        "available": {"type": "boolean"}, "path": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"available": {"const": true}}},
+      "then": {"required": ["path"]}, "else": {"not": {"required": ["path"]}}
+    },
+    "tools": {
+      "type": "array", "minItems": 10, "maxItems": 10,
+      "items": {"$ref": "#/$defs/tool"},
+      "allOf": [
+        {"contains": {"properties": {"name": {"const": "git"}, "required": {"const": true}}}},
+        {"contains": {"properties": {"name": {"const": "codex"}, "required": {"const": true}}}},
+        {"contains": {"properties": {"name": {"const": "jcode"}, "required": {"const": true}}}},
+        {"contains": {"properties": {"name": {"const": "magpie"}, "required": {"const": true}}}},
+        {"contains": {"properties": {"name": {"const": "layerfs"}}}},
+        {"contains": {"properties": {"name": {"const": "ssh"}}}},
+        {"contains": {"properties": {"name": {"const": "claude"}, "required": {"const": false}}}},
+        {"contains": {"properties": {"name": {"const": "orca"}, "required": {"const": false}}}},
+        {"contains": {"properties": {"name": {"const": "t3"}, "required": {"const": false}}}},
+        {"contains": {"properties": {"name": {"const": "multica"}, "required": {"const": false}}}}
+      ]
+    },
+    "missingTool": {"contains": {"properties": {"required": {"const": true}, "available": {"const": false}}}},
+    "routeProbes": {
+      "type": "array", "minItems": 1, "maxItems": 5,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["stage", "code", "elapsed_ms"],
+        "properties": {
+          "stage": {"$ref": "#/$defs/text"}, "code": {"$ref": "#/$defs/text"},
+          "elapsed_ms": {"type": "integer", "minimum": 0}
+        }
+      },
+      "allOf": [{
+        "prefixItems": [
+          {"properties": {"stage": {"const": "catalog"}}},
+          {"properties": {"stage": {"const": "version"}}},
+          {"properties": {"stage": {"const": "classifier"}}},
+          {"properties": {"stage": {"const": "group/swarm-controller"}}},
+          {"properties": {"stage": {"const": "group/swarm-worker"}}}
+        ]
+      }],
+      "if": {"prefixItems": [{"properties": {"code": {"const": "ok"}}}]},
+      "then": {"minItems": 5}, "else": {"maxItems": 1}
+    },
+    "routeBinding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["group", "expected_model", "reasoning_levels", "status"],
+      "properties": {
+        "group": {"$ref": "#/$defs/text"}, "expected_model": {"$ref": "#/$defs/text"},
+        "reasoning_levels": {
+          "type": ["array", "null"], "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^\\S(?:[\\s\\S]*\\S)?(?![\\s\\S])"}
+        },
+        "status": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"status": {"const": "configured"}}},
+      "then": {"properties": {"reasoning_levels": {"type": "array", "minItems": 1}}}
+    },
+    "routeStatus": {
+      "type": "object", "additionalProperties": false,
+      "required": ["controller", "worker", "classifier", "classifier_configured", "magpie_cli_version", "effort", "stays", "routing"],
+      "properties": {
+        "controller": {
+          "$ref": "#/$defs/routeBinding",
+          "properties": {"group": {"const": "group/swarm-controller"}, "expected_model": {"const": "openai/gpt-6.3-astra"}}
+        },
+        "worker": {
+          "$ref": "#/$defs/routeBinding",
+          "properties": {"group": {"const": "group/swarm-worker"}, "expected_model": {"const": "deepseek/deepseek-flash"}}
+        },
+        "classifier": {"const": "jevgo/jev-latest"}, "classifier_configured": {"type": "boolean"},
+        "magpie_cli_version": {"type": "string"}, "effort": {"const": "auto"},
+        "stays": {"const": "turn"}, "routing": {"const": "order"},
+        "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
+      },
+      "if": {"required": ["policy_fingerprint"]},
+      "then": {
+        "properties": {
+          "magpie_cli_version": {"pattern": "^magpie \\s*\\S"}, "classifier_configured": {"const": true},
+          "controller": {"properties": {"status": {"const": "configured"}}},
+          "worker": {"properties": {"status": {"const": "configured"}}}
+        }
+      }
+    },
     "diagnostic": {
       "type": "object",
+      "unevaluatedProperties": false,
       "required": ["check", "version", "protocol", "ok"],
       "properties": {
         "check": {"enum": ["doctor", "route-check"]},
@@ -113,27 +202,57 @@
           "maxProperties": 6
         },
         {
-          "required": ["checks", "adapters", "routing", "route_checks", "route_available"],
+          "required": [
+            "home", "controller_group", "worker_group", "nodes", "checks", "adapters", "routing", "route_checks", "route_available",
+            "git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"
+          ],
           "properties": {
+            "home": {"$ref": "#/$defs/text"},
+            "controller_group": {"const": "group/swarm-controller"}, "worker_group": {"const": "group/swarm-worker"},
+            "nodes": {
+              "type": ["object", "null"],
+              "additionalProperties": {
+                "type": "object", "additionalProperties": false,
+                "required": ["host", "binary", "projects", "slots"],
+                "properties": {
+                  "host": {"$ref": "#/$defs/text"}, "binary": {"$ref": "#/$defs/text"}, "slots": {"$ref": "#/$defs/index"},
+                  "projects": {"type": ["array", "null"], "items": {"type": "string"}},
+                  "candidate_fetch_remote": {"type": "object", "additionalProperties": {"type": "string"}}
+                }
+              }
+            },
             "adapters": {"$ref": "#/$defs/adapters"},
-            "checks": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["name", "required", "available"]}},
-            "route_checks": {"type": "array", "items": {"type": "object", "required": ["stage", "code", "elapsed_ms"]}},
-            "routing": {"type": "object", "required": ["controller", "worker"]},
+            "checks": {"$ref": "#/$defs/tools"},
+            "route_checks": {"$ref": "#/$defs/routeProbes"},
+            "routing": {"$ref": "#/$defs/routeStatus"},
+            "route_error": {"$ref": "#/$defs/text"},
             "route_available": {"type": "boolean"}
           },
+          "patternProperties": {"^(git|layerfs|codex|claude|jcode|magpie|ssh|orca|t3|multica)$": {"type": "string"}},
           "allOf": [
             {
-              "if": {"properties": {"ok": {"const": true}}},
-              "then": {
+              "if": {"properties": {"nodes": {"type": "object", "minProperties": 1}}},
+              "then": {"properties": {"checks": {"contains": {"properties": {"name": {"const": "ssh"}, "required": {"const": true}}}}}},
+              "else": {"properties": {"checks": {"contains": {"properties": {"name": {"const": "ssh"}, "required": {"const": false}}}}}}
+            },
+            {
+              "if": {
                 "properties": {"route_available": {"const": true}},
+                "not": {"properties": {"check": {"const": "doctor"}, "checks": {"$ref": "#/$defs/missingTool"}}}
+              },
+              "then": {
+                "properties": {"ok": {"const": true}},
                 "not": {"anyOf": [{"required": ["code"]}, {"required": ["error"]}]}
               },
-              "else": {"required": ["code", "error"], "properties": {"code": {"const": "unavailable"}}}
+              "else": {"required": ["code", "error"], "properties": {"ok": {"const": false}, "code": {"const": "unavailable"}}}
             },
             {
               "if": {"properties": {"route_available": {"const": true}}},
               "then": {
-                "properties": {"routing": {"required": ["policy_fingerprint"], "properties": {"policy_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+                "properties": {
+                  "routing": {"required": ["policy_fingerprint"]},
+                  "route_checks": {"items": {"properties": {"code": {"const": "ok"}}}}
+                },
                 "not": {"required": ["route_error"]}
               },
               "else": {"required": ["route_error"], "properties": {"routing": {"not": {"required": ["policy_fingerprint"]}}}}

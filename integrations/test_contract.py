@@ -12,6 +12,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 import route_fixture
 from fixture import binary, fixture_env, git_env
@@ -133,7 +134,21 @@ def check_diagnostics(exe, *, validate=None):
             assert bool(report.get("error")) == bool(code)
             return report
 
-        assert check()["route_available"]
+        baseline = check()["routing"]["policy_fingerprint"]
+        reordered = route_fixture.catalog()
+        reordered["data"][0]["reasoning_levels"].reverse()
+        reordered["data"].append({"id": "unrelated", "reasoning_levels": ["", "low", "low"]})
+        with patch.object(route_fixture, "catalog", return_value=reordered):
+            assert check("route-check")["routing"]["policy_fingerprint"] == baseline
+        malformed = route_fixture.catalog()
+        for entry in malformed["data"]:
+            if entry["id"] in ("group/swarm-worker", route_fixture.MODELS["group/swarm-worker"]):
+                entry["reasoning_levels"] = ["low", "high", "low"]
+        with patch.object(route_fixture, "catalog", return_value=malformed):
+            for command in ("doctor", "route-check"):
+                denied = check(command, "unavailable")
+                assert not denied["route_available"] and "policy_fingerprint" not in denied["routing"]
+                assert [(p["stage"], p["code"]) for p in denied["route_checks"]] == [("catalog", "invalid_levels")]
         (tools / "jcode").unlink()
         (root / "jcode").symlink_to("/usr/bin/false")
         env["PATH"] += os.pathsep + "."
@@ -144,6 +159,11 @@ def check_diagnostics(exe, *, validate=None):
         cfg["workspace"] = "layerfs"
         check(code="unavailable")
         cfg["workspace"] = "git"
+        cfg["nodes"] = {"demo": {"host": "demo", "binary": "/bin/swarmctl", "slots": 1}}
+        remote = check(code="unavailable")
+        assert remote["route_available"] and next(c for c in remote["checks"] if c["name"] == "ssh")["required"]
+        assert check("route-check")["route_available"]
+        cfg["nodes"] = {}
         shim = tools / "magpie"
         shim.write_text(shim.read_text().replace("effort auto", "effort high"))
         for command in ("doctor", "route-check"):
