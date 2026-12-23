@@ -1,8 +1,32 @@
-# Multica Demo · 确认一次用户取消
+# Multica Agent · 独立试用和验收
+
+从 Runtime 源码根目录启动临时 Multica。固定验证不需要 T3、Orca、Studio、模型工具或日常 Multica 账号。它会启动临时 PostgreSQL、回环 API 和独立 daemon，注册 Runtime Profile、创建测试 Agent、指派一个合成 Issue，退出时清理。不会把 Agent 安装进已有工作区。
+
+准备 Python 3.11+、Git、Go（含两个项目的模块缓存）、Multica CLI 0.16.1、PostgreSQL 17，以及干净的 Multica v0.16.1 源码检出 `c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b`。以普通用户执行；`PG_BIN` 指向包含 `initdb` 和 `pg_ctl` 的绝对路径，默认是 `/opt/homebrew/opt/postgresql@17/bin`。
+
+```sh
+make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1
+```
+
+最后一行 JSON 应包含 `provider="multica"`、`models="synthetic"`、`host_tasks=3`、`receipts=1`、`counts=[1,1,1]`、`source_clean=true`。首次指派执行 100 个区间用例并集成；重投复用同一个 Run 和原评论；提及 Agent 会生成宿主任务，但不得再派工。最终 `awaiting_review` 表示等待人工审查。该例不验证真实模型。
+
+## 选择验收范围
+
+在 `make build` 后运行 `python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1`，可另选下表中的**一个**参数。`SWARM_TEST_BIN` 可指定待测程序；`make demo-multica` 始终使用当前源码构建。`lab.py` 只随源码提供，独立 Demo 归档包含 Profile 和取消确认工具。
+
+|参数|用途|额外依赖|
+|---|---|---|
+|无|仅 Multica 固定验证、重投和评论去重|无|
+|`--goal`|仅 Multica 目标交付，核对双 Worker、交付哈希和同标题未授权 Issue 拒绝|Codex、Jcode、Magpie，回环合成上游|
+|`--cancel-goal`|仅 Multica 成员取消，确认规划期间停止且零 Worker|同上|
+|`--interop`|固定验证后轮换三个发起端、显式关联、脱离和跨来源取消检查|T3 Code CLI；Orca 使用 MCP 启动器和模拟身份|
+|`--live-goal NEW_DIR`|真实模型专项，见源码 `docs/model-chain.md`。需要新输出目录和通过网关检查|已授权的真实模型环境|
+
+## 确认一次用户取消
 
 `integrations/multica/confirm_cancel.py` 是一次性本机命令。它只确认**已在 Multica 取消**的测试任务，不发起取消、不启动后台服务。需要由执行取消的成员在独立客户端中紧接 `issue cancel-task` 调用。Multica 0.16.1 在任务取消后会使任务令牌失效；`SIGTERM`、`SIGINT`、接口返回 401 或守护进程退出都不能单独证明用户取消。
 
-## 运行
+### 运行
 
 ```sh
 python3 -B integrations/multica/confirm_cancel.py --help
@@ -48,12 +72,12 @@ python3 -B integrations/multica/cancel_goal.py \
 
 每次 `lab.py` 运行会在临时 HOME 下创建独立的 Multica CLI Profile，并显式指定给测试 daemon。只改 HOME 和 daemon ID 仍会命中默认 Profile 的健康检查，可能在注册前退出。并发复验时可同时运行下方的 `--goal` 和 `--cancel-goal`，各自使用独立服务和工作区，无须停止个人 daemon。
 
-使用已构建的候选 `swarmctl`、本机 Multica、T3、Go、PostgreSQL 17 和干净的 Multica 0.16.1 源码目录：
+单端 Goal 与可选跨端联验各自独立：
 
 ```sh
-python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1
 python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --goal
 python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --cancel-goal
+python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --interop
 ```
 
-该脚本新建临时工作区与合成 Issue。已复验裸 `SIGTERM` 后 Orca 发起的 Run 继续验收，显式成员取消只中止匹配的 Run，错误令牌、未取消任务、错误 Issue、异来源 Run、同来源异 Issue、重复签发和过期均拒绝。联调结束时临时实例与回执一起回收。
+`--interop` 复验裸 `SIGTERM` 后 Orca 发起的 Run 继续验收，显式成员取消只中止匹配的 Run，错误令牌、未取消任务、错误 Issue、异来源 Run、同来源异 Issue、重复签发和过期均拒绝。联调结束时临时实例与回执一起回收。

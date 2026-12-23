@@ -1,20 +1,34 @@
 #!/usr/bin/env python3
-"""Synthetic, loopback-only, ephemeral Multica + T3 acceptance. No external accounts."""
+"""Isolated Multica acceptance. The default runs a fixed check without other workbenches."""
 
+import argparse
 import contextlib, os, tempfile, subprocess, shutil, sys, socket, time, json, secrets, uuid, urllib.request, urllib.error, signal, re
 from pathlib import Path
 
 B = Path(__file__).resolve().parent
 S = B.parents[1]
 sys.path.insert(0, str(B.parent))
-from fixture import git_env
+from fixture import binary, git_env
 
-live_output = Path(sys.argv[3]).resolve() if len(sys.argv)==4 and sys.argv[2]=="--live-goal" else None
-cancel_lab = sys.argv[2:] == ["--cancel-goal"]
-goal_lab = cancel_lab or sys.argv[2:] == ["--goal"] or live_output is not None
-if len(sys.argv) != 2 and not goal_lab:
-    raise SystemExit("Pass an isolated checkout of multica v0.16.1 [--goal | --cancel-goal | --live-goal NEW_DIR]")
-mcroot = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+parser.add_argument('source', type=Path, help='Clean Multica v0.16.1 source checkout')
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--interop', action='store_true', help='Also test T3 Code, the Orca MCP bridge and cross-origin cancellation')
+mode.add_argument('--goal', action='store_true', help='Test a Goal using the synthetic upstream')
+mode.add_argument('--cancel-goal', action='store_true', help='Test member cancellation of a synthetic Goal')
+mode.add_argument('--live-goal', type=Path, metavar='NEW_DIR', help='Use real models after the gateway checks')
+options = parser.parse_args()
+live_output = options.live_goal.resolve() if options.live_goal else None
+cancel_lab = options.cancel_goal
+goal_lab = cancel_lab or options.goal or live_output is not None
+t3 = shutil.which('t3') if options.interop else None
+if options.interop and not t3:
+    parser.error('Install T3 Code or omit --interop for the standalone Multica check')
+if goal_lab:
+    missing = [name for name in ('magpie', 'codex', 'jcode') if not shutil.which(name)]
+    if missing:
+        parser.error('Missing Goal tools: ' + ', '.join(missing) + '; omit the Goal option for the fixed check')
+mcroot = options.source.resolve()
 if (
     subprocess.check_output(
         ["git", "-C", mcroot, "rev-parse", "HEAD"], text=True, env=git_env()
@@ -26,12 +40,13 @@ if subprocess.check_output(
     ["git", "-C", mcroot, "status", "--porcelain"], text=True, env=git_env()
 ).strip():
     raise SystemExit("Use a clean temporary clone")
-if not __debug__:
-    raise SystemExit("Do not disable assertions")
-
 G = Path(os.environ.get("PG_BIN", "/opt/homebrew/opt/postgresql@17/bin"))
-C = Path(os.environ.get("SWARM_TEST_BIN", S / "bin/swarmctl")).resolve()
+C = binary(os.environ.get("SWARM_TEST_BIN"))
 M = shutil.which("multica")
+if not M or not shutil.which('go'):
+    parser.error('Install Multica CLI 0.16.1 and Go before starting the isolated workspace')
+if not G.is_absolute() or not all(os.access(G / tool, os.X_OK) for tool in ('initdb', 'pg_ctl')):
+    parser.error('Set PG_BIN to the absolute PostgreSQL 17 bin directory containing initdb and pg_ctl')
 os.umask(0o077)
 
 
@@ -237,8 +252,9 @@ with (
         swport = port()
         senv = dict(env, SWARM_HOME=str(d / "state"), SWARM_ADDR="127.0.0.1:" + swport)
         repo = d / "demo"
-        shutil.copytree(S / "examples/swarm-demo/app", repo)
-        repo.chmod(0o700)
+        repo.mkdir(mode=0o700)
+        for name in ('intervals.py', 'verify.py'):
+            shutil.copyfile(S / 'examples/swarm-demo/app' / name, repo / name)
 
         def ctlrun(*args):
             return run(ctl, *args, ev=senv, cwd=repo)
@@ -286,18 +302,6 @@ runpy.run_path('verify.py')
         cf.write_text(json.dumps(cfg))
         sp = start("swarm.log", ctl, "serve", ev=senv)
         waitport(sp, swport)
-        # Exercise the same stdio launcher shipped with the Bot rather than
-        # calling the runtime's demo-mcp command directly.
-        orca = d / 'swarm-demo-mcp'
-        shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
-        orca.chmod(0o700)
-        (d/'swarmctl').symlink_to(ctl)
-        (d/'shared.port').write_text(swport)
-        def orca_call(name,conversation):
-            request = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name=name,arguments=dict(conversation=conversation)))
-            payload = json.loads(run(sys.executable,orca,stdin=json.dumps(request)+'\n',ev=senv))['result']
-            assert not payload['isError'], payload
-            return json.loads(payload['content'][0]['text'])
         (d / "adapter.json").write_text(
             json.dumps(
                 dict(
@@ -458,6 +462,11 @@ if os.getenv("MULTICA_TASK_ID"):
         "Missing Swarm receipt in Multica result"
     )
     first = runs[0]["id"]
+    rid = rs[0]["id"]
+    original = json.loads(ctlrun('inspect', rid))
+    assert original['request']['source'] == 'multica'
+    attempts = original['attempts']
+    assert [(a['kind'], a['status']) for a in attempts] == [('worker', 'done'), ('integration', 'done')]
     first_receipt = receipt(iid, rs[0]["id"], first)
     dup = mc("issue", "rerun-task", first, "--fresh")
     say("rerun requested")
@@ -473,7 +482,6 @@ if os.getenv("MULTICA_TASK_ID"):
     assert len(rows) == 2
     say("PASS: one native agent receipt across two Multica tasks, no self-dispatch")
     say("PASS: real local Multica profile, assigned issue + fresh rerun; same Swarm ID")
-    rid = rs[0]["id"]
 
     # A mention can schedule a new host task. It must not be interpreted as
     # permission to dispatch again, even when the text resembles a command.
@@ -490,11 +498,32 @@ if os.getenv("MULTICA_TASK_ID"):
     assert len(matched) == 1 and matched[0]["status"] == "completed"
     assert "SWARM_IGNORED" in str(matched[0]["result"])
     assert receipt(iid, rid, first) == first_receipt
-    assert len(json.loads(ctlrun("list"))) == 1
-    assert len(json.loads(ctlrun("inspect", rid))["attempts"]) == 2
+    assert len(rows) == 3 and len({row['id'] for row in rows}) == 3
+    current, = json.loads(ctlrun('list'))
+    assert current['id'] == rid and current['state'] == 'awaiting_review'
+    assert json.loads(ctlrun('inspect', rid))['attempts'] == attempts
+    assert not run('git', 'status', '--porcelain', cwd=repo)
     say("PASS: synthetic mention scheduled a host task only, no Swarm dispatch or new receipt")
+    if not options.interop:
+        say(json.dumps(dict(provider='multica', models='synthetic', run_id=rid, state=current['state'],
+                            counts=[1, 1, 1], host_tasks=len(rows), receipts=1, source_clean=True)))
+        raise SystemExit(0)
+
+    # Exercise the same stdio launcher shipped with the Bot rather than
+    # calling the runtime's demo-mcp command directly.
+    orca = d / 'swarm-demo-mcp'
+    shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
+    orca.chmod(0o700)
+    (d/'swarmctl').symlink_to(ctl)
+    (d/'shared.port').write_text(swport)
+
+    def orca_call(name,conversation):
+        request = dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name=name,arguments=dict(conversation=conversation)))
+        payload = json.loads(run(sys.executable,orca,stdin=json.dumps(request)+'\n',ev=senv))['result']
+        assert not payload['isError'], payload
+        return json.loads(payload['content'][0]['text'])
+
     tenv = dict(senv, PATH=os.environ["PATH"], T3CODE_HOME=str(d / "t3"))
-    t3 = shutil.which("t3")
     t3dir = d / "t3"
     tc = t3dir / "userdata"
     tc.mkdir(parents=True)

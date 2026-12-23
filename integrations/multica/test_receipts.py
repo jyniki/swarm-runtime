@@ -4,11 +4,39 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
 from profile import previous_receipt
+
+
+class LabModes(unittest.TestCase):
+    def test_explicit_host_and_model_requirements_before_setup(self):
+        script = Path(__file__).resolve().with_name('lab.py')
+        with tempfile.TemporaryDirectory() as root:
+            def invoke(*flags):
+                return subprocess.run([sys.executable, '-B', script, '.', *flags],
+                                      cwd=root, env={'PATH': root}, text=True, capture_output=True, timeout=5)
+
+            for flags, expected in [
+                (['--interop'], 'omit --interop'),
+                (['--goal'], 'Missing Goal tools'),
+                (['--cancel-goal'], 'Missing Goal tools'),
+                (['--live-goal', 'out'], 'Missing Goal tools'),
+                (['--interop', '--live-goal', 'out'], 'not allowed'),
+                (['--live', 'out'], 'unrecognized arguments'),
+            ]:
+                with self.subTest(flags=flags):
+                    result = invoke(*flags)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(expected, result.stderr)
+                    self.assertFalse(result.stdout)
+                    self.assertFalse(list(Path(root).iterdir()))
 
 
 class History(BaseHTTPRequestHandler):

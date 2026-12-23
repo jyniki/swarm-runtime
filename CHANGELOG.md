@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **Multica 单端试用**：新增 `make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1`。`lab.py` 默认只验证 Multica 指派、重投及评论去重；原跨端轮换与固定动作取消专项改为显式 `--interop`。见[验收范围](docs/multica.md)。
+
 - **ACP 和 T3 试用入口**：`make demo-acp` 改为不依赖桌面宿主的 ACP 会话恢复检查；`make demo-t3` 独立运行临时 T3 服务。两种模式都可从[原生 Demo 包](docs/release.md#试用-acp-或-t3)启动。发布复验会用解压后的 `swarm` 重新加载会话并核对执行尝试。跨端绑定保留为独立专项。
 - **远端验收入口变更**：真实模型混合、断线和审批前重启统一从 `stability_gate.py --execute` 启动。`dual_node.py` 和 `managed_live.py` 独立运行只做无推理检查。原直接执行参数已移除。单次诊断与完整批次分别留证，见[单次远端验收](docs/stability-gate.md#单次远端验收)。
 

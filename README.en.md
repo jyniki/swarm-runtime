@@ -85,7 +85,7 @@ Each option works independently. Configure any required client grants **before**
 | Swarm Studio | Run `swarmctl studio grant sample` for read-only access or append `--control` for task control. Select the generated `studio.json` in the separate macOS app. [Setup and recovery](docs/operations.md) |
 | Orca Bot | Use `swarmctl orca grant sample --control` and the [MCP bridge](docs/native-demo.md). Diagnose the host binding with `--check-runtime` before enabling runs. |
 | T3 Code | Configure `swarm acp --project sample --allow-runs`. Start a goal with `/new` and inspect it with `/status`. [ACP sessions](docs/acp.md) |
-| Multica Agent | Use `swarmctl multica grant sample --control`, a dedicated profile and explicit workspace, issue and project bindings. [Profile setup](docs/multica.md) |
+| Multica Agent | Use `swarmctl multica grant sample --control`, a dedicated profile and explicit workspace, issue and project bindings. Run `make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1` for an isolated assignment, rerun and mention. Requires Multica CLI 0.16.1, its matching clean checkout and PostgreSQL 17, but no other workbench. [Prerequisites and options](docs/multica.md) |
 
 Use `swarmctl wait ID 900`, `swarmctl inspect ID` and `swarmctl evidence ID` to inspect the result. For a verified code delivery, review `git -C "$delivery" diff --cached` with `delivery` set to the returned path. Preserve the detached worktree until you save the changes. `swarmctl accept ID HASH` records human acceptance separately.
 

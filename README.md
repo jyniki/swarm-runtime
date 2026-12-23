@@ -100,7 +100,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 - Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/4` 服务，不依赖其他工作台。
 - Orca：启动服务前执行 `swarmctl orca grant sample --control`，为专用 Bot 配置 `swarmctl orca-mcp --bot UUID --project sample --allow-runs`。在 Bot 聊天内用 `--check-runtime` 替换 `--allow-runs` 做[只读连接诊断](docs/native-demo.md#原生-goal-连接诊断)。每次调用重新核验宿主聊天，不接收手填聊天 ID。`goal_start` 需目标和稳定键，`goal_status` 只查询。
 - T3：通过 `swarm acp --project sample --allow-runs` 和原生许可发起 `/new 目标`，`/status` 查看交付。
-- Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。参考 [隔离样例](integrations/multica/goal_probe.py)。
+- Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。单独试用：`make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1`。见[依赖及验收范围](docs/multica.md)和 [Goal 授权样例](integrations/multica/goal_probe.py)。
 
 每个客户端可在同一实例按项目分别授权。用 `swarmctl project discover` 查看配置目录中的一级目录和软链；发现不授予权限。对应客户端重复执行 `grant` 可追加其他项目，同一项目不覆盖。启动或重启服务后生效。凭据和状态均在本机私有目录；不要把 `api.token` 交给渲染层。`serve` 独立于窗口，需要保持在线。`deploy/` 提供服务模板，关机续跑另验。
 

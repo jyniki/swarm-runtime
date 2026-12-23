@@ -71,9 +71,9 @@ swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
 
 ## 同一隔离协调器联调（分支构建）
 
-`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
+默认只运行 [Multica 单端验证](multica.md)。显式选择 `--interop` 后，`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
 
-集成验证使用临时 Multica 服务、真实 T3 客户端及独立 Orca MCP 启动器，轮换三种发起来源。每轮执行和复验各一次，同一 Issue 重投复用原 Run，取消只影响目标 Run。Orca 桌面还需要独立的共享实例验收。专项测试命令：`python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1`。需 Postgres 17、Go 与两款 CLI，不指向已有工作区。
+集成验证使用临时 Multica 服务、真实 T3 客户端及独立 Orca MCP 启动器，轮换三种发起来源。每轮执行和复验各一次，同一 Issue 重投复用原 Run，取消只影响目标 Run。Orca 桌面还需要独立的共享实例验收。专项测试命令：`python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --interop`。需 Postgres 17、Go 与两款 CLI，不指向已有工作区。
 
 ## 临时对照试验（可选，与已绑定实例分开）
 
