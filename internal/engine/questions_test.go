@@ -304,6 +304,12 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 			return
 		case 3:
 			w.Header().Set("X-Magpie-Classifier-Status", "timeout")
+		case 4:
+			w.Header().Del("X-Magpie-Classifier-Status")
+		case 5:
+			w.Header().Del("X-Magpie-Classifier-Status")
+			reply(w, 429, object{"error": object{"code": "insufficient_quota"}})
+			return
 		}
 		reply(w, 200, object{"id": "fake-id", "model": "gpt-6.3-astra", "status": "completed", "output": []object{{"type": "reasoning"}, {"type": "message", "role": "assistant", "content": []object{{"type": "output_text", "text": `{"answer":"unproven","sources":[]}`}}}}})
 	}))
@@ -324,8 +330,14 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 	if !errors.Is(err, errQuestionUnknown) || result.Answer != "" || result.Route == nil || result.Route.Failure != "classification failed" {
 		t.Fatalf("classifier timeout produced answer or lost the failure: %+v %v", result, err)
 	}
+	for _, failure := range []string{"classification_unverified", "quota_exhausted"} {
+		got, err := askController(t.Context(), c, p)
+		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Failure != failure {
+			t.Errorf("expected %s with no answer, got %+v %v", failure, got.Route, err)
+		}
+	}
 	c.DemoSessions = true
-	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 {
+	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 5 {
 		t.Fatal("demo sent inference")
 	}
 }

@@ -117,6 +117,9 @@ def check_gateway(exe, out, summary, save, current):
     with baseline.open('x') as stream:
         print(json.dumps(control, indent=2), file=stream)
     summary['gateway']['control_sha256'] = digest(baseline)
+    if control.get('status') == 'BLOCKED':
+        summary['gateway']['failed'] = ['control']
+        raise RuntimeError('gateway control failed: ' + control['failure'])
     if (not control.get('run') or control.get('gateway') != pin['local_tools']['magpie']
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))

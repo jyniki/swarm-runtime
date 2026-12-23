@@ -144,12 +144,18 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 	return jsonBytes(body), known(effort), nil
 }
 
-func classificationFailed(header http.Header) bool {
-	values := header.Values("X-Magpie-Classifier-Status")
-	if len(values) == 0 {
-		return true
+func gatewayFailure(res *http.Response) string {
+	if res.StatusCode != http.StatusOK {
+		return rejectedFailure(res.StatusCode, res.Body)
 	}
-	return len(values) != 1 || !one(strings.ToLower(strings.TrimSpace(values[0])), "ok", "success", "succeeded")
+	values := res.Header.Values("X-Magpie-Classifier-Status")
+	if len(values) == 0 {
+		return "classification_unverified"
+	}
+	if len(values) != 1 || !one(strings.ToLower(strings.TrimSpace(values[0])), "ok", "success", "succeeded") {
+		return "classification failed"
+	}
+	return ""
 }
 
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
@@ -239,15 +245,12 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
 		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
 		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
-		if classificationFailed(res.Header) {
-			row.Failure = "classification failed"
+		if row.Failure = gatewayFailure(res); row.Failure != "" {
 			publish()
-			http.Error(w, row.Failure, 502)
-			return
-		}
-		if res.StatusCode != http.StatusOK {
-			row.Failure = rejectedFailure(res.StatusCode, res.Body)
-			publish()
+			if res.StatusCode == http.StatusOK {
+				http.Error(w, row.Failure, http.StatusBadGateway)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(res.StatusCode)
 			io.WriteString(w, `{"error":{"message":"Magpie rejected the request; check gateway health and route"}}`)

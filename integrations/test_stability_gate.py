@@ -120,6 +120,32 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(exc.exception.code, 2)
             frozen.assert_not_called()
 
+    def test_blocked_control_records_failure_without_running_faults_or_live(self):
+        import test_model_chain as chain
+        run = dict(id='run', state='blocked', reason='PRIVATE', attempts=[dict(kind='plan', status='failed')])
+        evidence = dict(run_id='run', state='blocked', calls=[dict(kind='controller', http_status=200,
+                                    failure='classification_unverified', request='PRIVATE')])
+        def ctl(op, *args):
+            return {'inspect': run, 'evidence': evidence}[op]
+        def exercise(exe, *, control):
+            self.assertTrue(control)
+            return chain.verify(ctl, None, None, 'run', {'routing': {'magpie_cli_version': 'm'}}, 'CLI', [])
+        with tempfile.TemporaryDirectory() as folder, patch.object(chain, 'exercise', side_effect=exercise), \
+             patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
+             patch.object(gate, 'gateway_results', side_effect=AssertionError('faults started')), \
+             patch.object(live, 'service', side_effect=AssertionError('live service started')):
+            out = Path(folder)/'result'
+            with self.assertRaisesRegex(RuntimeError, 'classification_unverified'):
+                live.exercise(Path(__file__), out, entry='cli')
+            report = out/'gateway'
+            summary = json.loads((report/'summary.json').read_text())
+            self.assertFalse(summary['passed'])
+            self.assertEqual(summary['gateway']['completed'], 0)
+            data = (report/'control.json').read_text()
+            self.assertNotIn('PRIVATE', data)
+            self.assertEqual(json.loads(data)['status'], 'BLOCKED')
+            self.assertEqual(json.loads(data)['failure'], 'classification_unverified')
+
     def test_gateway_control_must_match_before_faults(self):
         for change in [dict(gateway='other'), dict(models='live'), dict(run=''), dict(turns=3),
                        dict(generation_requests=5), dict(status='FAIL'), dict(delivery_hash='')]:

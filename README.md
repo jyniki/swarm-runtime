@@ -127,7 +127,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 验证和发布
 
-`route-check` 只核对配置声明。隔离测试中，Jev 分类失败后 Magpie 仍可能生成结果，导致[自动判档故障验收](docs/model-chain.md#正式模型验收前的故障检查)失败。此外，正式验收要求[额度和限流对照](docs/model-chain.md#总控额度与限流对照)都能单次停止并准确区分原因。不能用请求档位推断实际生效值。用[本机网关检查](docs/stability-gate.md#本机网关检查)可独立复验，无需 SSH 或真实模型额度。
+`route-check` 只核对配置声明。HTTP 200 必须带有明确成功的 `X-Magpie-Classifier-Status`。实测 Magpie `0.1.7302` 和 `0.1.7305` 在正常规划时也缺少该头，Runtime 会以 `classification_unverified` 停止，无法完成模型交付。隔离测试中，Jev 分类失败后 Magpie 仍可能生成结果，导致[自动判档故障验收](docs/model-chain.md#正式模型验收前的故障检查)失败。此外，正式验收要求[额度和限流对照](docs/model-chain.md#总控额度与限流对照)都能单次停止并准确区分原因。不能用请求档位推断实际生效值。用[本机网关检查](docs/stability-gate.md#本机网关检查)可独立复验，无需 SSH 或真实模型额度。
 
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
 

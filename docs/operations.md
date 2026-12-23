@@ -43,7 +43,7 @@ swarmctl studio restore INSTANCE BINDING
 ## 连接排查
 
 1. **Studio 尚未连接**：默认读取 `$SWARM_HOME/studio.json`，未指定目录时读取 `~/.local/share/swarm/studio.json`。从 Finder 启动时可以直接在「连接管理」选择目标实例的文件。临时 Demo 退出后文件会被清理，重开 Demo 时请选择新目录。第一次给已登记的示例项目授权，先执行 `swarmctl studio grant sample`（只读，需要控制时首次就加 `--control`），再启动或重启对应服务。已有授权不要重复创建。不要手写令牌、使用软链或放宽权限。
-2. **授权文件配置错误**：`configuration` 表示文件本身可读，但五个字段不符合当前 `swarm/4` 契约，常见于旧 Runtime 生成的文件或手工改动。不要修令牌或复用旧文件；用当前 Runtime 重新执行 `swarmctl studio grant PROJECT [--control]`，重启服务后在「连接管理」选择新文件。
+2. **授权文件不匹配**：`descriptor_invalid` 表示内容或字段值无效，`descriptor_contract` 表示字段集合、协议或客户端不匹配。恢复同一实例生成的原始文件；已有项目重复授权不会覆盖原授权。若 `doctor` 拒绝旧配置，保留原目录，在空的 `SWARM_HOME` 初始化独立实例后再首次授权。`configuration` 是 Studio 本机设置错误，不能据此推断授权文件已读到或需要重建。
 3. **握手被拒**：先查 401 授权是否有效，再按 409 的 `contract_mismatch` 核对协议和能力，或按 `instance_mismatch` 核对连接文件与实例。远端连接另查本机隧道。不要用管理员令牌替代 Studio 授权。
 4. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和两组 Magpie 绑定。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
 

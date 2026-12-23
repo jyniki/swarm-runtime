@@ -142,9 +142,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 			row.Served = "unknown"
 		}
 	}()
-	if classificationFailed(res.Header) {
-		row.Failure = "classification failed"
-	}
+	row.Failure = gatewayFailure(res)
 	if verifyRoutes([]Route{row}, routing.ControllerModel) != nil {
 		return result, errQuestionUnknown
 	}

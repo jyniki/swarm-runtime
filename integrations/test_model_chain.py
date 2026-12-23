@@ -267,7 +267,18 @@ def submit(ctl, env, root, studio_dir):
 
 
 def verify(ctl, cmd, root, rid, check, entry, calls):
-    run = ctl("wait", rid, "120")
+    run = settled_run(ctl, rid)
+    if run['state'] == 'blocked':
+        evidence = ctl('evidence', rid)
+        assert evidence['run_id'] == run['id'] == rid and evidence['state'] == 'blocked'
+        failures = {row.get('failure') for row in evidence['calls'] if row.get('failure')}
+        known = {'classification_unverified', 'classification failed', 'gateway rejected',
+                 'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified'}
+        failure = next(iter(failures)) if len(failures) == 1 and failures <= known else 'unresolved'
+        return dict(status='BLOCKED', models='synthetic', entry=entry, run=rid,
+                    gateway=check['routing']['magpie_cli_version'], failure=failure,
+                    workers=sum(a['kind'] == 'worker' for a in run['attempts']),
+                    generation_requests=sum(r['model'] != 'jev-latest' for r in calls))
     assert run["state"] == "ready" and run["request"]["checks"] == ["verify"]
     assert run["goal"]["autonomy"] == "L3" and run["goal"]["verified"]
     assert run["goal"].get("accepted", False) == (entry == "Studio bridge")
@@ -419,17 +430,20 @@ def fault_passed(fault, row):
     return attempts == [('plan', 'failed')] and set(calls) == expected
 
 
-def observe_fault(ctl, cmd, rid, check, server):
+def settled_run(ctl, rid):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         run = ctl('inspect', rid)
         if run['state'] in ('ready', 'blocked', 'cancelled', 'waiting', 'paused') and not any(
             a['status'] == 'running' for a in run['attempts']
         ):
-            break
+            return run
         time.sleep(0.35)
-    else:
-        raise TimeoutError(server.fault)
+    raise TimeoutError('model chain did not settle')
+
+
+def observe_fault(ctl, cmd, rid, check, server):
+    run = settled_run(ctl, rid)
     evidence = ctl('evidence', rid)
     assert len(ctl('list')) == 1 and not cmd('git', 'status', '--porcelain')
     assert run['id'] == evidence['run_id'] == rid and run['state'] == evidence['state']
@@ -553,6 +567,8 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                         if control:
                             return result
                         print(json.dumps(result))
+                        if result['status'] != 'PASS':
+                            raise RuntimeError('model chain blocked: ' + result['failure'])
         finally:
             server.cancel_gate.set()
             server.shutdown()

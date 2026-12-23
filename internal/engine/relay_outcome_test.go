@@ -189,34 +189,52 @@ func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 	}
 }
 
-func TestMissingClassifierStatusStopsGeneration(t *testing.T) {
+func TestMissingClassifierStatusDistinguishesRejections(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
 	t.Setenv("SWARM_MAGPIE_KEY", "")
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
-	}))
-	defer up.Close()
-	c := defaults()
-	c.Magpie = up.URL + "/v1"
-	r := &Run{ID: uid()}
-	must(t, os.MkdirAll(runDir(r.ID), 0700))
-	proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
-	must(t, err)
-	defer proxy.close()
-	req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
-	must(t, err)
-	req.Header.Set("Authorization", "Bearer "+proxy.token)
-	res, err := http.DefaultClient.Do(req)
-	must(t, err)
-	data, err := io.ReadAll(res.Body)
-	res.Body.Close()
-	must(t, err)
-	if res.StatusCode != http.StatusBadGateway || strings.Contains(string(data), "PRIVATE") {
-		t.Fatalf("missing classifier status was accepted: %d %s", res.StatusCode, data)
-	}
-	rows := proxy.snapshot()
-	if len(rows) != 1 || rows[0].Failure != "classification failed" {
-		t.Fatalf("missing classifier status was not recorded: %+v", rows)
+	for _, tc := range []struct {
+		status, expected int
+		code, failure    string
+	}{
+		{200, 502, "", "classification_unverified"},
+		{429, 429, "insufficient_quota", "quota_exhausted"},
+		{429, 429, "rate_limit_exceeded", "rate_limited"},
+		{429, 429, "", "limit_unspecified"},
+		{503, 503, "", "gateway rejected"},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					fmt.Fprintf(w, `{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
+					return
+				}
+				fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
+			}))
+			defer up.Close()
+			c := defaults()
+			c.Magpie = up.URL + "/v1"
+			r := &Run{ID: uid()}
+			must(t, os.MkdirAll(runDir(r.ID), 0700))
+			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
+			must(t, err)
+			defer proxy.close()
+			req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
+			must(t, err)
+			req.Header.Set("Authorization", "Bearer "+proxy.token)
+			res, err := http.DefaultClient.Do(req)
+			must(t, err)
+			data, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			must(t, err)
+			if res.StatusCode != tc.expected || strings.Contains(string(data), "PRIVATE") {
+				t.Errorf("wrong rejection: %d %s", res.StatusCode, data)
+			}
+			rows := proxy.snapshot()
+			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 2 {
+				t.Fatalf("wrong failure or reservation: %+v", rows)
+			}
+		})
 	}
 }
 

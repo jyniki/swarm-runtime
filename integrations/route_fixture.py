@@ -68,6 +68,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         self.send_response(200)
+        self.send_header("X-Magpie-Classifier-Status", "ok")
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b'{"model":"gpt-6.3-astra","id":"stub-response","status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}]}\n')

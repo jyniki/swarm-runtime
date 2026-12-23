@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **分类状态证据收紧**：模型响应缺少 `X-Magpie-Classifier-Status` 时直接阻断本回合并记录 `classification failed`，不再把没有判档证据的 HTTP 200 当作成功。旧版 Magpie 若不提供该响应头会安全失败，须升级网关后重新通过故障门禁。
+- **分类状态证据收紧**：HTTP 200 缺少 `X-Magpie-Classifier-Status` 时阻断本回合，原因 `classification_unverified`。拒绝响应保留额度、限流等原因。正常对照阻塞时保留脱敏的 `control.json`。
 
 - **固定模型预检变更**：模型组以外还须逐个核对 `openai`、`deepseek`、`jevgo` 均未配置备用模型。`doctor` 和 `route-check` 增加三个 `fallback/` 阶段，策略指纹随之改变。旧诊断和策略指纹不能用于新任务。
 

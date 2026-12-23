@@ -6,7 +6,9 @@
 
 ## 模型请求与失败判定
 
-总控、Worker 和只读侧问统一检查响应中的 `X-Magpie-Classifier-Status`。如果网关提供该字段，只接受单个 `ok`、`success` 或 `succeeded`（不区分大小写）。超时、失败、回退、空值、重复或未知值均记为 `classification failed`，拒绝把正文作为结果，中继也拒绝本回合继续生成。这个检查发生在收到响应头时，不能阻止网关已经发出的请求。没有该字段时，没有分类状态证据；不能把 HTTP 成功当作分类成功。
+总控、Worker 和只读侧问均要求 HTTP 200 响应提供单个 `X-Magpie-Classifier-Status`，只接受 `ok`、`success` 或 `succeeded`（不区分大小写）。缺头记为 `classification_unverified`，不能断言分类失败；显式超时、失败、回退、空值、重复或未知值记为 `classification failed`。两者均不采用生成结果、不继续本回合。非 200 响应保留上游拒绝原因，缺少分类头不会掩盖 429 额度或限流。响应校验不能阻止网关已发出的生成请求。
+
+隔离实测 Magpie `0.1.7302` 和 `0.1.7305` 在正常规划时也没有提供分类头，不能用于本版模型交付。正常对照受阻时，`control.json` 记录 `BLOCKED`、脱敏原因和上游生成次数，`summary.json` 标明未通过；后续故障、真实模型和远端验收不会启动。不能在模拟上游或代理上补写成功头代替网关证据。
 
 HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.completed`、完成状态、同一响应标识和非空文本。Worker 的 Chat Completions 须有响应标识，且 `stop` 对应有效文本，`tool_calls` 对应具名工具调用。正常工具轮次可继续；只有 `[DONE]`、空结果、截断、显式失败、模型或标识冲突都不能证明成功。单个 SSE 帧与普通 JSON 的上限均为 16 MiB。
 

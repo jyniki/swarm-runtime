@@ -65,7 +65,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             time.sleep(.12)
             args=json.dumps(dict(file_path=key,content=f'{n}:synthetic\n',intent='Add demo marker'))
             delta={'role':'assistant','content':f'done-{n}'} if done else {'role':'assistant','tool_calls':[{'index':0,'id':f'call_{n}','type':'function','function':{'name':'write','arguments':args}}]}
-            self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+            self.send_response(200)
+            self.send_header('X-Magpie-Classifier-Status', 'ok')
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
             for d,reason in [(delta,None),({},'stop' if done else 'tool_calls')]:
                 chunk=dict(id=f'fake-{n}-{count}',model=body['model'],created=int(time.time()),object='chat.completion.chunk',choices=[dict(index=0,delta=d,finish_reason=reason)])
                 self.wfile.write(('data: '+json.dumps(chunk)+'\n\n').encode())
