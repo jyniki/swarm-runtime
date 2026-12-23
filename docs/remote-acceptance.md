@@ -1,6 +1,10 @@
 # Runtime 4：远端同版验收记录
 
-## 公开合并提交复现
+## 当前候选边界
+
+Runtime `f182fcd79924c173b96ebd570fb537f8f9b5ab4d` 的公开验证仍在 Draft PR #5，尚未完成新的远端同版验收。下文 `87a670b` / `40a41d5` 的数据是历史复现记录，只能说明复现方法和旧候选结果，不能作为当前候选的远端放行证据。
+
+## 历史公开合并提交复现
 
 [PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 合并提交 `40a41d52a0a840574efa23fa22c41d1e21c6e53d` 已在 macOS arm64 和 Linux amd64 分别原生构建。Linux 节点直接从 Git 获取源码。使用干净检出、Go 1.27.5 和已核对的模块缓存，在仓库根目录执行：
 

@@ -2,9 +2,15 @@
 
 当前协议是 `swarm/4`。Runtime 与 Studio 独立构建、独立发版；当前候选只支持全新空目录安装和同版恢复。协议、配置、SQLite 状态、授权、证据或模型绑定不匹配时直接拒绝业务访问和派工，不迁移、不覆盖、不隐式降级。
 
-## 合并与验证范围
+## 当前工作候选（`f182fcd`）
 
-[PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 的 `2fa5bfd` 已合入 `main`（`40a41d5`）。PR 头部的 Ubuntu、macOS、Go 漏洞扫描和仓库敏感信息检查共四项通过。合入源码与发布版本是两个不同步骤。
+本页的“当前候选”指 Runtime `f182fcd79924c173b96ebd570fb537f8f9b5ab4d`，对应[公开 Draft PR #5](https://github.com/jyniki/swarm-runtime/pull/5)，基线为公开 `main` `40a41d52a0a840574efa23fa22c41d1e21c6e53d`。配套 Studio 当前本地 `main` 为 `7ee904db6ae20b89470ac651c45a7a63013ea15b`，版本仍为 `0.10.0-alpha.5` Build 7；Demo 基线为 `b314054cdf3f94d03d3d40bc888fa002c5665d2d`。
+
+本候选的本机离线放行已通过，GitHub 安全检查和 Ubuntu 离线检查已通过；macOS 15 arm64 检查因托管 runner 容量仍在排队。`f182fcd` 没有新的原生 Linux、远端节点、正式 Bot 或真实模型放行证据；下方历史批次的成品摘要和真实模型记录不能自动转移到本候选。PR 仍为 Draft，未合入或发布。
+
+## 历史批次与验证范围
+
+下列记录属于已核对的历史批次。它们用于复现方法和边界说明，不构成 `f182fcd` 的当前候选证据。合入源码与发布版本是两个不同步骤。
 
 | 批次 | 验证范围 |
 |---|---|
@@ -14,7 +20,7 @@
 
 同一版本字符串不能区分这些成品。按 [验收证据摘要](release-4-evidence.md) 核对提交、构建主机、`local-check.json` 和 `SHA256SUMS`。Studio 另核对 `pair.json` 和内置程序摘要。配对包仅供本机使用，采用 ad hoc 签名。
 
-## 双机与真实模型基线（`87a670b`）
+## 历史双机与真实模型基线（`87a670b`）
 
 - Runtime 本机 `make acceptance`、竞态检查、故障注入、协议负例、SBOM、归档冒烟和 `make release-check` 通过。
 - Linux 节点直接从 Git 拉取同一提交，原生构建、安装和节点核验通过。复现方法见[远端同版验收](remote-acceptance.md)。
