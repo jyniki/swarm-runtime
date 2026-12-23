@@ -63,7 +63,7 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
-**Known limitation:** route checks verify declarations. Isolated tests of Magpie `0.1.6649` and `0.1.7180` still saw generation after a classifier timeout or HTTP 503. Neither passed the [gateway fault checks](docs/model-chain.md). A successful demo does not clear the [distributed stability gate](docs/stability-gate.md).
+**Known limitation:** route checks verify declarations. Isolated tests of Magpie `0.1.6649`, `0.1.7180` and `0.1.7191` still saw generation after the classifier returned HTTP 503. On `0.1.7191`, failures during worker execution or final review also allowed delivery. Run the [local gateway check](docs/stability-gate.md#本机网关检查) with `--series gateway` to test a clean candidate against synthetic providers without SSH or model quota. A successful demo does not clear the [distributed stability gate](docs/stability-gate.md).
 
 ## Choose one client
 

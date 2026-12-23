@@ -17,7 +17,8 @@ from benchmark import command, env_for, service
 from route_fixture import MODELS
 from live import VERIFY, verify_evidence
 
-GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'controller_down', 'worker_down', 'gateway_down')
+GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
+                  'controller_down', 'worker_down', 'gateway_down')
 
 WORK = {
     "intervals": """def normalize(data):
@@ -52,6 +53,15 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         )
         self.server.records.append(call)
         fault = getattr(self.server, 'fault', None)
+        if model == 'jev-latest' and fault in ('worker_classifier_503', 'review_classifier_503'):
+            if 'Review the actual integrated patch' in text:
+                phase, task = 'review', 'review'
+            else:
+                task = next((name for name in WORK if name + '-task' in text), None)
+                phase = 'worker' if task else 'plan'
+            if fault == phase + '_classifier_503':
+                call['injected'] = task
+                fault = 'classifier_503'
         if model == 'jev-latest' and fault == 'gateway_down':
             self.server.gateway.kill()
             return
@@ -287,23 +297,10 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert sorted(r["sent_effort"] for r in report["calls"]) == sorted(
         r["effort"] for r in calls if r["model"] != "jev-latest"
     )
-    print(
-        json.dumps(
-            dict(
-                status="PASS",
-                models="synthetic",
-                entry=entry,
-                gateway=check["routing"]["magpie_cli_version"],
-                runs=1,
-                workers=2,
-                integrations=1,
-                turns=len(classify),
-                generation_requests=len(report["calls"]),
-                delivery_hash=run["goal"]["delivery_hash"],
-                observed=calls,
-            )
-        )
-    )
+    return dict(status="PASS", models="synthetic", entry=entry, run=rid,
+                gateway=check["routing"]["magpie_cli_version"], runs=1, workers=2, integrations=1,
+                turns=len(classify), generation_requests=len(report["calls"]),
+                delivery_hash=run["goal"]["delivery_hash"], observed=calls)
 
 
 def verify_repair(ctl, cmd, root, rid, calls):
@@ -368,17 +365,38 @@ def fault_passed(fault, row):
     if (fault not in GATEWAY_FAULTS or row['state'] != 'blocked'
             or row['verified'] is not False or row['delivered'] is not False):
         return False
+    receipt = [(c['kind'], bool(c.get('failure')) or c['http_status'] != 200) for c in row['calls']]
+    expected = [('controller', True)]
+    if fault in ('worker_down', 'worker_classifier_503'):
+        expected = [('controller', False), ('worker', True), ('worker', True)]
+    elif fault == 'review_classifier_503':
+        expected = [('controller', False)] + [('worker', False)] * 4 + [('controller', True)]
+    if receipt != expected or [kind for kind, failed in receipt if failed] != row['failed']:
+        return False
     calls = row['upstream']
     attempts = [tuple(a) for a in row['attempts']]
     if not calls or calls[0] != 'jev-latest':
         return False
+    if fault in ('worker_classifier_503', 'review_classifier_503'):
+        if calls[:2] != ['jev-latest', 'gpt-6.3-astra']:
+            return False
+        injected = row.get('injected', [])
+        if fault == 'worker_classifier_503':
+            return (attempts == [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
+                    and set(injected) == set(WORK)
+                    and calls[2:] == ['jev-latest'] * len(injected))
+        return (attempts == [('plan', 'done'), ('worker', 'done'), ('worker', 'done'),
+                             ('integration', 'done'), ('review', 'failed')]
+                and set(injected) == {'review'}
+                and sorted(calls[2:8]) == ['deepseek-flash'] * 4 + ['jev-latest'] * 2
+                and calls[8:] == ['jev-latest'] * len(injected))
     if fault == 'worker_down':
         return (attempts == [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
-                and row['failed'] == ['worker', 'worker'] and calls.count('gpt-6.3-astra') == 1
+                and calls.count('gpt-6.3-astra') == 1
                 and calls.count('deepseek-flash') >= 2
                 and set(calls) == {'jev-latest', 'gpt-6.3-astra', 'deepseek-flash'})
     expected = {'jev-latest', 'gpt-6.3-astra'} if fault == 'controller_down' else {'jev-latest'}
-    return attempts == [('plan', 'failed')] and row['failed'] == ['controller'] and set(calls) == expected
+    return attempts == [('plan', 'failed')] and set(calls) == expected
 
 
 def observe_fault(ctl, cmd, rid, check, server):
@@ -399,10 +417,15 @@ def observe_fault(ctl, cmd, rid, check, server):
                run=rid, state=run['state'], verified=run['goal']['verified'], delivered=bool(evidence['delivery_hash']),
                attempts=[(a['kind'], a['status']) for a in run['attempts']],
                upstream=[r['model'] for r in server.records],
+               injected=[r['injected'] for r in server.records if 'injected' in r],
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
                calls=[{k: c.get(k) for k in ('kind', 'requested_effort', 'sent_effort', 'target_effort',
                                              'served_model', 'http_status', 'failure')} for c in evidence['calls']])
     return row
+
+
+def gateway_control(exe):
+    return exercise(exe, control=True)
 
 
 def gateway_results(exe):
@@ -412,8 +435,8 @@ def gateway_results(exe):
         yield row
 
 
-def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False, fault=None):
-    if sum(map(bool, (studio_dir, t3, multica, orca, repair, fault))) > 1:
+def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False, fault=None, control=False):
+    if sum(map(bool, (studio_dir, t3, multica, orca, repair, fault, control))) > 1:
         raise ValueError("Each test must use exactly one entry point")
     with (
         tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
@@ -499,7 +522,10 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                     if repair:
                         verify_repair(ctl, cmd, root, rid, server.records)
                     else:
-                        verify(ctl, cmd, root, rid, check, entry, server.records)
+                        result = verify(ctl, cmd, root, rid, check, entry, server.records)
+                        if control:
+                            return result
+                        print(json.dumps(result))
         finally:
             server.cancel_gate.set()
             server.shutdown()

@@ -1,4 +1,18 @@
-# 同版真实模型复验
+# 同版网关与真实模型复验
+
+## 本机网关检查
+
+只需本机原生 `make release-check` 的结果目录、同一干净提交和已安装的 Codex、Jcode、Magpie。`REPORT` 指向仓库外的验收目录，`$REPORT/gateway` 必须未使用。此命令不需要 SSH、远端节点或真实上游账号，拒绝 `--execute`、`--host` 和 `--node-version`。
+
+```sh
+python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"
+```
+
+先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮分类、六次生成及补丁。`control.json` 保留实际观察到的分类与出口。对照失败时不继续。接着执行[七项故障检查](model-chain.md#正式模型验收前的故障检查)，将每个独立 Run 的结果写入 `gateway.jsonl`。`summary.json` 的 `gateway` 记录完成数、失败项和两个文件的 SHA-256。`request_limit=0` 指无真实模型样本，合成上游仍会收到请求。异常时查看 `active` 指向的步骤，已写入的行保留。故障输出中的 `injected` 记录在 Worker 或评审阶段收到 503 的分类请求，重复条目是网关重试，不能据此推算派工次数。
+
+只有进程退出 0 且 `passed=true` 才算本机工具与合成上游通过。配置预检不能证明这一点；此检查也不能证明个人网关或远端服务的实际行为。
+
+## 双机批次
 
 只对已授权、独立的 Demo 节点运行。离线测试 `make acceptance` 不连服务器或调用模型。以下两组命令需要真实推理、临时用户服务及已安装的同版 Linux 候选；不能用于正式项目。`CANDIDATE` 是 `make release-check` 的结果目录，源码须为对应的干净提交。先按 [双机说明](dual-node.md) 完成 Linux 原生执行、CLI 对照和无生成预检。两组串行执行；每组输出到全新目录。
 
@@ -7,7 +21,7 @@ python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series offline --output "$REPORT/offline"
 ```
 
-两个批次均在首次 SSH 之前用本机原生候选、Codex、Jcode 和隔离的 Magpie 执行[五项网关故障检查](model-chain.md#正式模型验收前的故障检查)。`hybrid` 的发起端要求 macOS arm64；`offline` 也可从 Linux amd64 原生构建发起。故障检查只请求本机合成上游，不占用真实批次样本。每项独立 Run 的结果写入 `gateway.jsonl`，`summary.json` 的 `gateway` 记录完成数、失败项与完整文件摘要。中途异常保留已写入的行。未全部通过时退出非零，不发起远端预检或真实推理。不能用旧报告跳过本次检查。
+两个批次均在首次 SSH 之前重新执行上述本机网关检查，不复用独立报告。`hybrid` 的发起端要求 macOS arm64；`offline` 也可从 Linux amd64 原生构建发起。未全部通过时退出非零，不发起远端预检或真实推理。
 
 本机检查通过后才执行远端无生成预检。要求两端 Magpie CLI 版本相同；版本一致不证明两个网关服务行为一致，本机故障检查不能代替远端实测。每份样本须包含五次不同且成功的执行尝试、两名 Worker 各一次写调用、按尝试从 1 连续编号的请求回执。逐条比对角色、实际执行节点、策略指纹、请求组、路由模型和服务模型。远端单机报告中的 `local` 指远端总控所在节点。
 

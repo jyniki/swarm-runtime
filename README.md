@@ -115,7 +115,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 验证和发布
 
-`route-check` 只核对声明。Magpie `0.1.6649` 和 `0.1.7180` 在隔离实验中遇到 Jev 503 或超时仍继续生成，尚未通过[自动判档故障验收](docs/model-chain.md)。不能用请求档位替代实际生效值。
+`route-check` 只核对声明。Magpie `0.1.6649`、`0.1.7180` 和 `0.1.7191` 在隔离实验中遇到 Jev 503 仍继续生成，尚未通过[自动判档故障验收](docs/model-chain.md)。不能用请求档位替代实际生效值。使用[本机网关检查](docs/stability-gate.md#本机网关检查)可独立复验，不需要 SSH 或真实模型额度。
 
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
 

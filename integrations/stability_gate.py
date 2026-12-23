@@ -1,4 +1,4 @@
-"""Run a frozen hybrid or offline Demo series. No automatic retries or upgrades."""
+"""Check an isolated gateway or run a frozen hybrid or offline Demo series."""
 import argparse
 import hashlib
 import json
@@ -9,10 +9,10 @@ import sys
 import time
 
 from live import verify_routes
-from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_results
+from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_control, gateway_results
 
 ROOT = Path(__file__).resolve().parent
-WINDOWS = {"hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3}
+WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3}
 
 
 def digest(file):
@@ -42,17 +42,14 @@ def local_tools():
             for k in ('codex', 'jcode', 'magpie', 'git')}
 
 
-def gateway_failures(rows, version):
+def gateway_failures(rows, version, control_id):
     if tuple(row['fault'] for row in rows) != GATEWAY_FAULTS:
         return ['fault coverage']
-    seen, failed = set(), []
+    seen, failed = {control_id}, []
     for row in rows:
         rid = row['run']
-        failures = [c['kind'] for c in row['calls'] if c.get('failure') or c['http_status'] != 200]
-        roles = ['controller', 'worker', 'worker'] if row['fault'] == 'worker_down' else ['controller']
         if (not rid or rid in seen or row['models'] != 'synthetic' or row['gateway'] != version
-                or [c['kind'] for c in row['calls']] != roles
-                or failures != row['failed'] or not fault_passed(row['fault'], row)):
+                or not fault_passed(row['fault'], row)):
             failed.append(row['fault'])
         seen.add(rid)
     return failed
@@ -60,19 +57,32 @@ def gateway_failures(rows, version):
 
 def check_gateway(release, out, summary, save):
     pin = summary['candidate']
-    summary['active'] = 'gateway.jsonl'
+    summary['active'] = 'control.json'
     summary['gateway'] = dict(passed=False, completed=0)
     save()
     pin['local_tools'] = local_tools()
+    exe = release / ('swarmctl-' + pin['host'])
+    control = gateway_control(exe)
+    baseline = out / summary['active']
+    with baseline.open('x') as stream:
+        print(json.dumps(control, indent=2), file=stream)
+    summary['gateway']['control_sha256'] = digest(baseline)
+    if (not control.get('run') or control.get('gateway') != pin['local_tools']['magpie']
+            or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
+            or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
+            or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
+        raise RuntimeError('gateway control failed')
+    summary['active'] = 'gateway.jsonl'
+    save()
     rows = []
     log = out / summary['active']
     with log.open('x') as stream:
-        for row in gateway_results(release / ('swarmctl-' + pin['host'])):
+        for row in gateway_results(exe):
             print(json.dumps(row), file=stream, flush=True)
             rows.append(row)
             summary['gateway']['completed'] = len(rows)
             save()
-    failed = gateway_failures(rows, pin['local_tools']['magpie'])
+    failed = gateway_failures(rows, pin['local_tools']['magpie'], control['run'])
     summary['gateway'].update(failed=failed, sha256=digest(log))
     if failed:
         raise RuntimeError('gateway checks failed: ' + ', '.join(failed))
@@ -132,15 +142,20 @@ def evaluate(record, window, pin):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--execute', action='store_true', required=True, help='run billed model samples')
+    p.add_argument('--execute', action='store_true', help='run billed hybrid or offline samples')
     p.add_argument('--series', choices=WINDOWS, required=True)
     p.add_argument('--candidate', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--host', required=True)
-    p.add_argument('--node-version', required=True)
+    p.add_argument('--host')
+    p.add_argument('--node-version')
     args = p.parse_args()
     if not __debug__:
         p.error('requires assertions')
+    if args.series == 'gateway':
+        if args.execute or args.host is not None or args.node_version is not None:
+            p.error('gateway is synthetic and local only; omit --execute, --host and --node-version')
+    elif not args.execute or not args.host or not args.node_version:
+        p.error('live series require --execute, --host and --node-version')
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
     pin = frozen(release)
@@ -168,6 +183,11 @@ def main():
     mac = ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
         check_gateway(release, out, summary, save)
+        if args.series == 'gateway':
+            del summary['active']
+            summary['passed'] = True
+            print('Isolated gateway control and all fault checks passed')
+            return
         summary['active'] = 'preflight.json'
         save()
         pre = run('preflight.json', 'managed_live.py', node, 100)
