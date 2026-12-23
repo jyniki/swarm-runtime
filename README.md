@@ -68,7 +68,15 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 ## 安装与 Studio 试用
 
-`go install ./cmd/swarmctl` 仅安装 `swarmctl`，请将 `GOBIN`（默认 `$(go env GOPATH)/bin`）加入 PATH。`make build` 和本地候选压缩包还提供 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。
+从源码安装全部四个入口，建议给本次构建单独的目录：
+
+```sh
+make install BIN="$HOME/.local/opt/swarm/current-build/bin"
+export PATH="$HOME/.local/opt/swarm/current-build/bin:$PATH"
+swarmctl version
+```
+
+省略 `BIN` 时默认使用 `~/.local/bin`。目标目录本身不能是软链。`swarmctl`、`swarm`、`swarmd`、`swarm-mcp` 任一名称已占用（包括失效软链）即拒绝安装；请改用新目录，不要覆盖已有命令。安装不创建实例、不启动服务。`go install ./cmd/swarmctl` 仅安装 `swarmctl`，使用独立的 `GOBIN` 避免替换已有程序。
 
 源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 

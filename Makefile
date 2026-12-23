@@ -19,19 +19,16 @@ linux:
 	GOOS=linux GOARCH=amd64 $(SWARM_BUILD) -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
 darwin:
 	GOOS=darwin GOARCH=arm64 $(SWARM_BUILD) -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
-install: build
-	mkdir -p "$(BIN)"
-	test ! -e "$(BIN)/swarm" && test ! -e "$(BIN)/swarmctl" && test ! -e "$(BIN)/swarmd" && test ! -e "$(BIN)/swarm-mcp"
-	install -m 755 bin/swarmctl "$(BIN)/swarmctl"
-	ln -s swarmctl "$(BIN)/swarmd"
-	ln -s swarmctl "$(BIN)/swarm-mcp"
-	ln -s swarmctl "$(BIN)/swarm"
+install: export SWARM_INSTALL_DIR := $(BIN)
+install:
+	python3 -B integrations/install.py env $(SWARM_BUILD)
 
 .PHONY: acceptance demo-acp release-check schema-check
 schema-check: build
 	python3 -B integrations/test_public_schema.py bin/swarmctl
 
 acceptance: verify build
+	python3 -B integrations/test_install.py
 	python3 -B integrations/test_release_inputs.py
 	GO="$(GO)" python3 -B integrations/test_release_build.py
 	python3 -B integrations/test_release_inventory.py

@@ -22,7 +22,15 @@ The demo starts a real coordinator in a temporary Git repository. Two fixed acti
 
 `--output` requires a new directory. It leaves `delivery.patch`, `evidence.json` and `verify.py` there after the service exits. Repeat the last command at any time. It checks the evidence and patch digest, replays the patch in a private Git index and compares both files with the expected demo before running the checks. It leaves the export untouched. This checks consistency for the fixed demo, not provenance or live model behavior.
 
-`make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` for the commands below. `go install ./cmd/swarmctl` installs only `swarmctl`. For local candidate archives, use the [matching runtime and demo packages](docs/release.md#在独立目录试运行).
+`make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
+
+```sh
+make install BIN="$HOME/.local/opt/swarm/current-build/bin"
+export PATH="$HOME/.local/opt/swarm/current-build/bin:$PATH"
+swarmctl version
+```
+
+`BIN` defaults to `~/.local/bin`. The destination directory itself must not be a symlink. If any of the four names is taken, even by a dangling symlink, choose a fresh directory. Installation does not create an instance or start a service. `go install ./cmd/swarmctl` installs only `swarmctl`; use a separate `GOBIN` to avoid replacing an existing command. For local candidate archives, use the [matching runtime and demo packages](docs/release.md#在独立目录试运行).
 
 ## Architecture
 

@@ -57,6 +57,7 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/swarm-bin" go install github.com/jyniki/swarm-runtime/cmd/swarmctl
           test "$(bin/swarmctl version)" = "$("$RUNNER_TEMP/swarm-bin/swarmctl" version)"
+          python3 -B integrations/test_install.py
       - name: Local Git isolation and release inputs
         run: |
           python3 -B integrations/test_release_inputs.py
