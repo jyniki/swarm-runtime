@@ -10,6 +10,27 @@
 
 两个入口均逐次向本机 Orca 查询当前聊天和 Bot 清单，要求两次 `_meta.runtimeId` 相同、当前聊天唯一且未关闭、Bot 名和固定 UUID 一一对应且 `paused=false`。宿主在两次查询之间重启则拒绝，当次不自动重试；完整重启后同一身份的引用保持稳定。预检不能替代真实 MCP 子进程中的双聊天冷启动；用户只说“查看进度”时应发现只读 `goal_status`，未绑定不得改调 `goal_start`。
 
+## 原生 Goal 连接诊断
+
+在与 MCP 相同的本机 Bot 聊天环境中运行，使用已登记的独立 Demo 及对应的 `SWARM_HOME`、`SWARM_ADDR`：
+
+```sh
+swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
+```
+
+该命令先核对宿主身份，再检查本地 Orca 项目授权、Git 根目录、来源与基线、实例和服务健康。只访问 Runtime 的健康接口，不读取 Run、不派工、不调用模型。`runtime_verified` 表示当前握手成功；`control_granted` 只描述本机项目控制授权，并不启用启动工具，也不保证模型可用。`--check`、`--check-runtime` 和 `--allow-runs` 互斥。授权文件与令牌均留在本机，不要粘贴到聊天。
+
+| 结果 | 下一步 |
+|---|---|
+| `no active chat` / `Orca host context unavailable` | 回到目标 Bot 的原生聊天；按名称查询聊天列表不能建立调用者身份。 |
+| `configuration` / `instance_mismatch` / `contract_mismatch` | 核对同一安装的目录、实例、协议和模型适配器。不要覆盖旧数据。 |
+| `unauthorized` / `authorization_denied` | 由实例所有者核对本机凭据与项目授权；不要改用别的项目或自动补权限。 |
+| `project_identity_mismatch` | 核对项目软链、仓库来源和授权时的提交。 |
+| `unavailable` | 无法确认任务状态。先恢复服务或存储连接，再查原聊天，禁止根据错误重新派工。 |
+| `no authorized goal in this chat` | 仅当 Runtime 明确返回当前聊天未绑定时显示；查询到此结束。 |
+
+当前管理接口 `GET /v1/orca/{ref}` 成功返回 `bound` 和 `id`，无绑定时分别为 `false` 和空字符串；存储查询失败返回 HTTP 503。缺少 `bound`、字段矛盾或 Run ID 不一致时，客户端拒绝展示结果。
+
 ## 本轮增量 · 2026-12-18
 
 - **Orca**：默认仍用显式代号。分支的专属启动器可选 `swarm-demo-mcp --native-bot <本机测试 Bot UUID> --orca-cli /usr/local/bin/orca`。参数只在安装时由操作者指定，不由模型填写。此模式每次工具调用都向本机 CLI 查询当前聊天，要求恰有一条未关闭的 `self=true`，并以本机 Bot 名唯一匹配预先固定的 UUID。工具不接受 `conversation`，也不向 Runtime 转发聊天文本。原生与显式绑定分属独立命名空间，不能隐式迁移。只适用于隔离单机试点，不作为跨租户鉴权。

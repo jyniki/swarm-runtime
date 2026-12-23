@@ -18,6 +18,8 @@
 
 ## 原生聊天 · Goal 入口
 
+在目标 Bot 聊天中执行 `swarmctl orca-mcp --bot <测试 Bot UUID> --project demo --check-runtime`，检查本地项目授权、基线与服务握手。预检不启动任务。若 `goal_status` 返回连接、授权或实例错误，报告该错误并停止，不得称为“没有任务”。
+
 `swarmctl orca-mcp --bot <测试 Bot UUID> --project demo` 只提供 `goal_status`。控制授权与 `--allow-runs` 同时具备才可用 `goal_start` 执行。状态工具不传参；启动只传 `goal` 和 `key`，同一请求重试保持原键，新的目标使用新键。结果未知先查状态。不能用固定动作的回执证明真实模型交付。
 
 ## 显式代号 · 仅限协议演练

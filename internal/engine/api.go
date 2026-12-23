@@ -117,11 +117,11 @@ func (en *Engine) api(token string) http.Handler {
 	})
 	m.HandleFunc("GET /v1/orca/{ref}", func(w http.ResponseWriter, q *http.Request) {
 		id, err := en.store.db.LatestOrca(q.PathValue("ref"))
-		if err != nil || id == "" {
-			problem(w, protocol.CodeNotFound)
+		if err != nil {
+			problem(w, protocol.CodeUnavailable)
 			return
 		}
-		reply(w, 200, object{"id": id})
+		reply(w, 200, object{"bound": id != "", "id": id})
 	})
 	m.HandleFunc("GET /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		list, e := en.store.db.ListRuns(q.URL.Query().Get("source"), q.URL.Query().Get("ref"))

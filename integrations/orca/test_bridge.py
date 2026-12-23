@@ -2,8 +2,10 @@
 """Offline end-to-end probe for the persistent Orca stdio launcher."""
 import json
 import os
+import socket
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from install_demo import install
@@ -39,7 +41,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert rpc('tools/call',name='demo_status',arguments={'conversation':'beta'})['isError']
     print('PASS: isolated demo; 2 tools; one result per request; persistent run; unknown session rejected')
 
-    import socket
     marker=root/'shared.port'
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
@@ -68,9 +69,9 @@ print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
     host.chmod(0o700)
     bot, a, b = (str(uuid.uuid4()) for _ in range(3))
     # Discovery must work without a chat or grant and must not expose start by default.
+    args = ['orca-mcp', '--bot', bot, '--project', 'demo']
     for control in (False, True):
-        args = [root/'swarmctl', 'orca-mcp', '--bot', bot, '--project', 'demo']
-        raw = subprocess.check_output(args + (['--allow-runs'] if control else []),
+        raw = subprocess.check_output([root/'swarmctl', *args] + (['--allow-runs'] if control else []),
                                       input=json.dumps(dict(jsonrpc='2.0', id=1, method='tools/list'))+'\n',
                                       env=dict(HOME=str(root), PATH=str(root)), text=True, timeout=5)
         tools = {t['name']:t for t in json.loads(raw)['result']['tools']}
@@ -105,6 +106,71 @@ print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
         row = json.loads(result.stdout)
         assert row['identity_verified'] and len(row['reference']) == 64
         return row['reference']
+
+    def check_runtime():
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            address = '127.0.0.1:' + str(sock.getsockname()[1])
+        env = dict(PATH=str(root)+os.pathsep+os.environ['PATH'], HOME=str(root),
+                   SWARM_ADDR=address, SWARM_HOME=str(root/'state'), GIT_CONFIG_NOSYSTEM='1',
+                   GIT_CONFIG_GLOBAL='/dev/null')
+
+        def run(*params, body='', success=True):
+            r = subprocess.run([root/'swarmctl', *params], input=body, cwd=root/'demo', env=env,
+                               text=True, capture_output=True, timeout=12)
+            assert (r.returncode == 0) == success, r.stderr
+            return r.stdout if success else r.stderr
+
+        def status():
+            msg = dict(jsonrpc='2.0', id=1, method='tools/call', params=dict(name='goal_status', arguments={}))
+            result = json.loads(run(*args, body=json.dumps(msg)+'\n'))['result']
+            assert result['isError']
+            return result['content'][0]['text']
+
+        def probe():
+            return run(*args, '--check-runtime', success=False)
+
+        context(a)
+        assert 'authorization_denied' in probe()
+        run('orca', 'grant', 'demo')
+        assert 'unavailable' in probe() and 'unavailable' in status()
+        context(b, paused=True)
+        assert 'inactive bot' in probe()
+        context(a)
+        with subprocess.Popen([root/'swarmctl', 'serve'], cwd=root/'demo', env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as srv:
+            try:
+                for _ in range(100):
+                    assert srv.poll() is None
+                    try:
+                        with socket.create_connection(('127.0.0.1', int(address.split(':')[1])), 0.2):
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                report = json.loads(run(*args, '--check-runtime'))
+                assert report == dict(identity_verified=True, reference=check_identity(True),
+                                      protocol='swarm/4', project='demo', control_granted=False,
+                                      runtime_verified=True)
+                assert 'no authorized goal in this chat' in status()
+                assert not json.loads(run('list'))
+                token = root/'state/api.token'
+                original = token.read_bytes()
+                try:
+                    token.write_bytes(b'unrelated-test-instance-token')
+                    assert 'instance_mismatch' in probe() and 'instance_mismatch' in status()
+                finally:
+                    token.write_bytes(original)
+                subprocess.run(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                                'commit', '-qm', 'change baseline', '--allow-empty'],
+                               cwd=root/'demo', env=env, check=True)
+                assert 'project_identity_mismatch' in probe() and 'project_identity_mismatch' in status()
+                assert not json.loads(run('list'))
+            finally:
+                srv.terminate()
+                srv.wait(timeout=10)
+
+    check_runtime()
+    print('PASS: native chat preflight distinguishes missing grant, unavailable Runtime, empty chat, wrong instance and changed baseline; zero runs')
 
     with subprocess.Popen([launcher, '--native-bot', bot, '--orca-cli', host],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
