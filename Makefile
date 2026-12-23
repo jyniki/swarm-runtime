@@ -23,7 +23,7 @@ install: export SWARM_INSTALL_DIR := $(BIN)
 install:
 	python3 -B integrations/install.py env $(SWARM_BUILD)
 
-.PHONY: acceptance demo-acp release-check schema-check
+.PHONY: acceptance demo-acp demo-t3 release-check schema-check
 schema-check: build
 	python3 -B integrations/test_public_schema.py bin/swarmctl
 
@@ -50,7 +50,10 @@ acceptance: verify build
 	python3 -B integrations/benchmark_cost.py --check
 
 demo-acp: build
-	python3 -B examples/swarm-demo/test_t3.py
+	python3 -B integrations/acp_demo.py --bin bin/swarm
+
+demo-t3: build
+	python3 -B integrations/acp_demo.py --bin bin/swarm --t3
 
 # Local candidate only: require cached modules and an unused destination.
 release-check:

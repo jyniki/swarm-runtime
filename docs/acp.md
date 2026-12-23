@@ -4,7 +4,16 @@
 
 ## 直接复验
 
-在工程根目录执行：
+从工程根目录选择一个入口。需要 Git、Go、Make 和 Python 3.11+。每次使用独立 HOME、Git 根、数据库与回环端口，退出时清理。不访问真实模型。
+
+| 命令 | 验证范围 | 额外依赖 |
+| --- | --- | --- |
+| `make demo-acp` | 使用 `swarm acp --demo` 的 stdio 协议发送 `/check`，停止 Provider，再开新进程加载原会话、核对历史和 `/status` | 无 |
+| `make demo-t3` | 在临时 T3 中注册本地 ACP Provider，启动线程、查询、重启 T3 后再从同一线程查询 | `t3` CLI |
+
+成功时 JSON 输出 `provider`（`acp` 或 `t3`）、`models=synthetic`、`restored=true`、`source_clean=true`、`state=awaiting_review` 和 `counts=[1,1,1]`。这表示 100 个固定用例通过，仍待人工审查。恢复后的 Run ID 及 Worker、集成尝试均与首次一致。两个入口独立运行，无需其他工作台。也可[从发布包直接运行](release.md#试用-acp-或-t3)。
+
+维护者可进一步运行协议回归及可选互操作专项：
 
 ```sh
 make build
@@ -12,7 +21,7 @@ go test -race -run '^TestACP' -v ./internal/engine
 python3 -B examples/swarm-demo/test_t3.py
 ```
 
-最后一条命令启动隔离的 T3 和 Swarm，独立 HOME、Git 根、数据库、临时端口，模型请求为零。需系统 PATH 中有 T3、Git 和 Python 3.10+。可设置 `SWARM_TEST_BIN=/absolute/path/to/swarmctl` 指定待测构建。脚本验证一次真实 ACP 首轮、同线程续聊、关闭并重开 T3 后同线程查询、两个独立 MCP 来源显式绑定、只有一个 Run、一次 Worker + 一次集成复验、100 个合成测试及原工作树干净。Orca 和 Multica 是协议级模拟来源，未接触真实账号。
+最后一条命令额外将两个独立 MCP 来源显式绑定到 T3 的同一个 Run。Orca 和 Multica 是协议级模拟来源，未接触真实账号。可设置 `SWARM_TEST_BIN=/absolute/path/to/swarmctl` 指定待测构建。
 
 ## T3 宿主控制专项（2026-12-18）
 
@@ -37,7 +46,7 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 - `swarm acp --demo` 仅适用于隔离的 `demo_sessions=true` 实例，须只登记 `demo`，不配置扫描根和远端。只允许预定义的合成任务。测试服务会自动提供此环境。
 - `swarm acp --project NAME --allow-runs` 是显式授权模式。仅用于受信任的本地 `swarmd`，项目必须已在同一配置显式注册，`demo_sessions` 关闭，cwd 与注册 Git 根匹配。裸 `acp` 启动失败。此模式创建 local Run，可能将上下文发送给已配置的模型，执行已配置的本地 Worker 与项目检查。新建、追加、恢复执行需要宿主回应 `session/request_permission` 中的一次性允许；缺失、拒绝、取消、超时或错误均不派工。这个授权不代替仓库审批、团队权限和系统隔离。要求逐次人工确认时应明确配置 T3 的 `approval-required`，不能假定 CLI 新建线程默认会询问。拒绝路径使用真实宿主，允许后的恢复路径使用模拟回执。
 - 一次性权限的有效期为 `min(--wait, 2m)`。超时发生在提交前，迟到的允许不能授权后续目标。`TestACPExpiredApprovalCannotAuthorizeNextGoal` 覆盖首轮静默超时、第二轮收到旧批准与当前拒绝。提交后的进度等待单独计时，超时不会终止已提交的 Run。核对实际 Run 和回执，不能只看 T3 的按钮状态。
-- 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，`commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。部署参考 `examples/swarm-demo/test_t3.py`。旧版临时 Python ACP 脚本已移除，使用 Go 入口。
+- 两种模式均可使用 `--environment local` 指定受信任的实例命名空间。使用 `--wait 15m` 设置等待上限。T3 Provider 的 `commandPath` 使用本分支构建的可执行文件绝对路径，Demo 的 `commandArgs` 为 `["acp", "--demo"]`；环境应显式提供同一协调器的 `SWARM_HOME` 和 `SWARM_ADDR`。临时实例配置见 [`integrations/acp_demo.py`](../integrations/acp_demo.py)，Provider 由 Go 程序提供。
 - T3 可能在启动探测时以外部目录执行 `session/new`。这仅返回探测用模型目录，无法发起任务或读取历史。仅支持文本输入，拒绝图片、附件等未声明输入。T3 的首轮宿主包装和工具提示独立剥离；不从工具上下文扫描 Demo 命令。
 
 ## 操作语义

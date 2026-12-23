@@ -22,6 +22,8 @@ python3 -B integrations/quickstart.py --verify "$trial/result"
 
 `--output` 只写新目录，保留 `delivery.patch`、`evidence.json` 和 `verify.py`。临时服务退出后仍可重复运行 `--verify`。它在独立 Git 索引中应用补丁，按本版本样例核对文件和检查，不修改导出目录。它只验证此合成样例的一致性，不证明来源或真实模型可用。[从同批次压缩包试用](docs/release.md#在独立目录试运行)。
 
+想先试会话恢复，可以单独运行 `make demo-acp`，无需安装 T3。已安装 T3 Code CLI 时，运行 `make demo-t3`，脚本会在独立目录启动并重启临时 T3 服务，然后从原线程查询。两个入口任选其一。看到 `"restored": true` 和 `"counts": [1, 1, 1]` 表示恢复后仍只有一个 Run、一次固定验证任务和一次集成，结果待人工审查。详见 [ACP 与 T3 试用](docs/acp.md#直接复验)。
+
 ## 产品能力
 
 Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提供项目、目标范围、不可破坏项和验收检查，Runtime 负责识别项目基线、规划任务、并行执行、集成验证、有限返工、记录证据并交付 Git Worktree。工作台只负责发起请求和展示结果，不能绕过 Runtime 直接派工。

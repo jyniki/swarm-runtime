@@ -22,6 +22,8 @@ The demo starts a real coordinator in a temporary Git repository. Two fixed acti
 
 `--output` requires a new directory. It leaves `delivery.patch`, `evidence.json` and `verify.py` there after the service exits. Repeat the last command at any time. It checks the evidence and patch digest, replays the patch in a private Git index and compares both files with the expected demo before running the checks. It leaves the export untouched. This checks consistency for the fixed demo, not provenance or live model behavior.
 
+To try session recovery, run `make demo-acp` without a desktop app, or `make demo-t3` if the T3 Code CLI is installed. The first restarts the ACP provider and loads the saved conversation. The second restarts a temporary T3 server and queries the same thread. Look for `"restored": true` and `"counts": [1, 1, 1]`: one run, one fixed verification task and one integration, still awaiting human review. Neither demo uses a model account.
+
 `make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
 
 ```sh

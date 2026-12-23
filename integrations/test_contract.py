@@ -451,6 +451,23 @@ def check_client(exe, control):
         )
 
 
+def check_acp_demo(exe):
+    with tempfile.TemporaryDirectory(prefix='swarm-acp-') as tmp:
+        root = Path(tmp).resolve()
+        script = Path(__file__).resolve().with_name('acp_demo.py')
+        env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root/'existing'), TMPDIR=tmp)
+        subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+        env.update(GIT_DIR=str(root/'.git'), GIT_WORK_TREE=tmp, GIT_INDEX_FILE=str(root/'outer-index'))
+        before = snapshot(root)
+        result = json.loads(subprocess.check_output([sys.executable, '-B', script, '--bin', exe],
+                                                    cwd=root, env=env, timeout=45))
+        assert result['provider'] == 'acp' and result['models'] == 'synthetic'
+        assert result['counts'] == [1, 1, 1] and result['state'] == 'awaiting_review'
+        assert result['restored'] is True and result['source_clean'] is True
+        assert snapshot(root) == before
+        print('PASS: standalone ACP Demo, restored session and unchanged caller Git state')
+
+
 def check_quickstart(exe, script):
     with tempfile.TemporaryDirectory(prefix='swarm-quickstart-') as tmp:
         root = Path(tmp).resolve()
@@ -547,5 +564,6 @@ if __name__ == "__main__":
     check_coordinator(exe)
     check_cli(exe)
     check_quickstart(exe, Path(__file__).resolve().with_name('quickstart.py'))
+    check_acp_demo(exe)
     check_client(exe, False)
     check_client(exe, True)
