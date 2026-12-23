@@ -2,15 +2,13 @@
 
 当前协议是 `swarm/4`。Runtime 与 Studio 独立构建、独立发版；当前候选只支持全新空目录安装和同版恢复。协议、配置、SQLite 状态、授权、证据或模型绑定不匹配时直接拒绝业务访问和派工，不迁移、不覆盖、不隐式降级。
 
-## 当前工作候选（`f182fcd`）
+## PR #5 验收范围
 
-本页的“当前候选”指 Runtime `f182fcd79924c173b96ebd570fb537f8f9b5ab4d`，对应[公开 Draft PR #5](https://github.com/jyniki/swarm-runtime/pull/5)，基线为公开 `main` `40a41d52a0a840574efa23fa22c41d1e21c6e53d`。配套 Studio 当前本地 `main` 为 `7ee904db6ae20b89470ac651c45a7a63013ea15b`，版本仍为 `0.10.0-alpha.5` Build 7；Demo 基线为 `b314054cdf3f94d03d3d40bc888fa002c5665d2d`。
-
-本候选的本机离线放行已通过，GitHub 安全检查和 Ubuntu 离线检查已通过；macOS 15 arm64 检查因托管 runner 容量仍在排队。`f182fcd` 没有新的原生 Linux、远端节点、正式 Bot 或真实模型放行证据；下方历史批次的成品摘要和真实模型记录不能自动转移到本候选。PR 仍为 Draft，未合入或发布。
+[PR #5](https://github.com/jyniki/swarm-runtime/pull/5) 分两批核对：`7a5487f` 验证 macOS 与 Linux 独立构建、跨机 Git 交付及 Studio 配对；`a810208` 仅修改工作流，四项托管检查通过。详见[各批次证据](release-4-evidence.md)。这些检查未覆盖正式 Orca Bot、真实模型或发布签名。
 
 ## 历史批次与验证范围
 
-下列记录属于已核对的历史批次。它们用于复现方法和边界说明，不构成 `f182fcd` 的当前候选证据。合入源码与发布版本是两个不同步骤。
+历史数据用于复现，不代表其他提交已经通过同一验收。合入源码与发布版本是两个不同步骤。
 
 | 批次 | 验证范围 |
 |---|---|

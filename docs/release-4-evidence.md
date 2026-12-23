@@ -2,11 +2,20 @@
 
 这页按源码提交区分双机基线、公开合并和后续本地实测，不包含令牌、授权文件、原始模型请求正文或个人路径。原始 JSON、日志和交付补丁应保存在执行者的隔离证据目录中，并按下面的提交和摘要重新核对。
 
-## 当前工作候选
+## PR #5 验收批次
 
-当前工作候选是 Runtime `f182fcd79924c173b96ebd570fb537f8f9b5ab4d`，对应[公开 Draft PR #5](https://github.com/jyniki/swarm-runtime/pull/5)，基线为 `40a41d52a0a840574efa23fa22c41d1e21c6e53d`。本机离线检查、GitHub 安全检查和 Ubuntu 离线检查通过；macOS 15 arm64 检查仍在 GitHub runner 队列中。该候选尚未取得新的原生 Linux、远端、正式 Bot 或真实模型证据，也未合入 `main` 或创建发布 tag。
+[公开变更](https://github.com/jyniki/swarm-runtime/pull/5)以 `40a41d52a0a840574efa23fa22c41d1e21c6e53d` 为基线。下列证据分别绑定到执行检查的提交，不按分支名或 Alpha 版本号推断。
 
-本页下方的原生平台、双机和入口数据属于历史候选 `87a670b` / Studio `37c671f`；它们不自动证明 `f182fcd` 已通过相同门槛。新候选完成后必须追加绑定 `f182fcd`、构建主机、成品摘要和当次报告的证据。
+| 对象 | 证据 |
+|---|---|
+| [7a5487f](https://github.com/jyniki/swarm-runtime/commit/7a5487f126633f5fcc65d547adaa0e597101ed12) | Go 1.27.5，两端独立执行 `make release-check`。两个程序、两个平台归档、Demo 及两份 SBOM 的 SHA-256 逐项一致。`local-check.json` 按构建主机分别保留。 |
+| macOS arm64 | 程序 `c5454ce29fdf607f28e947a61c39c312cf4961c91d6c5ee5e13c378e193d1a74`；本机 `SHA256SUMS` 摘要 `2cff53996211f4c6ff75ae7408745ba6384e7409244fea287adad9a45ab4a120`。 |
+| Linux amd64 | 程序 `648dffaf8611217f7b54566e408ecf4dde62a003674574ace7cf282d06bc6ce8`；独立节点验证和[双机固定动作](remote-acceptance.md)通过，保留首次策略预检超时记录。 |
+| Studio `7ee904db6ae20b89470ac651c45a7a63013ea15b` + Runtime `7a5487f` | 0.10.0-alpha.5 Build 7，本地临时签名。身份、安装移动、卸载重装及 12 个实连场景通过。257 条事件重连未增加 Run 或尝试。 |
+| [a810208](https://github.com/jyniki/swarm-runtime/commit/a8102085125831eea16a446b8b661734f216f461) | 仅修改三份工作流。[macOS、Ubuntu](https://github.com/jyniki/swarm-runtime/actions/runs/51393422724) 与[两项安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51393422656)通过。本机 `make release-check` 通过，7 项成品摘要与 `7a5487f` 一致；本批 Linux 仅交叉构建。 |
+| Studio `e251be341c3e1dcd0b20a25ac2136ab505217aec` + Runtime `a810208` | 本机临时签名配对。41 项 Swift 测试、21 个回放场景和 12 个实连场景通过。离屏验证两版行意见定位、返回位置和重放去重，不代表前台辅助功能验收。 |
+
+以上测试使用自建 Demo。Magpie `0.1.7236` 和 `0.1.7254` 的[隔离故障检查](model-chain.md#正式模型验收前的故障检查)各通过 3/7，未启动正式模型验收。以下历史批次单独计数。
 
 ## 双机验收基线
 

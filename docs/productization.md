@@ -4,7 +4,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 
 ## 当前状态
 
-Runtime 当前工作候选为 `f182fcd79924c173b96ebd570fb537f8f9b5ab4d`，位于[公开 Draft PR #5](https://github.com/jyniki/swarm-runtime/pull/5)，尚未合入 `main`。安全检查和 Ubuntu 离线检查已通过，macOS 15 arm64 检查仍在 GitHub runner 队列中。Studio 独立维护，当前本地 `main` 为 `7ee904db6ae20b89470ac651c45a7a63013ea15b`，已完成本机配对身份复核。两个产品仍处于 Alpha 阶段；历史候选证据不能替代当前候选复验。各批次的源码、程序摘要和实测范围见[发布记录](release-4.md)。
+两个产品均处于 Alpha。按[验收批次](release-4-evidence.md)核对源码、平台、成品摘要和配对版本；[发布记录](release-4.md)列出各批次的适用范围。检查当前变更时，以待审提交自己的 CI 和实测记录为准。正式模型验收仍受[自动判档故障](model-chain.md#正式模型验收前的故障检查)阻塞。
 
 ### 已完成
 
