@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **总控决策范围**：隔离 Codex 规划和评审关闭内置网页搜索，避免工具适配时丢失模型错误码。个人 Codex 配置不变。
+
 - **总控重试策略变更**：`route-check` 与 `doctor` 新增 `controller_errors`，无法核对 `openai` 的 `errors=pass` 时阻止派工。仅有 429、通用 `rate_limit_error` 或相互矛盾的额度与限流信号时，回执使用 `limit_unspecified`。通过[隔离对照](docs/model-chain.md#总控额度与限流对照)分别核对停止派工和原因识别。
 
 - **发布预演**：手动运行 `Swarm Runtime release` 仅验证选中提交的 Linux 与 macOS 包，不再接受 `tag` 输入或发布。正式发布仅由版本 tag 推送触发，见[双平台流程](docs/release.md#github-双平台预演和发布)。
@@ -16,14 +18,14 @@
 - **ACP 和 T3 试用入口**：`make demo-acp` 改为不依赖桌面宿主的 ACP 会话恢复检查；`make demo-t3` 独立运行临时 T3 服务。两种模式都可从[原生 Demo 包](docs/release.md#试用-acp-或-t3)启动。发布复验会用解压后的 `swarm` 重新加载会话并核对执行尝试。跨端绑定保留为独立专项。
 - **远端验收入口变更**：真实模型混合、断线和审批前重启统一从 `stability_gate.py --execute` 启动。`dual_node.py` 和 `managed_live.py` 独立运行只做无推理检查。原直接执行参数已移除。单次诊断与完整批次分别留证，见[单次远端验收](docs/stability-gate.md#单次远端验收)。
 
-- **单端真实模型验收变更**：CLI、Studio、Orca、T3、Multica 和返工专项每次都先执行隔离网关正常对照和七项故障检查。失败时保留 `gateway/`，不会启动面向真实模型的 Demo 服务。通过后仍须核对程序、工具版本和本次报告。见[复验步骤](docs/model-chain.md#显式使用真实上游的隔离测试)。
+- **单端真实模型验收变更**：CLI、Studio、Orca、T3、Multica 和返工专项每次都先执行隔离网关正常对照、七项故障检查及两项 429 停工与归因检查。失败时保留 `gateway/`，不会启动面向真实模型的 Demo 服务。通过后仍须核对程序、工具版本和本次报告。见[复验步骤](docs/model-chain.md#显式使用真实上游的隔离测试)。
 
 - **路由预检收紧**：两个目标组及其模型的推理档位不可重复、为空字符串或带首尾空白。发现 `invalid_levels` 即拒绝派工。公开诊断 Schema 同步校验探测顺序、工具清单、模型绑定和判定结果。见[预检诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
 - **源码安装变更**：`make install` 需要 Python 3.11+，在目标文件系统暂存构建并独占创建四个命令，不再刷新仓库的 `bin/`。拒绝软链目标目录和已占用的入口（含失效软链）。遇到并发冲突时撤回本次仍可确认归属的文件，保留其他程序和原安装。
 - **首次试用**：新增[英文入口](README.en.md)。`quickstart.py --verify 结果目录` 可离线重复复验合成样例；修复结果位于其他 Git 仓库内时手动应用补丁显示成功却遗漏文件的问题。
 - **分发包变更**：两个平台的 Runtime 包增加 Apache-2.0 许可和分平台生成的第三方声明，Demo 包增加许可。原生复验拒绝缺件或声明不匹配的旧包，发布文件总数不变。
-- **稳定性验收变更**：混合与断线批次连接远端前须通过本机合成正常对照及七项故障检查，分别验证规划、Worker 与评审期间的分类失败。新增 `--series gateway` 单独复验，不使用 SSH 或真实模型。缺少 Worker 写入次数、节点或连续请求回执均不能计入通过样本。见[复验要求](docs/stability-gate.md)。
+- **稳定性验收变更**：混合与断线批次连接远端前须通过本机合成正常对照、七项故障和两项 429 检查。缺失、重复、跨批复用或修改 `limits.jsonl` 均不放行。新增 `--series gateway` 单独复验，不使用 SSH 或真实模型。缺少 Worker 写入次数、节点或连续请求回执均不能计入通过样本。见[复验要求](docs/stability-gate.md)。
 
 - **真实模型验收变更**：独立 Jcode 只开放 `write` 时，使用完整工具事件核对每名 Worker 的写入次数。区间 Demo 不接受没有写入证据的历史样本。新增 `test_model_chain.py --gateway-faults`，分类器失效后仍生成的网关不能通过正式模型验收。见[模型链检查](docs/model-chain.md)。
 

@@ -10,7 +10,8 @@ import subprocess
 import time
 
 from interval_demo import verify_routes
-from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_control, gateway_results
+from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
+                              gateway_results, limit_result, limit_results)
 
 ROOT = Path(__file__).resolve().parent
 WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3,
@@ -63,6 +64,48 @@ def save_summary(out, summary):
     tmp.replace(out / 'summary.json')
 
 
+def gateway_files(summary):
+    return {'control.json': summary['gateway']['control_sha256'],
+            'gateway.jsonl': summary['gateway']['sha256'], 'limits.jsonl': summary['limits']['sha256']}
+
+
+def record_cases(out, summary, save, name, rows):
+    summary['active'] = name + '.jsonl'
+    section = summary[name]
+    save()
+    log = out / summary['active']
+    cases = []
+    checksum = hashlib.sha256()
+    with log.open('xb') as stream:
+        for row in rows:
+            data = (json.dumps(row) + '\n').encode()
+            stream.write(data)
+            stream.flush()
+            checksum.update(data)
+            cases.append(row)
+            section['completed'] = len(cases)
+            save()
+    section['sha256'] = checksum.hexdigest()
+    return cases
+
+
+def limit_failures(rows, version, seen):
+    if tuple(row['fault'] for row in rows) != tuple(LIMIT_FAILURES):
+        return ['limit coverage']
+    failed = []
+    for row in rows:
+        code, rid = row['fault'], row['run']
+        stopped, confirmed = limit_result(code, row)
+        if not rid or rid in seen or row['gateway'] != version:
+            failed.append(code + ': identity')
+        elif not stopped or row.get('stopped_once') is not True:
+            failed.append(code + ': stop')
+        elif not confirmed or row.get('cause_confirmed') is not True:
+            failed.append(code + ': cause')
+        seen.add(rid)
+    return failed
+
+
 def check_gateway(exe, out, summary, save, current):
     pin = summary['candidate']
     summary['active'] = 'control.json'
@@ -79,22 +122,24 @@ def check_gateway(exe, out, summary, save, current):
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
         raise RuntimeError('gateway control failed')
-    summary['active'] = 'gateway.jsonl'
-    save()
-    rows = []
-    log = out / summary['active']
-    with log.open('x') as stream:
-        for row in gateway_results(exe):
-            print(json.dumps(row), file=stream, flush=True)
-            rows.append(row)
-            summary['gateway']['completed'] = len(rows)
-            save()
-    failed = gateway_failures(rows, pin['local_tools']['magpie'], control['run'])
-    summary['gateway'].update(failed=failed, sha256=digest(log))
-    if failed:
-        raise RuntimeError('gateway checks failed: ' + ', '.join(failed))
+    version = pin['local_tools']['magpie']
+    rows = record_cases(out, summary, save, 'gateway', gateway_results(exe))
+    failed = gateway_failures(rows, version, control['run'])
+    summary['gateway']['failed'] = failed
+    summary['limits'] = dict(passed=False, completed=0)
+    limits = record_cases(out, summary, save, 'limits', limit_results(exe))
+    seen = {control['run'], *(row['run'] for row in rows)}
+    limit_errors = limit_failures(limits, version, seen)
+    summary['limits']['failed'] = limit_errors
+    for name, expected in gateway_files(summary).items():
+        if digest(out / name) != expected:
+            raise RuntimeError(f'gateway report changed: {name}')
     if pin['local_tools'] != local_tools() or pin != dict(current(), local_tools=pin['local_tools']):
         raise RuntimeError('gateway tools or candidate changed during synthetic checks')
+    summary['limits']['passed'] = not limit_errors
+    if failed or limit_errors:
+        summary['active'] = 'gateway.jsonl' if failed else 'limits.jsonl'
+        raise RuntimeError('gateway checks failed: ' + ', '.join(failed + ['limit ' + e for e in limit_errors]))
     summary['gateway']['passed'] = True
 
 
@@ -116,14 +161,12 @@ def local_gateway(exe, out, entry):
         raise
     finally:
         save_summary(out, summary)
-    return dict(candidate=summary['candidate'], files={
-        'summary.json': digest(out / 'summary.json'),
-        'control.json': summary['gateway']['control_sha256'],
-        'gateway.jsonl': summary['gateway']['sha256'],
-    })
+    return dict(candidate=summary['candidate'], files={'summary.json': digest(out / 'summary.json'), **gateway_files(summary)})
 
 
 def verify_local_gateway(exe, out, receipt, policy):
+    if set(receipt['files']) != {'summary.json', 'control.json', 'gateway.jsonl', 'limits.jsonl'}:
+        raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
     if (policy.get('magpie_cli_version') != pin['local_tools']['magpie']
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
@@ -283,7 +326,7 @@ def main():
             summary['passed'] = True
             print('Isolated gateway control and all fault checks passed')
             return
-        files = {'control.json': summary['gateway']['control_sha256'], 'gateway.jsonl': summary['gateway']['sha256']}
+        files = gateway_files(summary)
         summary['files'] = files
         summary['active'] = 'preflight.json'
         save()

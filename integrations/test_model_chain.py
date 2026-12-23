@@ -455,6 +455,13 @@ def gateway_results(exe):
         yield row
 
 
+def limit_results(exe):
+    for code in LIMIT_FAILURES:
+        row = exercise(exe, fault=code)
+        row['stopped_once'], row['cause_confirmed'] = limit_result(code, row)
+        yield row
+
+
 def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False, fault=None, control=False):
     if sum(map(bool, (studio_dir, t3, multica, orca, repair, fault, control))) > 1:
         raise ValueError("Each test must use exactly one entry point")
@@ -568,9 +575,7 @@ if __name__ == "__main__":
         parser.error("Python assertions required")
     if args.limit_faults:
         passed = True
-        for code in LIMIT_FAILURES:
-            row = exercise(args.binary.resolve(strict=True), fault=code)
-            row['stopped_once'], row['cause_confirmed'] = limit_result(code, row)
+        for row in limit_results(args.binary.resolve(strict=True)):
             print(json.dumps(row), flush=True)
             passed &= row['cause_confirmed']
         sys.exit(0 if passed else 1)

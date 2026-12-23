@@ -45,6 +45,8 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 
 ### 总控额度与限流对照
 
+Runtime 在每个决策尝试的临时 Codex 配置里关闭内置网页搜索。规划和评审使用已授权的项目上下文，不需要搜索供应商。隔离对照中，Magpie 0.1.7271 在带网页搜索工具的请求上把两种 429 都转换为通用 `rate_limit_error`。关闭该工具后，网关保留了两种结构化错误码。Runtime 不改个人 Codex 配置，不解析报错文案，也不重写工具列表。
+
 在专用 Magpie 配置中用 `magpie provider openai` 核对 `errors pass`。仅在独立实例中，由该实例的管理员执行 `magpie provider set openai errors=pass`。这是提供商级设置，会影响同一实例中使用该提供商的其他客户端。Runtime 不写网关配置。收到请求前无法确认这一声明时，`controller_errors` 报 `controller_errors_unverified`，不生成策略指纹、不创建模型 Run。该设置不能证明网关一定保留上游错误码，也不能证明分类故障已被阻断。
 
 运行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`，分别在两个隔离的 Demo 中返回 `insufficient_quota` 和 `rate_limit_exceeded`。两次均使用 HTTP 429 与相同文案。只请求一次分类、一次规划生成，规划失败后不派工、不验证、不交付，才记录 `stopped_once=true`。网关保留了足以正确区分两种原因的结构化信号时，对应行才有 `cause_confirmed=true`。任何一行未确认都会返回非零退出码；两项单列，不抵扣下面七项检查。
@@ -81,7 +83,7 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 ## 显式使用真实上游的隔离测试
 
-每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照及七项故障检查。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
+每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照、七项故障检查和两项 429 对照。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
 
 ```sh
 python3 -B integrations/live.py --execute --entry cli --output /new/cli
@@ -91,7 +93,7 @@ python3 -B integrations/live.py --execute --entry orca --output /new/orca
 python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /new/multica
 ```
 
-检查 `<输出目录>/gateway/summary.json` 的 `passed` 和 `gateway.failed`，对照 `control.json`、`gateway.jsonl` 排查。它们只记录本次合成检查，不是模型交付证明。不得复用以前的检查结果。提交前和交付复核时，脚本分别比对 Runtime 程序摘要、工具版本、路由报告的 Magpie CLI 版本和三个检查文件的摘要。正式样本须同时检查进程退出 0、`evidence.json` 的 `gateway_rechecked=true`、`verified_routes=true`、`client_ok=true` 和 `gateway_summary_sha256`。检查不修改用户网关，无法证明外部服务在运行期间不会发生静默降级。
+检查 `<输出目录>/gateway/summary.json` 的 `passed`、`gateway.failed` 和 `limits.failed`，对照 `control.json`、`gateway.jsonl` 和 `limits.jsonl` 排查。它们只记录本次合成检查，不是模型交付证明。不得复用以前的检查结果。提交前和交付复核时，脚本分别比对 Runtime 程序摘要、工具版本、路由报告的 Magpie CLI 版本和四个检查文件（含汇总）的摘要。正式样本须同时检查进程退出 0、`evidence.json` 的 `gateway_rechecked=true`、`verified_routes=true`、`client_ok=true` 和 `gateway_summary_sha256`。检查不修改用户网关，无法证明外部服务在运行期间不会发生静默降级。
 
 Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试，检查回答引用 `check:verify`、原始问答关联、修订及 Attempt 不变，整轮请求上限 20。
 

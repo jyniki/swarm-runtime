@@ -22,6 +22,54 @@ from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
+    def limits(self):
+        return [dict(fault=code, models='synthetic', gateway='m', run=code, state='blocked',
+                     verified=False, delivered=False, attempts=[['plan', 'failed']], injected=[code],
+                     upstream=['jev-latest', 'gpt-6.3-astra'], failed=['controller'],
+                     calls=[dict(kind='controller', http_status=429, failure=failure)],
+                     stopped_once=True, cause_confirmed=True)
+                for code, failure in [('insufficient_quota', 'quota_exhausted'), ('rate_limit_exceeded', 'rate_limited')]]
+
+    def test_limits_must_be_verified_before_live_or_remote_execution(self):
+        for failure in ('retry', 'lost-code', 'duplicate', 'wrong-version', 'missing', 'reordered'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
+                rows = self.limits()
+                if failure == 'retry':
+                    rows[0]['upstream'].append('gpt-6.3-astra')
+                elif failure == 'lost-code':
+                    rows[1]['calls'][0]['failure'] = 'limit_unspecified'
+                elif failure == 'duplicate':
+                    rows[1]['run'] = self.fault_rows()[0]['run']
+                elif failure == 'wrong-version':
+                    rows[0]['gateway'] = 'other'
+                elif failure == 'missing':
+                    rows.pop()
+                else:
+                    rows.reverse()
+                out = Path(folder)/'report'
+                argv = ['gate', '--series', 'hybrid-once', '--candidate', folder, '--output', str(out),
+                        '--execute', '--host', 'fixture.invalid', '--node-version', 'v26.15.0']
+                pin = dict(head='a'*40, linux='l', mac='m', host='darwin-arm64')
+                with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
+                     patch.object(gate, 'local_tools', return_value={'magpie':'m'}), \
+                     patch.object(gate, 'gateway_control', return_value=self.control()), \
+                     patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+                     patch.object(gate, 'limit_results', return_value=rows), \
+                     patch.object(gate, 'sample', side_effect=AssertionError('unexpected SSH')) as remote, \
+                     patch.object(live, 'service', side_effect=AssertionError('unexpected live model')) as service:
+                    with self.assertRaisesRegex(RuntimeError, 'limit'):
+                        gate.main()
+                    with self.assertRaisesRegex(RuntimeError, 'limit'):
+                        live.exercise(Path(__file__), Path(folder)/'single')
+                    remote.assert_not_called()
+                    service.assert_not_called()
+                for report in [out, Path(folder)/'single/gateway']:
+                    summary = json.loads((report/'summary.json').read_text())
+                    self.assertFalse(summary['passed'] or summary['gateway']['passed'])
+                    self.assertEqual(summary['gateway']['failed'], [])
+                    self.assertTrue(summary['limits']['failed'])
+                    self.assertEqual(summary['limits']['sha256'], gate.digest(report/'limits.jsonl'))
+
     def control(self):
         return dict(status='PASS', models='synthetic', entry='CLI', gateway='m', run='control',
                     runs=1, workers=2, integrations=1, turns=4, generation_requests=6, delivery_hash='a'*64)
@@ -46,8 +94,8 @@ class GateTests(unittest.TestCase):
             with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                  patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
                  patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
-                 patch.object(gate, 'gateway_results', return_value=[dict(run='a')]), \
-                 patch.object(gate, 'gateway_failures', return_value=[]), \
+                 patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+                 patch.object(gate, 'limit_results', return_value=self.limits()), \
                  patch.object(gate, 'sample', side_effect=AssertionError('unexpected remote')) as remote:
                 with redirect_stdout(io.StringIO()):
                     gate.main()
@@ -58,6 +106,9 @@ class GateTests(unittest.TestCase):
             self.assertNotIn('active', summary)
             self.assertEqual(summary['request_limit'], 0)
             self.assertEqual(summary['gateway']['control_sha256'], gate.digest(out/'control.json'))
+            self.assertTrue(summary['limits']['passed'])
+            self.assertEqual(summary['limits']['completed'], 2)
+            self.assertEqual(summary['limits']['sha256'], gate.digest(out/'limits.jsonl'))
 
     def test_local_and_live_flags_do_not_mix(self):
         with tempfile.TemporaryDirectory() as root, patch.object(gate, 'frozen') as frozen:
@@ -126,7 +177,7 @@ esac
                         self.assertEqual(studio, root if mode == 'hybrid-once' else None)
                         self.assertEqual(driver, 'dual' if mode == 'hybrid-once' else 'managed')
                         if mode == 'changed':
-                            (out/'gateway.jsonl').write_text('changed')
+                            (out/'limits.jsonl').write_text('changed')
                         row = {'run':'one'}
                     path.write_text(json.dumps(row))
                     return row, gate.digest(path)
@@ -135,6 +186,7 @@ esac
                      patch.object(gate, 'local_tools', return_value={'magpie':'m'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
                      patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+                     patch.object(gate, 'limit_results', return_value=self.limits()), \
                      patch.object(gate, 'sample', side_effect=remote) as samples, \
                      patch.object(gate, 'evaluate', return_value=('one', 6)) as evaluate_sample:
                     if mode == 'changed':
@@ -242,6 +294,7 @@ esac
                      patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
                      patch('test_model_chain.exercise', side_effect=synthetic), \
+                     patch.object(gate, 'limit_results', return_value=self.limits()), \
                      patch.object(gate, 'sample', side_effect=AssertionError('unexpected remote')) as remote:
                     with self.assertRaisesRegex(RuntimeError, 'gateway'):
                         gate.main()
@@ -289,6 +342,7 @@ esac
                 with patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
                      patch.object(gate, 'gateway_results', return_value=rows), \
+                     patch.object(gate, 'limit_results', return_value=self.limits()), \
                      patch.object(live, 'service', side_effect=AssertionError('live service started')) as service:
                     with self.assertRaisesRegex(RuntimeError, 'classifier_503'):
                         live.exercise(Path(__file__), out, entry=entry, question=entry == 'studio')
@@ -298,8 +352,20 @@ esac
                 self.assertEqual(report['gateway']['failed'], ['classifier_503'])
                 self.assertFalse((out/'evidence.json').exists())
 
+    def test_receipt_cannot_omit_the_limit_evidence(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
+             patch.object(gate, 'gateway_control', return_value=self.control()), \
+             patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+             patch.object(gate, 'limit_results', return_value=self.limits()):
+            out = Path(root)/'gateway'
+            exe = Path(__file__)
+            receipt = gate.local_gateway(exe, out, 'studio-managed')
+            receipt['files'].pop('limits.jsonl')
+            with self.assertRaisesRegex(RuntimeError, 'incomplete'):
+                gate.verify_local_gateway(exe, out, receipt, dict(magpie_cli_version='m'))
+
     def test_single_entry_requires_same_binary_and_gateway(self):
-        for drift in ('binary', 'version', 'control.json', 'gateway.jsonl', 'summary.json', 'none'):
+        for drift in ('binary', 'version', 'control.json', 'gateway.jsonl', 'limits.jsonl', 'summary.json', 'none'):
             with self.subTest(drift=drift), tempfile.TemporaryDirectory() as root:
                 out = Path(root) / 'result'
                 exe = Path(root) / 'swarmctl'
@@ -320,6 +386,7 @@ esac
                     yield ctl, None, {}, policy
                 with patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
+                     patch.object(gate, 'limit_results', return_value=self.limits()), \
                      patch.object(gate, 'gateway_results', side_effect=faults), patch.object(live, 'service', side_effect=ready) as service:
                     with self.assertRaisesRegex(RuntimeError, 'submitted' if drift == 'none' else 'changed'):
                         live.exercise(exe, out)

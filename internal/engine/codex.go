@@ -41,6 +41,7 @@ func (codexCommanderAdapter) Decide(ctx context.Context, req adapter.DecisionReq
 	dir := req.Directory
 	h := filepath.Dir(req.Catalog)
 	toml := fmt.Sprintf(`model_provider = "magpie"
+web_search = "disabled"
 model_catalog_json = %q
 model = %q
 [model_providers.magpie]
