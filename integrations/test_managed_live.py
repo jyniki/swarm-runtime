@@ -6,6 +6,8 @@ from contextlib import contextmanager, redirect_stdout
 import hashlib
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -126,8 +128,23 @@ class OfflineTests(unittest.TestCase):
             live.subprocess, "check_output", return_value="{}"
         ) as ssh:
             live.main()
-        params = ast.literal_eval(ssh.call_args.kwargs["input"].splitlines()[0].split("=", 1)[1])
+        program = ssh.call_args.kwargs["input"]
+        params = ast.literal_eval(program.splitlines()[0].split("=", 1)[1])
         self.assertEqual((params[0], params[-1]), ("preflight", 300))
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, '-I', '-B', '-S', '-'], cwd=folder, text=True, check=True, timeout=10,
+                           input="__name__ = 'probe'\n" + program + '''
+verify_demo_writes([dict(result=dict(files=[name], jcode_write_calls=1)) for name in ('intervals.py','serialize.py')])
+try:
+    verify_evidence({}, {'calls': []})
+except AssertionError:
+    pass
+else:
+    raise AssertionError('accepted missing receipts')
+unit = {}
+exec(DRILL[-2], unit)
+assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepare', 'coordinator', 'host_service'))
+''')
         harness = {}
         exec(params[-2], harness)
         watchdog, hard = live.lifetimes(300)

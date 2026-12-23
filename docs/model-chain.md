@@ -56,11 +56,11 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 | Worker 模型返回 503 | 只尝试指定 Worker 模型；没有集成或评审 |
 | 网关在分类时中断 | 规划受阻；没有后续生成或派工 |
 
-所有故障均须有对应阶段的失败回执、无已验证交付且原检出干净。Magpie `0.1.6649` 和 `0.1.7180` 的 macOS arm64 隔离实测中，Jev 返回 503 和超时均仍发生生成。`0.1.7191` 的独立 503 对照也仍生成；只在 Worker 或评审阶段返回 503 时，两次合成任务均到达 `ready`。`0.1.7194` 仅复测了正常对照和持续 503：后者出现五次失败的分类请求后仍生成一次并返回 HTTP 200。**这四个版本均未通过自动判档故障验收。** Runtime 未收到可关联的分类失败信号。正常样本中请求与出口档位相等也不能单独证明降级。需要网关在分类失败时拒绝生成，并重新运行以上检查；不能用固定档位、其他模型或相邻用量记录替代。稳定性批次在连接远端前强制执行此检查，单次 Demo 成功不能替代整批验收。
+所有故障均须有对应阶段的失败回执、无已验证交付且原检出干净。Magpie `0.1.6649` 和 `0.1.7180` 的 macOS arm64 隔离实测中，Jev 返回 503 和超时均仍发生生成。`0.1.7191` 的独立 503 对照也仍生成；只在 Worker 或评审阶段返回 503 时，两次合成任务均到达 `ready`。`0.1.7194` 仅复测了正常对照和持续 503：后者出现五次失败的分类请求后仍生成一次并返回 HTTP 200。`0.1.7208` 的正常对照通过，但首次分类持续 503、超时、仅 Worker 阶段或仅评审阶段分类 503 时，四次合成任务均到达 `ready`；总控不可用、Worker 不可用和网关中断三项按预期阻塞。**这五个版本均未通过自动判档故障验收。** Runtime 未收到可关联的分类失败信号。正常样本中请求与出口档位相等也不能单独证明降级。需要网关在分类失败时拒绝生成，并重新运行以上检查；不能用固定档位、其他模型或相邻用量记录替代。稳定性批次在连接远端前强制执行此检查，单次 Demo 成功不能替代整批验收。
 
 ## 显式使用真实上游的隔离测试
 
-每条命令都使用本机已配置的 Magpie，会实际计费。使用新输出目录，一次只测一个入口。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
+每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照及七项故障检查。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
 
 ```sh
 python3 -B integrations/live.py --execute --entry cli --output /new/cli
@@ -69,6 +69,8 @@ python3 -B integrations/live.py --execute --entry t3 --output /new/t3
 python3 -B integrations/live.py --execute --entry orca --output /new/orca
 python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /new/multica
 ```
+
+检查 `<输出目录>/gateway/summary.json` 的 `passed` 和 `gateway.failed`，对照 `control.json`、`gateway.jsonl` 排查。它们只记录本次合成检查，不是模型交付证明。不得复用以前的检查结果。提交前和交付复核时，脚本分别比对 Runtime 程序摘要、工具版本、路由报告的 Magpie CLI 版本和三个检查文件的摘要。正式样本须同时检查进程退出 0、`evidence.json` 的 `gateway_rechecked=true`、`verified_routes=true`、`client_ok=true` 和 `gateway_summary_sha256`。检查不修改用户网关，无法证明外部服务在运行期间不会发生静默降级。
 
 Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试，检查回答引用 `check:verify`、原始问答关联、修订及 Attempt 不变，整轮请求上限 20。
 

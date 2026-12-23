@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from fixture import binary
-from live import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
+from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
 # Only the peer publishes, exclusively into its own temporary bare repository.

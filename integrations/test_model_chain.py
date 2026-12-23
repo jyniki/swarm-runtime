@@ -15,7 +15,7 @@ from pathlib import Path
 
 from benchmark import command, env_for, service
 from route_fixture import MODELS
-from live import VERIFY, verify_evidence
+from interval_demo import VERIFY, verify_evidence
 
 GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
                   'controller_down', 'worker_down', 'gateway_down')

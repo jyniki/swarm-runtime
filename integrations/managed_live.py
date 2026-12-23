@@ -14,6 +14,10 @@ import subprocess
 import sys
 import time
 
+if "DRILL" not in globals():
+    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence
+    from live import coordinator, prepare
+
 
 WINDOWS = (54, 120, 300)
 CLOCK_TOLERANCE_NS = 250_000_000
@@ -531,7 +535,6 @@ def assess_restart(report):
 def main():
     import inspect
     import fixture
-    import live
     from studio_service import ssh, validate
 
     p = argparse.ArgumentParser(description=__doc__)
@@ -558,15 +561,15 @@ def main():
     validate("status", args.release, args.peer_sha256)
     tag = secrets.token_hex(16)
     host_code = "import hashlib, json, os, shutil, socket, subprocess, sys, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
-    host_code += f"VERIFY={live.VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
+    host_code += f"VERIFY={VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.git_env, fixture.fixture_env, live.prepare, live.coordinator,
+            fixture.git_env, fixture.fixture_env, prepare, coordinator,
             wait_for, publish, clock_offset, host_service
         ]
     )
-    source = inspect.getsource(live.verify_demo_writes) + "\n" + inspect.getsource(live.verify_evidence) + "\n" + Path(__file__).read_text()
+    source = inspect.getsource(verify_demo_writes) + "\n" + inspect.getsource(verify_evidence) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (
@@ -579,7 +582,7 @@ def main():
             host_code if phase != "finish" else None,
             args.offline_seconds,
         )
-        code = f"DRILL={params!r}\nGOAL={live.GOAL!r}\nVERIFY={live.VERIFY!r}\n" + source
+        code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source
         return json.loads(subprocess.check_output(ssh(args.host), input=code, text=True, timeout=90))
 
     if not args.execute:

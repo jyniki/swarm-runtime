@@ -123,10 +123,10 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 验证和发布
 
-`route-check` 只核对声明。Magpie `0.1.6649`、`0.1.7180`、`0.1.7191` 和 `0.1.7194` 在隔离实验中遇到 Jev 503 仍继续生成，尚未通过[自动判档故障验收](docs/model-chain.md)。不能用请求档位替代实际生效值。使用[本机网关检查](docs/stability-gate.md#本机网关检查)可独立复验，不需要 SSH 或真实模型额度。
+`route-check` 只核对声明。Magpie `0.1.6649`、`0.1.7180`、`0.1.7191`、`0.1.7194` 和 `0.1.7208` 在隔离实验中遇到 Jev 503 仍继续生成，尚未通过[自动判档故障验收](docs/model-chain.md)。不能用请求档位替代实际生效值。使用[本机网关检查](docs/stability-gate.md#本机网关检查)可独立复验，不需要 SSH 或真实模型额度。
 
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
 
 [安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口实测范围](docs/release-4.md) · [T3 会话恢复](docs/acp.md)
 
-[Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute --output /new/dir`，该命令消耗已配置的模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。
+[Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute --output /new/dir`，该命令先执行隔离网关检查，全部通过后才会使用已配置的真实模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。

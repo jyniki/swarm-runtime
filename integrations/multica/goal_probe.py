@@ -7,7 +7,7 @@ import sys
 import time
 
 from fixture import git_env
-from live import ACCEPTANCE, GOAL
+from interval_demo import ACCEPTANCE, GOAL
 from test_model_chain import exercise
 
 

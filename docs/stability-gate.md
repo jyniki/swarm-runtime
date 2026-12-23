@@ -12,6 +12,8 @@ python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDA
 
 只有进程退出 0 且 `passed=true` 才算本机工具与合成上游通过。配置预检不能证明这一点；此检查也不能证明个人网关或远端服务的实际行为。
 
+[单端真实模型验收](model-chain.md#显式使用真实上游的隔离测试)复用上述正常对照与故障判定，输出在该次验收的 `gateway/` 子目录。单端检查绑定指定的本机程序；它不验证跨平台构建，不代替固定提交的双机批次。
+
 ## 双机批次
 
 只对已授权、独立的 Demo 节点运行。离线测试 `make acceptance` 不连服务器或调用模型。以下两组命令需要真实推理、临时用户服务及已安装的同版 Linux 候选；不能用于正式项目。`CANDIDATE` 是 `make release-check` 的结果目录，源码须为对应的干净提交。先按 [双机说明](dual-node.md) 完成 Linux 原生执行、CLI 对照和无生成预检。两组串行执行；每组输出到全新目录。

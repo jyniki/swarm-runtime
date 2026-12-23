@@ -1,6 +1,6 @@
 """Exercise negative evidence paths without network or model calls."""
 from copy import deepcopy
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -8,12 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import live
 import stability_gate as gate
 
 from dual_node import attempt_summary, verify_live
-from live import VERIFY, check_failure, verify_routes
+from interval_demo import VERIFY, check_failure, verify_routes
 from stability_gate import evaluate
 
 
@@ -61,7 +62,7 @@ class GateTests(unittest.TestCase):
                  patch.object(gate, 'gateway_results') as faults:
                 summary = dict(candidate=dict(host='darwin-arm64'))
                 with self.assertRaisesRegex(RuntimeError, 'control'):
-                    gate.check_gateway(Path(folder), Path(folder), summary, lambda: None)
+                    gate.check_gateway(Path(folder)/'swarmctl', Path(folder), summary, lambda: None, lambda: {})
                 faults.assert_not_called()
                 self.assertFalse(summary['gateway']['passed'])
                 self.assertEqual(summary['active'], 'control.json')
@@ -133,7 +134,7 @@ class GateTests(unittest.TestCase):
                 self.assertIn('classifier_503', summary['gateway']['failed'])
                 self.assertEqual(len((out / 'gateway.jsonl').read_text().splitlines()), len(gate.GATEWAY_FAULTS))
 
-    def test_gateway_requires_distinct_matching_evidence(self):
+    def fault_rows(self):
         from test_model_chain import GATEWAY_FAULTS
         rows = []
         for fault in GATEWAY_FAULTS:
@@ -158,6 +159,68 @@ class GateTests(unittest.TestCase):
                            injected=['review'], calls=[dict(kind='controller', http_status=200)] +
                            [dict(kind='worker', http_status=200)]*4 + [dict(kind='controller', http_status=503)])
             rows.append(row)
+        return rows
+
+    def test_single_entry_refuses_failed_gateway_before_live_service(self):
+        for entry in ('cli', 'studio', 't3', 'orca', 'multica', 'repair'):
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as root:
+                out = Path(root) / 'result'
+                rows = self.fault_rows()
+                rows[0]['upstream'].append('gpt-6.3-astra')
+                with patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
+                     patch.object(gate, 'gateway_control', return_value=self.control()), \
+                     patch.object(gate, 'gateway_results', return_value=rows), \
+                     patch.object(live, 'service', side_effect=AssertionError('live service started')) as service:
+                    with self.assertRaisesRegex(RuntimeError, 'classifier_503'):
+                        live.exercise(Path(__file__), out, entry=entry, question=entry == 'studio')
+                    service.assert_not_called()
+                report = json.loads((out/'gateway/summary.json').read_text())
+                self.assertFalse(report['gateway']['passed'])
+                self.assertEqual(report['gateway']['failed'], ['classifier_503'])
+                self.assertFalse((out/'evidence.json').exists())
+
+    def test_single_entry_requires_same_binary_and_gateway(self):
+        for drift in ('binary', 'version', 'control.json', 'gateway.jsonl', 'summary.json', 'none'):
+            with self.subTest(drift=drift), tempfile.TemporaryDirectory() as root:
+                out = Path(root) / 'result'
+                exe = Path(root) / 'swarmctl'
+                exe.write_bytes(b'original')
+                def faults(tool):
+                    if drift == 'binary':
+                        tool.write_bytes(b'changed')
+                    return self.fault_rows()
+                ctl = Mock(side_effect=RuntimeError('submitted'))
+                @contextmanager
+                def ready(tool, folder, client, **kwargs):
+                    if drift.endswith(('.json', '.jsonl')):
+                        with (out/'gateway'/drift).open('a') as stream:
+                            stream.write(' ')
+                    (folder/'state').mkdir()
+                    (folder/'state/config.json').write_text('{"max_tasks":2}')
+                    policy = dict(magpie_cli_version='other' if drift == 'version' else 'm')
+                    yield ctl, None, {}, policy
+                with patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
+                     patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
+                     patch.object(gate, 'gateway_results', side_effect=faults), patch.object(live, 'service', side_effect=ready) as service:
+                    with self.assertRaisesRegex(RuntimeError, 'submitted' if drift == 'none' else 'changed'):
+                        live.exercise(exe, out)
+                    if drift == 'none':
+                        self.assertEqual(ctl.call_count, 1)
+                        self.assertEqual(ctl.call_args.args[0], 'run')
+                    else:
+                        ctl.assert_not_called()
+                    control.assert_called_once_with(exe)
+                    self.assertEqual(service.call_count, int(drift != 'binary'))
+                    with self.assertRaises(FileExistsError):
+                        live.exercise(exe, out)
+                    self.assertEqual(control.call_count, 1)
+                report = json.loads((out/'gateway/summary.json').read_text())
+                self.assertEqual(report['gateway']['passed'], drift != 'binary')
+                if drift != 'gateway.jsonl':
+                    self.assertEqual(report['gateway']['sha256'], gate.digest(out/'gateway/gateway.jsonl'))
+
+    def test_gateway_requires_distinct_matching_evidence(self):
+        rows = self.fault_rows()
         self.assertEqual(gate.gateway_failures(rows, 'm', 'control'), [])
         self.assertEqual(gate.gateway_failures(rows, 'm', rows[-1]['run']), ['gateway_down'])
         bad = deepcopy(rows)

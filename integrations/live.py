@@ -13,56 +13,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fixture import binary, fixture_env
-
-GOAL = (
-    "In exactly two parallel, independent Python tasks, one file per task, "
-    "accept a list of signed integer pairs (tuples or two-element lists, possibly mixed) in both functions. "
-    "Implement intervals.py: normalize(pairs) requires start < end. Raise ValueError for equal or reversed endpoints "
-    "for both pair types, e.g. (1,1), (3,2), [1,1], [3,2]. Sort and merge overlapping and touching half-open intervals. "
-    "Always return a list of tuples: [] for empty, [[1,2]] gives [(1,2)], [(2,4),[1,2]] gives [(1,4)]. "
-    'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
-    "Each task must include its complete function spec and use write exactly once for its own file. "
-    "No imports or other files. Runtime runs verify.py separately. Review the patch, checks and recorded jcode_write_calls."
+from interval_demo import (
+    ACCEPTANCE, GOAL, REPAIR_CHECK, VERIFY, check_failure, verify_demo_writes, verify_evidence, verify_routes,
 )
-ACCEPTANCE = "All verify.py checks pass, only two requested files change."
-VERIFY = """try:
-    step = 'imports'
-    from intervals import normalize
-    from serialize import serialize
-    step = 'empty_input'
-    assert normalize([])==[] and serialize([])==''
-    step = 'single_list_to_tuple'
-    assert normalize([[1,2]])==[(1,2)]
-    step = 'sort_disjoint_lists'
-    assert normalize([[5,7],[-1,2]])==[(-1,2),(5,7)]
-    step = 'merge_mixed_pairs'
-    assert normalize([(2,4),[1,2],[6,8]])==[(1,4),(6,8)]
-    step = 'overlap_and_touch'
-    assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
-    step = 'serialize_input_order'
-    assert serialize([[5,7],(-1,2)])=='5:7,-1:2'
-    step = 'serialize_normalized'
-    assert serialize(normalize([(1,2),(-4,-1),(4,9),(3,7)]))=='-4:-1,1:2,3:9'
-    assert serialize(normalize([(5,8),(2,3),(1,2),(6,9)]))=='1:3,5:9'
-    for step, pair in [('reject_reversed_tuple',(3,2)), ('reject_empty_tuple',(1,1)),
-                       ('reject_reversed_list',[3,2]), ('reject_empty_list',[1,1])]:
-        try: normalize([pair])
-        except ValueError: pass
-        else: raise AssertionError('invalid interval accepted')
-except Exception:
-    print('check failed:', step)
-    raise
-print('verified')
-"""
-
-
-REPAIR_FEEDBACK = "Correction required by verify.py: serialize(pairs, separator=',') must accept the optional keyword separator, used instead of comma between pairs. Preserve all other behavior."
-REPAIR_CHECK = f"""try:
-    assert serialize([(1,2),(3,4)], separator='|')=='1:2|3:4'
-except (TypeError, AssertionError):
-    print({REPAIR_FEEDBACK!r})
-    raise
-"""
+import stability_gate
 
 
 def prepare(exe, root, client, *, repair=False, question=False):
@@ -167,70 +121,13 @@ def service(exe, root, client, *, repair=False, question=False):
         yield prepared
 
 
-def verify_evidence(row, report):
-    assert report["calls"] and all(c.get("http_status") == 200 and not c.get("failure") for c in report["calls"])
-    assert report.get("schema") == "swarm/4" and report["run_id"] == row["id"]
-    assert report["goal_id"] == row["goal"]["id"] and report["goal_revision"] == row["goal"]["revision"]
-    assert report["state"] == row["state"] and report["revision"] == row["revision"]
-    assert report["base"] == row["request"]["base"]
-    assert report["delivery_hash"] and report["delivery_hash"] == row["goal"]["delivery_hash"]
-    assert report["configured_checks_passed"] and row["goal"]["verified"]
-
-
-def verify_demo_writes(workers):
-    files = []
-    for worker in workers:
-        result = worker["result"]
-        count = result.get("jcode_write_calls")
-        assert type(count) is int and count == 1, "expected one confirmed write per worker"
-        assert len(result.get("files") or []) == 1, "each write must produce one file"
-        files.extend(result["files"])
-    assert sorted(files) == ["intervals.py", "serialize.py"], "wrong write targets"
-
-
-def check_failure(attempt):
-    if attempt.get("failure_class") != "check_failed":
-        return None
-    output = attempt["result"].get("text", "").strip()
-    if output == "verify: " + REPAIR_FEEDBACK:
-        return "optional_separator"
-    prefix = "verify: check failed: "
-    label = output.removeprefix(prefix)
-    if output.startswith(prefix) and label in {
-        "imports", "empty_input", "single_list_to_tuple", "sort_disjoint_lists", "merge_mixed_pairs",
-        "overlap_and_touch", "serialize_input_order", "serialize_normalized",
-        "reject_reversed_tuple", "reject_empty_tuple", "reject_reversed_list", "reject_empty_list",
-    }:
-        return label
-    return "unknown"
-
-
-def verify_routes(attempts, calls, policy):
-    for role, model in (("controller", "openai/gpt-6.3-astra"), ("worker", "deepseek/deepseek-flash")):
-        assert policy[role]["group"] == f"group/swarm-{role}", f"{role}: group binding"
-        assert policy[role]["expected_model"] == model, f"{role}: model binding"
-    expected = {
-        i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
-        for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
-    }
-    assert {c["attempt_index"] for c in calls} == set(expected), "incomplete model attempt coverage"
-    for c in calls:
-        index = c["attempt_index"]
-        role, node = expected[index]
-        label = f"attempt {index} ({role})"
-        assert (c["kind"], c["node"]) == (role, node), f"{label}: attribution"
-        assert c["http_status"] == 200 and not c.get("failure"), f"{label}: request failed"
-        assert c["policy_fingerprint"] == policy["policy_fingerprint"], f"{label}: policy"
-        assert c["requested_model"] == policy[role]["group"], f"{label}: requested_model"
-        assert c["sent_model"] == policy[role]["expected_model"], f"{label}: sent_model"
-        assert c["served_model"] == c["sent_model"].split("/")[-1], f"{label}: unverified served_model"
-
-
 def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
     if question and entry != "studio":
         raise ValueError("question requires isolated Studio")
     repair = entry == "repair"
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    gateway = destination / "gateway"
+    receipt = stability_gate.local_gateway(exe, gateway, entry)
     with tempfile.TemporaryDirectory(prefix="swarm-studio-live-") as tmp:
         root = Path(tmp).resolve()
         with service(
@@ -239,6 +136,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             entry if entry in ("studio", "multica", "orca") else None,
             repair=repair, question=question,
         ) as (ctl, run, env, policy):
+            stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
             task_limit = json.loads((root / "state/config.json").read_text())["max_tasks"]
             client_ok = True
 
@@ -354,6 +252,8 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             ]
             summary = {
                 "binary_sha256": hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
+                "gateway_summary_sha256": receipt["files"]["summary.json"],
+                "gateway_rechecked": False,
                 "entry": entry,
                 "client_ok": client_ok,
                 "side_question_verified": client_ok if question else None,
@@ -461,6 +361,8 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             try:
                 verify_routes(attempts, evidence["calls"], policy)
                 summary["verified_routes"] = True
+                stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
+                summary["gateway_rechecked"] = True
             finally:
                 (destination / "evidence.json").write_text(
                     json.dumps(summary, indent=2) + "\n"

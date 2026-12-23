@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from live import verify_routes
+from interval_demo import verify_routes
 from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_control, gateway_results
 
 ROOT = Path(__file__).resolve().parent
@@ -55,13 +55,18 @@ def gateway_failures(rows, version, control_id):
     return failed
 
 
-def check_gateway(release, out, summary, save):
+def save_summary(out, summary):
+    tmp = out / 'summary.part'
+    tmp.write_text(json.dumps(summary, indent=2) + '\n')
+    tmp.replace(out / 'summary.json')
+
+
+def check_gateway(exe, out, summary, save, current):
     pin = summary['candidate']
     summary['active'] = 'control.json'
     summary['gateway'] = dict(passed=False, completed=0)
     save()
     pin['local_tools'] = local_tools()
-    exe = release / ('swarmctl-' + pin['host'])
     control = gateway_control(exe)
     baseline = out / summary['active']
     with baseline.open('x') as stream:
@@ -86,8 +91,44 @@ def check_gateway(release, out, summary, save):
     summary['gateway'].update(failed=failed, sha256=digest(log))
     if failed:
         raise RuntimeError('gateway checks failed: ' + ', '.join(failed))
-    assert pin['local_tools'] == local_tools() and all(pin[k] == v for k, v in frozen(release).items())
+    if pin['local_tools'] != local_tools() or pin != dict(current(), local_tools=pin['local_tools']):
+        raise RuntimeError('gateway tools or candidate changed during synthetic checks')
     summary['gateway']['passed'] = True
+
+
+def local_gateway(exe, out, entry):
+    if not __debug__:
+        raise RuntimeError('gateway checks require assertions')
+    out.mkdir(mode=0o700)
+
+    def current():
+        return dict(binary_sha256=digest(exe))
+
+    summary = dict(entry=entry, candidate=current(), models='synthetic', passed=False)
+    try:
+        check_gateway(exe, out, summary, lambda: save_summary(out, summary), current)
+        del summary['active']
+        summary['passed'] = True
+    except BaseException as error:
+        summary['stopped'] = type(error).__name__
+        raise
+    finally:
+        save_summary(out, summary)
+    return dict(candidate=summary['candidate'], files={
+        'summary.json': digest(out / 'summary.json'),
+        'control.json': summary['gateway']['control_sha256'],
+        'gateway.jsonl': summary['gateway']['sha256'],
+    })
+
+
+def verify_local_gateway(exe, out, receipt, policy):
+    pin = receipt['candidate']
+    if (policy.get('magpie_cli_version') != pin['local_tools']['magpie']
+            or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
+        raise RuntimeError('gateway tools or candidate changed after synthetic checks')
+    for name, expected in receipt['files'].items():
+        if digest(out / name) != expected:
+            raise RuntimeError(f'gateway report changed: {name}')
 
 
 def evaluate(record, window, pin):
@@ -166,9 +207,7 @@ def main():
     summary = dict(passed=False, series=args.series, host=args.host, candidate=pin, windows=windows,
                    request_limit=len(windows)*16, results=[])
     def save():
-        tmp = out / 'summary.part'
-        tmp.write_text(json.dumps(summary, indent=2) + '\n')
-        tmp.replace(out / 'summary.json')
+        save_summary(out, summary)
     def run(name, script, flags, deadline):
         cmd = [sys.executable, '-B', str(ROOT / script), '--host', args.host,
                '--release', pin['head'][:7], '--peer-sha256', pin['linux'], *flags]
@@ -182,7 +221,7 @@ def main():
     node = ['--node-version', args.node_version]
     mac = ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
-        check_gateway(release, out, summary, save)
+        check_gateway(release / ('swarmctl-' + pin['host']), out, summary, save, lambda: frozen(release))
         if args.series == 'gateway':
             del summary['active']
             summary['passed'] = True
