@@ -147,7 +147,7 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 func classificationFailed(header http.Header) bool {
 	values := header.Values("X-Magpie-Classifier-Status")
 	if len(values) == 0 {
-		return false
+		return true
 	}
 	return len(values) != 1 || !one(strings.ToLower(strings.TrimSpace(values[0])), "ok", "success", "succeeded")
 }

@@ -100,6 +100,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Magpie-Classifier-Status", "ok")
 		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 		select {

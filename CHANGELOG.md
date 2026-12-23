@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **分类状态证据收紧**：模型响应缺少 `X-Magpie-Classifier-Status` 时直接阻断本回合并记录 `classification failed`，不再把没有判档证据的 HTTP 200 当作成功。旧版 Magpie 若不提供该响应头会安全失败，须升级网关后重新通过故障门禁。
+
 - **固定模型预检变更**：模型组以外还须逐个核对 `openai`、`deepseek`、`jevgo` 均未配置备用模型。`doctor` 和 `route-check` 增加三个 `fallback/` 阶段，策略指纹随之改变。旧诊断和策略指纹不能用于新任务。
 
 - **总控决策范围**：隔离 Codex 规划和评审关闭内置网页搜索，避免工具适配时丢失模型错误码。个人 Codex 配置不变。

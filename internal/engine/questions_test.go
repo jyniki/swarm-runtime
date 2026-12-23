@@ -297,6 +297,7 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != routing.ControllerGroup || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
 			t.Error("unexpected inference payload")
 		}
+		w.Header().Set("X-Magpie-Classifier-Status", "ok")
 		switch calls.Add(1) {
 		case 2:
 			http.Error(w, "test", 503)

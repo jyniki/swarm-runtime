@@ -96,6 +96,7 @@ func TestRelayOutcome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Magpie-Classifier-Status", "ok")
 				fmt.Fprint(w, tc.body)
 			}))
 			defer up.Close()
@@ -185,6 +186,37 @@ func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 				t.Fatal("classifier failure allowed a continuation or lost evidence")
 			}
 		})
+	}
+}
+
+func TestMissingClassifierStatusStopsGeneration(t *testing.T) {
+	t.Setenv("SWARM_HOME", t.TempDir())
+	t.Setenv("SWARM_MAGPIE_KEY", "")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
+	}))
+	defer up.Close()
+	c := defaults()
+	c.Magpie = up.URL + "/v1"
+	r := &Run{ID: uid()}
+	must(t, os.MkdirAll(runDir(r.ID), 0700))
+	proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
+	must(t, err)
+	defer proxy.close()
+	req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
+	must(t, err)
+	req.Header.Set("Authorization", "Bearer "+proxy.token)
+	res, err := http.DefaultClient.Do(req)
+	must(t, err)
+	data, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	must(t, err)
+	if res.StatusCode != http.StatusBadGateway || strings.Contains(string(data), "PRIVATE") {
+		t.Fatalf("missing classifier status was accepted: %d %s", res.StatusCode, data)
+	}
+	rows := proxy.snapshot()
+	if len(rows) != 1 || rows[0].Failure != "classification failed" {
+		t.Fatalf("missing classifier status was not recorded: %+v", rows)
 	}
 }
 
