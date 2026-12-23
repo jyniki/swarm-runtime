@@ -17,6 +17,8 @@ from benchmark import command, env_for, service
 from route_fixture import MODELS
 from live import VERIFY, verify_evidence
 
+GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'controller_down', 'worker_down', 'gateway_down')
+
 WORK = {
     "intervals": """def normalize(data):
     out = []
@@ -49,6 +51,20 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             effort=req.get("reasoning_effort", req.get("reasoning", {}).get("effort")),
         )
         self.server.records.append(call)
+        fault = getattr(self.server, 'fault', None)
+        if model == 'jev-latest' and fault == 'gateway_down':
+            self.server.gateway.kill()
+            return
+        if model == 'jev-latest' and fault == 'classifier_timeout':
+            self.server.cancel_gate.wait(60)
+            return
+        if model == {'classifier_503': 'jev-latest', 'worker_down': 'deepseek-flash',
+                     'controller_down': 'gpt-6.3-astra'}.get(fault):
+            self.send_response(503)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"error":{"message":"fixture unavailable","type":"server_error"}}')
+            return
         if getattr(self.server, 'cancel_probe', False) and model=='gpt-6.3-astra':
             self.server.plan_received.set()
             self.server.cancel_gate.wait(20)
@@ -348,8 +364,50 @@ def configure_gateway(cmd, root, upstream_port):
         mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
 
 
-def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False):
-    if sum(map(bool, (studio_dir, t3, multica, orca, repair))) > 1:
+def fault_passed(fault, row):
+    if fault not in GATEWAY_FAULTS or row['state'] != 'blocked' or row['verified'] or row['delivered']:
+        return False
+    calls = row['upstream']
+    attempts = [tuple(a) for a in row['attempts']]
+    if not calls or calls[0] != 'jev-latest':
+        return False
+    if fault == 'worker_down':
+        return (attempts == [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
+                and row['failed'] == ['worker', 'worker'] and calls.count('gpt-6.3-astra') == 1
+                and calls.count('deepseek-flash') >= 2
+                and set(calls) == {'jev-latest', 'gpt-6.3-astra', 'deepseek-flash'})
+    expected = {'jev-latest', 'gpt-6.3-astra'} if fault == 'controller_down' else {'jev-latest'}
+    return attempts == [('plan', 'failed')] and row['failed'] == ['controller'] and set(calls) == expected
+
+
+def observe_fault(ctl, cmd, rid, check, server):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        run = ctl('inspect', rid)
+        if run['state'] in ('ready', 'blocked', 'cancelled', 'waiting', 'paused') and not any(
+            a['status'] == 'running' for a in run['attempts']
+        ):
+            break
+        time.sleep(0.35)
+    else:
+        raise TimeoutError(server.fault)
+    evidence = ctl('evidence', rid)
+    assert len(ctl('list')) == 1 and not cmd('git', 'status', '--porcelain')
+    assert run['id'] == evidence['run_id'] == rid and run['state'] == evidence['state']
+    row = dict(fault=server.fault, models='synthetic', gateway=check['routing']['magpie_cli_version'],
+               run=rid, state=run['state'], verified=run['goal']['verified'], delivered=bool(evidence['delivery_hash']),
+               attempts=[(a['kind'], a['status']) for a in run['attempts']],
+               upstream=[r['model'] for r in server.records],
+               failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
+               calls=[{k: c.get(k) for k in ('kind', 'requested_effort', 'sent_effort', 'target_effort',
+                                             'served_model', 'http_status', 'failure')} for c in evidence['calls']])
+    row['passed'] = fault_passed(server.fault, row)
+    print(json.dumps(row), flush=True)
+    return row['passed']
+
+
+def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair=False, cancel_probe=False, fault=None):
+    if sum(map(bool, (studio_dir, t3, multica, orca, repair, fault))) > 1:
         raise ValueError("Each test must use exactly one entry point")
     with (
         tempfile.TemporaryDirectory(prefix="swarm-studio-models-") as tmp,
@@ -362,6 +420,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         if cancel_probe and not multica:
             raise ValueError('Multica fixture required')
         server.cancel_probe = cancel_probe
+        server.fault = fault
         server.plan_received = threading.Event()
         server.cancel_gate = threading.Event()
         server.records = []
@@ -402,7 +461,8 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
             cmd(exe, "multica" if multica else "orca" if orca else "studio", "grant", "demo", "--control")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with service(["magpie", "serve"], env, root, env["MAGPIE_ADDR"]):
+            with service(["magpie", "serve"], env, root, env["MAGPIE_ADDR"]) as gateway:
+                server.gateway = gateway
                 check = ctl("route-check")
                 assert check["route_available"]
                 with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
@@ -428,6 +488,8 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                     else:
                         entry = "Studio bridge" if studio_dir else "CLI"
                         rid = submit(ctl, env, root, studio_dir)
+                    if fault:
+                        return observe_fault(ctl, cmd, rid, check, server)
                     if repair:
                         verify_repair(ctl, cmd, root, rid, server.records)
                     else:
@@ -441,6 +503,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
     entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
@@ -450,6 +513,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
+    if args.gateway_faults:
+        results = [exercise(args.binary.resolve(strict=True), fault=case) for case in GATEWAY_FAULTS]
+        sys.exit(0 if all(results) else 1)
     exercise(
         args.binary.resolve(strict=True),
         args.studio_dir.resolve(strict=True) if args.studio_dir else None,

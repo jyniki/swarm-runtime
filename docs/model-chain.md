@@ -39,6 +39,23 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 
 `python3 -B integrations/test_model_chain.py --orca` 实测项目授权、MCP、重投及交付，Bot 与聊天为合成身份。`python3 -B integrations/multica/lab.py /path/to/multica --goal` 通过专用 Multica 授权和临时原生 Profile 验证交付与重派。二者均使用同一隔离模型夹具。
 
+### 正式模型验收前的故障检查
+
+```sh
+python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
+```
+
+每个场景使用独立的临时目录、合成提供商和回环 Magpie 进程。网关中断仅停止该场景启动的子进程。命令输出五行 JSON，全部满足才返回 0。上游尝试次数与 Runtime 请求次数分开核对，不能用前者当作 Worker 派工次数。此项依赖实际安装的 Magpie、Codex 和 Jcode，独立于不安装这些工具的离线 CI。
+
+| 注入故障 | 通过要求 |
+|---|---|
+| Jev 返回 503 或不响应 | 规划受阻；没有向任何生成模型发请求 |
+| 总控模型返回 503 | 只尝试指定总控；没有 Worker |
+| Worker 模型返回 503 | 只尝试指定 Worker 模型；没有集成或评审 |
+| 网关在分类时中断 | 规划受阻；没有后续生成或派工 |
+
+所有故障均须有失败回执、无已验证交付且原检出干净。Magpie `0.1.6649` 的隔离实测中，Jev 返回 503 和超时均仍发生生成，出口档位等于请求档位，Runtime 未收到可关联的分类失败信号。**该版本未通过自动判档故障验收。** 正常样本中两个档位相等不能单独证明降级。需要网关在分类失败时拒绝生成，并重新运行以上检查；不能用固定档位、其他模型或相邻用量记录替代。
+
 ## 显式使用真实上游的隔离测试
 
 每条命令都使用本机已配置的 Magpie，会实际计费。使用新输出目录，一次只测一个入口。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。

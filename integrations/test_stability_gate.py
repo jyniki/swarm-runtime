@@ -13,6 +13,21 @@ from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
+    def test_classifier_failure_requires_no_generation(self):
+        from test_model_chain import fault_passed
+        row = dict(state='blocked', verified=False, delivered=False, attempts=[('plan', 'failed')],
+                   failed=['controller'], upstream=['jev-latest'])
+        self.assertTrue(fault_passed('classifier_timeout', row))
+        for change in [dict(upstream=[]), dict(upstream=['jev-latest', 'gpt-6.3-astra']),
+                       dict(state='ready'), dict(delivered=True), dict(verified=True), dict(failed=[])]:
+            self.assertFalse(fault_passed('classifier_503', dict(row, **change)))
+        worker = dict(row, attempts=[('plan','done'),('worker','failed'),('worker','failed')],
+                      failed=['worker','worker'], upstream=['jev-latest','gpt-6.3-astra','deepseek-flash','deepseek-flash'])
+        self.assertTrue(fault_passed('worker_down', worker))
+        self.assertTrue(fault_passed('worker_down', json.loads(json.dumps(worker))))
+        self.assertFalse(fault_passed('worker_down', dict(worker, upstream=worker['upstream'] + ['alternate'])))
+        self.assertFalse(fault_passed('worker_down', dict(worker, attempts=worker['attempts'] + [('worker','failed')])))
+
     def test_interval_failure_is_named_on_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
