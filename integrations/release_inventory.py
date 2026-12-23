@@ -23,6 +23,7 @@ def inventory(build, platform, version, sha256):
                                properties=[dict(name='go:module:sum', value=dep['Sum'])]))
     components.append(dict(type='library', name='Go standard library', version=build['GoVersion']))
     application = dict(type='application', name='swarmctl-' + platform, version=version,
+                       licenses=[dict(license=dict(id='Apache-2.0'))],
                        hashes=[dict(alg='SHA-256', content=sha256)])
     return dict(bomFormat='CycloneDX', specVersion='1.6', version=1,
                 metadata=dict(component=application), components=components)

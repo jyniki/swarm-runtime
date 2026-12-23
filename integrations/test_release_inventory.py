@@ -5,6 +5,70 @@ import unittest
 from release_check import digest
 from release_inventory import inventory, release_tag
 from release_verify import check_files, check_inventories
+from release_notices import render_notices
+from release_assets import archive, unpack
+
+
+class NoticeTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / 'module cache'
+        self.root.mkdir()
+        self.build = dict(GoVersion='go1.26.12', Deps=[dict(Path='example.org/lib', Version='v1.2.3', Sum='h1:abc')])
+        self.modules = {'example.org/lib': ('v1.2.3', 'h1:abc', self.root)}
+        self.go = self.root.parent / 'go'
+        self.go.mkdir()
+        (self.go/'LICENSE').write_text('Go license')
+        (self.go/'PATENTS').write_text('Go grants')
+        (self.root/'LICENSE').write_text('Copyright Demo')
+        (self.root/'NOTICE').write_text('Preserve this notice')
+        (self.root/'testdata').mkdir()
+        (self.root/'testdata/LICENSE').write_text('Not linked')
+
+    def render(self):
+        return render_notices(self.build, self.go, self.modules, set())
+
+    def test_only_linked_notices_without_local_paths(self):
+        text = self.render().decode()
+        for part in ['go1.26.12', 'Go license', 'Go grants', 'example.org/lib@v1.2.3',
+                     'Copyright Demo', 'Preserve this notice']:
+            self.assertIn(part, text)
+        self.assertNotIn(str(self.root), text)
+        self.assertNotIn('Not linked', text)
+
+    def test_reject_unverified_notice_inputs(self):
+        for modules in [{}, {'example.org/lib': ('v1.2.4', 'h1:abc', self.root)},
+                        {'example.org/lib': ('v1.2.3', 'h1:other', self.root)}]:
+            with self.assertRaises(ValueError):
+                render_notices(self.build, self.go, modules, set())
+        license = self.root/'LICENSE'
+        license.unlink()
+        with self.assertRaises(ValueError):
+            self.render()
+        license.symlink_to(self.go/'LICENSE')
+        with self.assertRaises(ValueError):
+            self.render()
+        license.unlink()
+        license.touch()
+        with self.assertRaises(ValueError):
+            self.render()
+
+    def test_platform_notices_are_checked_before_extraction(self):
+        vendor = 'vendor/example.org/component'
+        library = self.go/'src'/vendor
+        library.mkdir(parents=True)
+        (library/'LICENSE').write_text('Target-specific terms')
+        notice = self.root.parent/'THIRD_PARTY_NOTICES.txt'
+        notice.write_bytes(render_notices(self.build, self.go, self.modules, {vendor}))
+        self.assertIn('Target-specific terms', notice.read_text())
+        files = {notice.name: notice}
+        bundle, dest = self.root.parent/'tool.tar.gz', self.root.parent/'unpacked'
+        archive(bundle, 'swarm-runtime', files)
+        notice.write_bytes(self.render())
+        with self.assertRaisesRegex(ValueError, 'THIRD_PARTY_NOTICES'):
+            unpack(bundle, dest, 'swarm-runtime', files)
+        self.assertFalse(dest.exists())
 
 
 class DownloadedAssetsTests(unittest.TestCase):
@@ -93,6 +157,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_inventory_links_real_binary_and_modules(self):
         result = self.create()
+        self.assertEqual(result['metadata']['component']['licenses'], [{'license': {'id': 'Apache-2.0'}}])
         self.assertEqual(result['metadata']['component']['hashes'][0]['content'], 'a'*64)
         self.assertEqual({v['name'] for v in result['components']}, {'example.org/lib', 'Go standard library'})
         self.assertEqual(result['components'][0]['purl'], 'pkg:golang/example.org/lib@v1.2.3')

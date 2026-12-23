@@ -11,6 +11,10 @@
 |`swarm-native-demo.tar.gz`|配合同批次运行包。含 Studio 合成启动器、本文、合成区间应用及其验证程序、Orca 安装脚本和专属 MCP 入口、Bot 卡片、Multica Profile、[独立取消确认工具](multica.md)及 `integrations/workbench.py` 命令行桥接。T3 的 ACP 入口已内置于二进制。|
 |`swarmctl-darwin-arm64`、`swarmctl-linux-amd64`|与相应运行包内的 `swarmctl` 内容一致；保留给已有脚本。|
 
+两份平台包分别附带项目 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt`，Demo 包附带 `LICENSE`。分发程序时请一并保留相应平台的文件。裸程序用于比对和脚本调用，不单独作为分发包。CycloneDX 标注应用本身为 Apache-2.0，依赖适用各自的许可条款。
+
+构建时对每个目标平台分别执行 `go list -deps`，与成品 build info 中的模块、版本和模块校验和对照。从相同版本 Go 工具链和已校验的离线模块缓存读取声明，保留 Go 自带的相关库及各模块根目录的许可、专利、作者和附加声明，包括 SQLite 与 libc 自带的第三方清单。上游声明可能涵盖其测试或可选组件；判断实际链接的 Go 模块请以平台 SBOM 为准。更新依赖时需复查额外条款和非标准路径。原生复验重新生成两份声明并逐字节核对，不接受缺件的旧归档。
+
 ## 复验同一批成品
 
 源码维护者可在另一台原生主机复验下载的整套文件。使用可信的同一 Git 提交、相同补丁版本的 Go 工具链、Make、Git 和 Python 3.11+。先在干净的源码根目录用 `go mod download` 准备模块缓存。将九个文件放在检出目录之外，`CHECKSUMS` 取自可信构建记录中 `SHA256SUMS` 文件本身的 SHA-256。不要用待检查目录自行生成的值代替独立的摘要。核对来源后，在源码根目录执行：

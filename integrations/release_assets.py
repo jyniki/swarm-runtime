@@ -9,6 +9,7 @@ from fixture import git_env
 
 
 DEMO = (
+    'LICENSE',
     'docs/release.md',
     'integrations/studio_demo.py',
     'integrations/quickstart.py',
@@ -67,14 +68,12 @@ def unpack(path, dest, prefix, files, links=()):
     return expected
 
 
-def package(root, info, binaries):
+def package(root, info, packages):
     src = root/'src'
     assets = {}
     contents = {}
-    for name, binary in binaries.items():
-        platform = name.removeprefix('swarmctl-')
+    for platform, files in packages.items():
         target = root/f'swarm-runtime-{platform}.tar.gz'
-        files = {'bin/swarmctl': binary}
         archive(target, 'swarm-runtime', files, ALIASES)
         contents[target.name] = unpack(target, root/platform, 'swarm-runtime', files, ALIASES)
         assets[target.name] = target

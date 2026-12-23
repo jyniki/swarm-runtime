@@ -7,6 +7,7 @@ import tempfile
 from release_assets import ALIASES, DEMO, smoke, unpack
 from release_check import TARGETS, build_env, digest, snapshot
 from release_inventory import inventory
+from release_notices import runtime_files
 
 
 def check_files(folder, source, pin):
@@ -72,7 +73,8 @@ def verify(folder, pin, host, go, source_repo):
         members = {}
         for target in TARGETS:
             name = f'swarm-runtime-{target}.tar.gz'
-            files = {'bin/swarmctl': folder/f'swarmctl-{target}'}
+            binary = folder/f'swarmctl-{target}'
+            files = runtime_files(root/'src', binary, read_build(binary), target, go, env)
             members[name] = unpack(folder/name, root/target, 'swarm-runtime', files, ALIASES)
         demo = 'swarm-native-demo.tar.gz'
         files = {name: root/'src'/name for name in DEMO}
