@@ -10,7 +10,7 @@
 | Studio | `37c671f9f20edb32aa10eb7ae6134d6b30010f3e` | `0.10.0-alpha.5` Build 7，本机配对包，ad hoc 签名 |
 | Demo | `b314054cdf3f94d03d3d40bc888fa002c5665d2d` | 独立 Go Git 仓库，仅用于本轮验收 |
 
-Runtime 成品身份以对应的 `local-check.json`、`SHA256SUMS`、构建主机和 Git 提交共同确定。Studio 的 `SwarmRuntimeSHA256` 与同批 macOS Runtime 成品一致。当前 Studio 配对包只在本机输出目录保存，未公开或发布。
+Runtime 成品身份以对应的 `local-check.json`、`SHA256SUMS`、构建主机和 Git 提交共同确定。当前 PR 头部的 `0849543` 只更新文档；可执行成品仍绑定 `87a670b`。详见[版本化证据摘要](release-4-evidence.md)。Studio 的 `SwarmRuntimeSHA256` 与同批 macOS Runtime 成品一致。当前 Studio 配对包只在本机输出目录保存，未公开或发布。
 
 ## 当前批次已验证
 
