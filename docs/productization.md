@@ -4,7 +4,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 
 ## 当前状态
 
-当前候选已经完成 Alpha 级的代码、构建、隔离、恢复、跨机和真实模型验收。完整身份和证据以 [`release-4.md`](release-4.md) 为准。Runtime 的公开 PR 仍是 Draft，Studio 尚未公开发布；本地验收成功不等于已合并或已发布。
+Runtime [PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 已合入公开 `main`。Studio 独立维护，已完成本机配对验收。两个产品仍处于 Alpha 阶段。各批次的源码、程序摘要和实测范围见[发布记录](release-4.md)。
 
 ### 已完成
 
@@ -13,7 +13,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
 - Magpie 固定双组路由，Jev 只判断当前轮次的推理强度；请求、出口和实际生效信息分开记录。
 - 失败、响应中断、回执未知和评审拒绝进入有限返工或核销流程，不自动静默重发。
-- 本机、`rt_dev` Linux 原生、混合 CLI、断线恢复、Studio 托管服务、T3、Multica 和 Orca MCP 隔离 Demo 已有当前候选证据。
+- 本机、`rt_dev` Linux 原生、混合 CLI、断线恢复、Studio 托管服务、T3、Multica 和 Orca MCP 隔离 Demo 已有独立验收记录。
 - 旧版原型和历史验收已移到 `docs/archive/`，不再作为当前产品入口。
 
 ## 产品阶段
@@ -45,7 +45,7 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 ## 后续执行顺序
 
-1. 保持 Runtime PR #4 的当前提交与本版证据一致，完成维护者审阅后再单独决定是否合入公开 `main`。
+1. 对 Orca 聊天诊断和审批恢复变更执行独立审阅、双平台构建与同版远端复验。
 2. 完成 Orca 正式 Bot、Studio 前台质量和远端常驻/接管专项，分别保留当前提交的独立报告。
 3. 完成 Developer ID、公证、Gatekeeper、卸载和全新安装，冻结 Alpha API 后生成 RC。
 4. 在全新目录和同版恢复上运行最终发布门禁，核对同一制品 ID、CycloneDX、SHA256SUMS、Demo 和文档。

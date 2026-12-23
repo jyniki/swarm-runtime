@@ -1,27 +1,28 @@
 # Runtime 4.0.0-alpha.1 · 验收证据摘要
 
-这页是当前候选的版本化摘要，不包含令牌、授权文件、原始模型请求正文或个人路径。原始 JSON、日志和交付补丁应保存在执行者的隔离证据目录中，并按下面的提交和摘要重新核对。
+这页按源码提交区分双机基线、公开合并和后续本地实测，不包含令牌、授权文件、原始模型请求正文或个人路径。原始 JSON、日志和交付补丁应保存在执行者的隔离证据目录中，并按下面的提交和摘要重新核对。
 
-## 身份
+## 双机验收基线
 
 | 对象 | 值 |
 |---|---|
 | Runtime 成品源码 | `87a670bc1f4fc242417e247bcaf08aa034fda0ee` |
-| Runtime PR 文档头 | `0849543527aa0b915427b51c198d5b42ec24baed` |
+| PR #4 合入时的源提交 | `2fa5bfd594c899b129feb7d05fcbd7ec01322f49` |
+| 公开合并提交 | `40a41d52a0a840574efa23fa22c41d1e21c6e53d` |
 | 协议 | `swarm/4` |
 | Runtime 版本 | `4.0.0-alpha.1` |
 | Studio 配对提交 | `37c671f9f20edb32aa10eb7ae6134d6b30010f3e` |
 | Studio 版本 | `0.10.0-alpha.5` Build 7 |
 | Demo Git 基线 | `b314054cdf3f94d03d3d40bc888fa002c5665d2d` |
 
-PR 文档头只更新说明和放行边界，不改变已构建 Runtime 二进制。正式发布必须从新的 tag 重新生成并复验成品，不能把这份摘要当作发布清单。
+从成品源码到公开合并提交的差异只涉及文档与 CI。正式发布必须从新的 tag 重新生成并复验成品，不能把这份摘要当作发布清单。
 
 ## 自动与原生检查
 
 - 本机 `make verify`：Go race、边界检查、静态检查、依赖校验通过。
 - 本机 `make acceptance`、`make release-check`、SBOM、解包冒烟和协议负例通过。
-- GitHub PR #4：Ubuntu 离线检查、macOS 离线检查、Go 漏洞扫描、Secret pattern 检查共 6 项通过。
-- `rt_dev`：同一 Git 提交的 Linux amd64 原生构建、安装、节点核验和本地检查通过。发布构建使用 `-buildvcs=false -trimpath`，避免 Git 检出构建写入与归档不同的 VCS 元数据。
+- [GitHub PR #4](https://github.com/jyniki/swarm-runtime/pull/4)：源提交的 Ubuntu、macOS、Go 漏洞扫描、Secret pattern 四项检查通过。
+- `rt_dev`：同一 Git 提交的 Linux amd64 原生构建、安装、节点核验和本地检查通过。[双平台复现参数与摘要](remote-acceptance.md)包含 VCS 和链接器设置。
 - Mac arm64 与 Linux amd64 的二进制、归档、Demo 包和 CycloneDX 清单按可信 `SHA256SUMS` 逐项核对。Mac 复验保留 Linux 原始清单摘要。
 
 ## 真实模型与入口
@@ -59,12 +60,20 @@ PR 文档头只更新说明和放行边界，不改变已构建 Runtime 二进�
 
 证据分开记录请求档位、分类建议、实际发送档位、服务模型和供应商生效档位。本批网关没有提供可独立核实的生效档位，故该字段为 `unknown`；不能从出口档位推断真实计算量。
 
+## 后续本地验收（独立计数）
+
+Runtime `b2f8ddb49b6f006dbabd9726d4f3d2676620a7ce` 与 Studio `1f20aff8e5f84a6f0c8abcb9dcaa31b40f0e6772` 在 macOS arm64 上配对。Runtime 的 SHA-256 为 `0706520930f22a4c53b0ca73c98d2006e9d3af61c8650676997922d412d586bb`。
+
+- `make release-check` 通过，八项摘要匹配。Linux 产物仅交叉编译。Orca MCP 使用模拟身份与合成上游，得到一次交付。
+- Swift 桥连接包内 Runtime，回放 257 条事件，没有新增 Run 或 Attempt。真实模型 Go Demo 的两名 Worker 执行时间重叠；六次生成请求后交付。停服后恢复同一实例，五个尝试标识和补丁摘要不变，新增请求为零。
+- 窗口交互、正式 Bot 和该提交的远端测试不包含在上述结果内。
+
 ## 未完成门槛
 
 - Orca 正式 Bot、正式宿主窗口和真实聊天会话；
 - Studio 中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI；
 - Developer ID、Apple 公证、Gatekeeper、卸载和全新安装；
 - 远端常驻、跨机接管和真实断电；
-- Draft PR 人工审阅、合并 `main`、正式 tag 和 GitHub Release。
+- 正式发布审阅、版本 tag 和 GitHub Release。
 
 这些门槛完成前，当前版本只能称为 Alpha 候选。
