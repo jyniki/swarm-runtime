@@ -4,7 +4,20 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
+
+
+def observe_delivery(ctl, rid):
+    deadline = time.monotonic() + 225
+    while time.monotonic() < deadline:
+        row = ctl("inspect", rid)
+        if row["id"] != rid or row["state"] in ("blocked", "cancelled", "paused", "waiting"):
+            raise RuntimeError("Orca delivery not available")
+        if row["state"] == "ready":
+            return row
+        time.sleep(0.5)
+    raise TimeoutError("Orca delivery deadline")
 
 
 def submit_orca(exe, ctl, env, root, *, goal="区间规范化与序列化"):
@@ -66,7 +79,7 @@ print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
     assert tool("goal_start", **request)["id"] == rid
     context(second)
     tool("goal_status", True)
-    before = ctl("wait", rid, "100")
+    before = observe_delivery(ctl, rid)
     for _ in range(3):
         context(first)
         report = tool("goal_status")

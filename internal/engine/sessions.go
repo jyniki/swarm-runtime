@@ -38,20 +38,20 @@ func (s SessionRequest) validate() error {
 	if !one(s.Source, "orca", "t3", "multica") || !safeID.MatchString(s.Environment) || len(s.Conversation) > 512 || strings.TrimSpace(s.Conversation) == "" || strings.ContainsAny(s.Conversation, "\r\n\x00") || s.After < 0 {
 		return errors.New("invalid session coordinates")
 	}
-	if !one(s.Op, "start", "new", "use", "history", "status", "attach", "cancel") {
+	if !one(s.Op, "start", "new", "use", "history", "status", "attach", "cancel", "receipt") {
 		return errors.New("invalid operation")
 	}
 	if s.After != 0 && !one(s.Op, "status", "cancel") {
 		return errors.New("unexpected cursor")
 	}
-	if one(s.Op, "new", "use") {
+	if one(s.Op, "new", "use", "receipt") {
 		if s.Event == "" || len(s.Event) > 256 || strings.ContainsAny(s.Event, "\x00\r\n") {
 			return errors.New("stable event_id required")
 		}
 	} else if s.Event != "" {
 		return errors.New("unexpected event_id")
 	}
-	if one(s.Op, "attach", "use") && s.Run == "" || s.Run != "" && (!safeID.MatchString(s.Run) || !one(s.Op, "attach", "use", "cancel", "status")) {
+	if one(s.Op, "attach", "use") && s.Run == "" || s.Run != "" && (!safeID.MatchString(s.Run) || !one(s.Op, "attach", "use", "cancel", "status", "receipt")) {
 		return errors.New("invalid run reference")
 	}
 	return nil
@@ -76,7 +76,11 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 		if err != nil {
 			return view, err
 		}
-		if previous != "" {
+		if s.Op == "receipt" {
+			if previous == "" || previous != id || (op == "new" && s.Run != "") || (op == "use" && s.Run != id) || !one(op, "new", "use") {
+				return view, errors.New("session action not confirmed for current run")
+			}
+		} else if previous != "" {
 			if op != s.Op || s.Op == "use" && previous != s.Run {
 				return view, errors.New("event replay with changed action")
 			}
@@ -104,14 +108,13 @@ func (en *Engine) session(ctx context.Context, s SessionRequest) (SessionView, e
 				return view, err
 			}
 			id = r.ID
-			// Restore a pre-upgrade pending binding after a crash.
 			if s.Op == "start" {
 				known, err := en.store.db.SessionRun(ref)
-				if err == nil && known == "" {
-					err = en.store.db.BindSession(ref, s.Source, id, "start", "")
-				}
 				if err != nil {
 					return view, err
+				}
+				if known != id {
+					return view, errors.New("session binding mismatch")
 				}
 			}
 		case "attach":

@@ -379,7 +379,7 @@ def remote(tag, phase, managed, expected, release):
 
             until(listening, 6)
             health = cli("health")
-            assert health["protocol"] == "swarm/3" and health["instance"] == config["instance"]
+            assert health["protocol"] == "swarm/4" and health["instance"] == config["instance"]
             rid = submit()
             until((root / "first_started").is_file, 8)
             attempts = cli("inspect", rid)["attempts"]

@@ -22,6 +22,7 @@ GOAL = (
     "Each task must include its complete function spec, write only its own file once using write. "
     "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
 )
+ACCEPTANCE = "All verify.py checks pass, only two requested files change."
 VERIFY = """from intervals import normalize
 from serialize import serialize
 assert normalize([])==[] and serialize([])==''
@@ -44,7 +45,7 @@ except (TypeError, AssertionError):
 
 
 @contextmanager
-def service(exe, root, client, *, repair=False):
+def service(exe, root, client, *, repair=False, question=False):
     repo = root / "demo"
     repo.mkdir()
     with socket.socket() as s:
@@ -99,7 +100,7 @@ def service(exe, root, client, *, repair=False):
         project_checks={"demo": ["verify"]},
         require_checks=True,
         jcode_tools="write",
-        max_inference_requests=28 if repair else 16,
+        max_inference_requests=28 if repair else (20 if question else 16),
         max_tasks=2,
         max_attempts=9 if repair else 5,
         parallel=2,
@@ -109,7 +110,7 @@ def service(exe, root, client, *, repair=False):
     )
     cf.write_text(json.dumps(cfg))
     if client:
-        run(exe, client, "grant", "demo", "--control")
+        run(exe, client, "grant", "demo", "--control", *(["--questions"] if question else []))
     status = ctl("route-check")
     assert status["route_available"]
     proc = subprocess.Popen(
@@ -133,7 +134,19 @@ def service(exe, root, client, *, repair=False):
         proc.wait(timeout=30)
 
 
-def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
+def verify_evidence(row, report):
+    assert report["calls"] and all(c.get("http_status") == 200 and not c.get("failure") for c in report["calls"])
+    assert report.get("schema") == "swarm/4" and report["run_id"] == row["id"]
+    assert report["goal_id"] == row["goal"]["id"] and report["goal_revision"] == row["goal"]["revision"]
+    assert report["state"] == row["state"] and report["revision"] == row["revision"]
+    assert report["base"] == row["request"]["base"]
+    assert report["delivery_hash"] and report["delivery_hash"] == row["goal"]["delivery_hash"]
+    assert report["configured_checks_passed"] and row["goal"]["verified"]
+
+
+def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
+    if question and entry != "studio":
+        raise ValueError("question requires isolated Studio")
     repair = entry == "repair"
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="swarm-studio-live-") as tmp:
@@ -142,8 +155,9 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
             exe,
             root,
             entry if entry in ("studio", "multica", "orca") else None,
-            repair=repair,
+            repair=repair, question=question,
         ) as (ctl, run, env, policy):
+            task_limit = json.loads((root / "state/config.json").read_text())["max_tasks"]
             client_ok = True
 
             def submit(fn, *args, **kw):
@@ -181,16 +195,15 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
                     STUDIO_TEST_ADDRESS=env["SWARM_ADDR"],
                     STUDIO_TEST_MODE="live",
                     STUDIO_TEST_GOAL=GOAL,
+                    STUDIO_TEST_QUESTION="1" if question else "0",
                 )
-                client_ok = (
-                    subprocess.run(
-                        ["swift", "test", "--filter", "BridgeTests"],
-                        check=False,
-                        env=hostenv,
-                        cwd=studio,
-                        timeout=340,
-                    ).returncode
-                    == 0
+                bridge = subprocess.run(
+                    ["swift", "test", "--filter", "BridgeTests"], check=False, env=hostenv,
+                    cwd=studio, timeout=340, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+                print(bridge.stdout, flush=True)
+                client_ok = bridge.returncode == 0 and (
+                    not question or "Studio live question: check:verify, one answer, unchanged attempts" in bridge.stdout
                 )
                 (rid,) = [r["id"] for r in ctl("list")]
             elif entry == "t3":
@@ -225,7 +238,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
                     "--protected",
                     "verify.py",
                     "--acceptance",
-                    "All verify.py checks pass, only two requested files change.",
+                    ACCEPTANCE,
                     GOAL
                     + (
                         " Also implement additional requirements if reported in verify.py failure output."
@@ -261,12 +274,22 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
                 "binary_sha256": hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
                 "entry": entry,
                 "client_ok": client_ok,
+                "side_question_verified": client_ok if question else None,
                 "synthetic_host_identity": entry == "orca",
                 "models": "live",
                 "policy": policy,
                 "counts": counts,
                 "verified": row["goal"]["verified"],
                 "attempts": [(a["kind"], a["status"]) for a in attempts],
+                "plans": [
+                    {
+                        "revision": a["revision"],
+                        "status": a["status"],
+                        "max_tasks": task_limit,
+                        "task_count": len(a["result"].get("plan", [])) if a["result"].get("passed") else None,
+                    }
+                    for a in attempts if a["kind"] == "plan"
+                ],
                 "evidence": evidence,
                 "source_clean": not run("git", "status", "--porcelain"),
             }
@@ -339,7 +362,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None):
             for file in ("verify.py", "intervals.py", "serialize.py"):
                 (destination / file).write_bytes((work / file).read_bytes())
             assert run(sys.executable, "-B", destination / "verify.py") == "verified"
-            assert evidence["configured_checks_passed"]
+            verify_evidence(row, evidence)
             calls = evidence["calls"]
             assert {c["served_model"] for c in calls} == {
                 "gpt-6.3-astra",
@@ -374,6 +397,7 @@ if __name__ == "__main__":
         "--entry", choices=["cli", "studio", "orca", "t3", "repair"], default="cli"
     )
     parser.add_argument("--studio-dir", type=Path)
+    parser.add_argument("--question", action="store_true", help="Studio only: one bounded side question")
     args = parser.parse_args()
     if args.entry == "studio" and not args.studio_dir:
         parser.error("Studio requires --studio-dir")
@@ -383,5 +407,5 @@ if __name__ == "__main__":
         binary(args.bin),
         args.output.resolve(),
         entry=args.entry,
-        studio=args.studio_dir,
+        studio=args.studio_dir, question=args.question,
     )

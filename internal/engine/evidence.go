@@ -38,7 +38,11 @@ type evidenceRow struct {
 }
 
 type evidenceReport struct {
-	Schema       int           `json:"schema"`
+	Schema       string        `json:"schema"`
+	GoalID       string        `json:"goal_id"`
+	GoalRevision int           `json:"goal_revision"`
+	Base         string        `json:"base"`
+	DeliveryHash string        `json:"delivery_hash"`
 	Run          string        `json:"run_id"`
 	State        string        `json:"state"`
 	Revision     int           `json:"revision"`
@@ -53,7 +57,13 @@ func known(x string) string {
 	return x
 }
 func evidenceFor(r *Run) evidenceReport {
-	out := evidenceReport{Schema: 2, Run: r.ID, Revision: r.Revision, State: r.State, Rows: []evidenceRow{}}
+	out := evidenceReport{Schema: Protocol, Base: r.Request.Base, Run: r.ID, Revision: r.Revision, State: r.State, Rows: []evidenceRow{}}
+	if g := r.Goal; g != nil {
+		out.GoalID, out.GoalRevision = g.ID, g.Revision
+		if g.Verified && r.validateAcceptance() == nil {
+			out.DeliveryHash = g.DeliveryHash
+		}
+	}
 	if i := r.latest("@integration"); i != nil {
 		out.ChecksPassed = len(r.Request.Checks) > 0 && i.Status == "done" && i.Result.Passed
 	}

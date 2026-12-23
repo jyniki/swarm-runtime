@@ -3,15 +3,19 @@
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
-from fixture import binary, fixture_env
+import route_fixture
+from fixture import binary, fixture_env, git_env
+from quickstart import request as demo_request
 from studio_demo import TITLE, demo
 
 
@@ -30,7 +34,8 @@ def check_install(exe):
         for case in (
             "nonempty",
             "version",
-            "swarm2",
+            "swarm3",
+            "installation",
             "db",
             "evidence",
             "missing",
@@ -55,11 +60,11 @@ def check_install(exe):
                 (d / "sentinel").write_text("existing data")
             else:
                 assert run("init").returncode == 0
-                if case in ("version", "swarm2", "single", "unexpected"):
+                if case in ("version", "swarm3", "single", "unexpected"):
                     p = d / "config.json"
                     c = json.loads(p.read_text())
-                    if case == "swarm2":
-                        c["format"] = "swarm/2"
+                    if case == "swarm3":
+                        c["format"] = "swarm/3"
                     if case == "version":
                         c.pop("format")
                     if case == "single":
@@ -75,9 +80,11 @@ def check_install(exe):
 
                     with sqlite3.connect(d / "state.db") as db:
                         if case == "db":
-                            db.execute("PRAGMA user_version=2")
+                            db.execute("PRAGMA user_version=3")
+                        if case == "installation":
+                            db.execute("UPDATE installation SET format='swarm/3'")
                         if case == "evidence":
-                            db.execute("UPDATE installation SET evidence='invalid'")
+                            db.execute("UPDATE installation SET evidence='swarm/3'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()
@@ -85,10 +92,65 @@ def check_install(exe):
             assert run("init").returncode != 0
             if case != "nonempty":
                 assert run("serve").returncode != 0
+            result = run("doctor")
+            assert result.returncode != 0 and result.stdout, case
+            diagnostic = json.loads(result.stdout)
+            assert diagnostic["code"] == ("not_found" if case == "nonempty" else "contract_mismatch"), case
+            assert diagnostic["ok"] is False and "routing" not in diagnostic
             assert before == snapshot(d), case
     print(
         "PASS: nonempty init, missing format/state, schema, state and evidence mismatch refused without writes"
     )
+
+
+def check_diagnostics(exe):
+    with tempfile.TemporaryDirectory(prefix="swarm-doctor-") as tmp, ExitStack() as stack:
+        root = Path(tmp).resolve()
+        state = root / "state"
+        env = fixture_env(root, state, 8741)
+        subprocess.run([exe, "init"], cwd=root, env=env, check=True, capture_output=True)
+        path = state / "config.json"
+        cfg = json.loads(path.read_text())
+        cfg["magpie"] = route_fixture.controller(stack)
+        route_fixture.install(root, env)
+        tools = root / "mock-magpie"
+        env["PATH"] = str(tools)
+        for name in ["git", "codex", "jcode"]:
+            (tools / name).symlink_to("/usr/bin/false")
+
+        def check(command="doctor", code=None):
+            path.write_text(json.dumps(cfg))
+            before = snapshot(state)
+            result = subprocess.run([exe, command], cwd=root, env=env, capture_output=True, timeout=10)
+            assert snapshot(state) == before
+            assert b"PRIVATE_SENTINEL" not in result.stdout + result.stderr
+            assert (result.returncode == 0) == (code is None), (command, code, result.returncode)
+            report = json.loads(result.stdout)
+            assert report["ok"] is (code is None) and report.get("code") == code
+            assert report["protocol"] == "swarm/4" and report["check"] == command
+            assert bool(report.get("error")) == bool(code)
+            return report
+
+        assert check()["route_available"]
+        (tools / "jcode").unlink()
+        (root / "jcode").symlink_to("/usr/bin/false")
+        env["PATH"] += os.pathsep + "."
+        missing = check(code="unavailable")
+        assert missing["route_available"] and not next(c for c in missing["checks"] if c["name"] == "jcode")["available"]
+        assert check("route-check")["route_available"]
+        (tools / "jcode").symlink_to("/usr/bin/false")
+        cfg["workspace"] = "layerfs"
+        check(code="unavailable")
+        cfg["workspace"] = "git"
+        shim = tools / "magpie"
+        shim.write_text(shim.read_text().replace("effort auto", "effort high"))
+        for command in ("doctor", "route-check"):
+            drift = check(command, "unavailable")
+            assert not drift["route_available"] and not drift["routing"].get("policy_fingerprint")
+            assert drift["route_checks"][-1]["code"] == "binding_mismatch"
+        cfg["PRIVATE_SENTINEL"] = True
+        check("route-check", "contract_mismatch")
+        print("PASS: CLI diagnostics, strict install, tool discovery and dual-group drift without dispatch")
 
 
 def check_coordinator(exe):
@@ -204,7 +266,14 @@ def check_client(exe, control):
                 res = conn.getresponse()
                 data = res.read()
                 assert res.status == expect, (path, res.status, data[:120])
-                return json.loads(data)
+                value = json.loads(data)
+                if expect >= 400:
+                    assert set(value) == {"code", "error"} and value["error"], (path, value)
+                    assert b"PRIVATE_SENTINEL" not in data
+                    if expect != 409:
+                        assert value["code"] == {400: "bad_request", 401: "unauthorized",
+                            403: "authorization_denied", 404: "unknown_receipt"}[expect]
+                return value
             finally:
                 conn.close()
 
@@ -212,8 +281,12 @@ def check_client(exe, control):
         coordinator = health["coordinator"]
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
+        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="magpie")
+        assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
+            controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
+            stays="turn", effort="auto", routing="order")
         caps = health["capabilities"]
-        assert "turns" in caps and settings["protocol"] == "swarm/3"
+        assert "turns" in caps and settings["protocol"] == "swarm/4"
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps
@@ -246,7 +319,11 @@ def check_client(exe, control):
             ),
             "policy": {"autonomy": "L3"},
         }
-        api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})
+        assert api("runs", q, "wrong-instance", 409, {"X-Swarm-Instance": "missing"})["code"] == "instance_mismatch"
+        assert api("runs", q, "wrong-both", 409, {"X-Swarm-Instance": "missing",
+            "X-Swarm-Protocol": "PRIVATE_SENTINEL"})["code"] == "contract_mismatch"
+        api("inbox?offset=-1", expect=400)
+        api("runs", q, "swarm3", 409, {"X-Swarm-Protocol": "swarm/3"})
         api("runs", q, "swarm2", 409, {"X-Swarm-Protocol": "swarm/2"})
         api("runs", q, "wrong-contract", 409, {"X-Swarm-Protocol": "swarm/1"})
         api("runs", q, "browser", 401, {"Origin": "https://example.invalid"})
@@ -284,7 +361,7 @@ def check_client(exe, control):
         assert page["items"][0]["id"] == created["receipt"]["turn_id"]
         assert "synthetic" not in json.dumps(page) and "scoped:" not in json.dumps(page)
         assert api("runs", q, "studio-case")["id"] == rid
-        api("runs", {**q, "acceptance": "different"}, "studio-case", 409)
+        assert api("runs", {**q, "acceptance": "different"}, "studio-case", 409)["code"] == "conflict"
 
         def cli(*args):
             return json.loads(run(exe, *args).stdout)
@@ -308,7 +385,9 @@ def check_client(exe, control):
             a["ended"] for a in workers
         )
         rev = view["revision"]
-        api(path + "/delivery?revision=0", expect=409)
+        api(path + "/events?after=invalid", expect=400)
+        api(path + "/turns?after=invalid", expect=400)
+        assert api(path + "/delivery?revision=0", expect=409)["code"] == "stale_revision"
         result = api(path + "/delivery?revision=" + str(rev))
         assert result["hash"] == view["goal"]["delivery_hash"]
         assert sorted(f["path"] for f in result["files"]) == [
@@ -322,11 +401,13 @@ def check_client(exe, control):
             "value": result["hash"],
         }
         api(path + "/commands", {**approve, "value": "wrong"}, "bad-hash", 409)
+        stale = api(path + "/commands", {**approve, "revision": rev + 1}, "wrong-revision", 409)
+        assert stale["code"] == "stale_revision"
         assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
         assert api(path + "/commands", approve, "approve")["goal"]["accepted"]
         assert not run("git", "status", "--porcelain").stdout
         (Path(result["worktree"]) / "intervals.py").write_text("changed")
-        api(path + "/delivery?revision=" + str(rev), expect=409)
+        assert api(path + "/delivery?revision=" + str(rev), expect=409)["code"] == "delivery_not_verified"
         run(
             "git",
             "-c",
@@ -348,22 +429,30 @@ def check_client(exe, control):
         )
 
 
+def check_quickstart(exe, script):
+    with tempfile.TemporaryDirectory(prefix='swarm-quickstart-') as tmp:
+        root = Path(tmp).resolve()
+        out = root / 'my result'
+        env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root / 'existing'))
+        command = [sys.executable, '-B', script, '--bin', exe, '--output', out]
+        result = json.loads(subprocess.check_output(command, cwd=root, env=env, text=True))
+        assert result['models'] == 'synthetic' and result['counts'] == [1, 2, 1]
+        assert set(snapshot(out)) == {'delivery.patch', 'evidence.json', 'verify.py'}
+        report = json.loads((out / 'evidence.json').read_text())
+        assert report['schema'] == 'swarm/4' and report['run_id'] == result['run_id']
+        assert report['configured_checks_passed'] and not report.get('calls')
+        assert report['delivery_hash'] == hashlib.sha256((out / 'delivery.patch').read_bytes()).hexdigest()
+        before = snapshot(out)
+        retry = subprocess.run(command, cwd=root, env=env, capture_output=True)
+        assert retry.returncode != 0 and snapshot(out) == before and not (root / 'existing').exists()
+        subprocess.run(['git', 'apply', 'delivery.patch'], cwd=out, env=env, check=True)
+        assert subprocess.check_output([sys.executable, '-B', 'verify.py'], cwd=out, env=env).strip() == b'3 checks passed'
+        print('PASS: CLI quickstart, isolated export, no overwrite, patch replay without models')
+
+
 def check_cli(exe):
     with demo(exe) as (state, _repo, run):
-        req = {
-            "project": "demo",
-            "commander": "manual",
-            "goal": TITLE,
-            "source": "cli",
-            "policy": {"autonomy": "L2"},
-            "tasks": [
-                {"id": n, "goal": n, "action": n, "write": [f]}
-                for n, f in [
-                    ("normalize", "intervals.py"),
-                    ("serialize", "serialize.py"),
-                ]
-            ],
-        }
+        req = demo_request("L2")
         file = state / "request.json"
         file.write_text(json.dumps(req))
 
@@ -400,7 +489,9 @@ def check_cli(exe):
 if __name__ == "__main__":
     exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
     check_install(exe)
+    check_diagnostics(exe)
     check_coordinator(exe)
     check_cli(exe)
+    check_quickstart(exe, Path(__file__).resolve().with_name('quickstart.py'))
     check_client(exe, False)
     check_client(exe, True)

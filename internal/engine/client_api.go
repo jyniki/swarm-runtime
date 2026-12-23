@@ -1,15 +1,25 @@
 package engine
 
 import (
+	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 func scopedSnapshot(s *Grant, snap runSnapshot) object {
 	r := snap.Run
 	attempts := []object{}
 	for _, a := range r.Attempts {
-		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": a.Result.Routes}
+		routes := slices.Clone(a.Result.Routes)
+		for i := range routes {
+			routes[i].Request, routes[i].Response = "", ""
+		}
+		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": routes}
 		// Only expose the checked candidate, never a pending publication or a local path.
 		if a.Kind == "worker" && a.Node != "local" && a.Status == "done" && a.Result.Passed &&
 			a.Result.GitRef == candidateRef(r, a) && hashRE.MatchString(a.Result.Commit) {
@@ -17,7 +27,16 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 		}
 		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": result})
 	}
-	return object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	view := object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
+	if r.State == "blocked" {
+		for _, a := range r.Attempts {
+			if a.Status == "failed" && a.Epoch == r.Epoch && a.Revision == r.Revision && r.Reason == a.Task+": "+a.Error && r.latest(a.Task) == a {
+				view["blocking_attempt"] = a.ID
+				break
+			}
+		}
+	}
+	return view
 }
 func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	principal := grants[0]
@@ -28,8 +47,8 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		}
 	}
 	m := http.NewServeMux()
-	deny := func(w http.ResponseWriter) { reply(w, 403, object{"error": "project or action unavailable"}) }
-	conflict := func(w http.ResponseWriter) { reply(w, 409, object{"error": "state, revision or request conflict"}) }
+	deny := func(w http.ResponseWriter) { problem(w, protocol.CodeAuthorizationDenied) }
+	conflict := func(w http.ResponseWriter) { problem(w, protocol.CodeConflict) }
 	snapshot := func(w http.ResponseWriter, q *http.Request, id string) (runSnapshot, *Grant, bool) {
 		r, e := en.store.snapshot(id)
 		if e == nil {
@@ -95,7 +114,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		m.HandleFunc("GET /v1/inbox", func(w http.ResponseWriter, q *http.Request) {
 			offset, snapshot, ok := inboxCursor(q)
 			if !ok {
-				reply(w, http.StatusBadRequest, object{"error": "invalid inbox cursor"})
+				problem(w, protocol.CodeBadRequest)
 				return
 			}
 			page, err := en.inbox(q.Context(), validGrants(q), offset, snapshot)
@@ -126,16 +145,16 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 			return
 		}
 		if q.URL.Query().Get("revision") != strconv.Itoa(r.Revision) {
-			conflict(w)
+			problem(w, protocol.CodeStaleRevision)
 			return
 		}
 		if r.Goal == nil || !r.Goal.Verified || r.Goal.Endpoint != "worktree" || !r.checksMatch(en.c) || r.validateAcceptance() != nil {
-			conflict(w)
+			problem(w, protocol.CodeDeliveryUnverified)
 			return
 		}
 		view, e := deliveryView(q.Context(), r.Run, q)
 		if e != nil {
-			conflict(w)
+			problem(w, protocol.CodeDeliveryUnverified)
 			return
 		}
 		reply(w, 200, view)
@@ -144,7 +163,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		m.HandleFunc("GET /v1/receipts/{key}", func(w http.ResponseWriter, q *http.Request) {
 			id, e := en.store.db.ReceiptID(principal.key(q.PathValue("key")))
 			if e != nil {
-				reply(w, 404, object{"error": "receipt not confirmed"})
+				problem(w, protocol.CodeUnknownReceipt)
 				return
 			}
 			respond(w, q, id)
@@ -185,6 +204,10 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				req.Tasks = []Task{{ID: "normalize", Goal: "区间规范化", Action: "normalize", Write: []string{"intervals.py"}}, {ID: "serialize", Goal: "区间序列化", Action: "serialize", Write: []string{"serialize.py"}}}
 			}
 			r, e := en.create(q.Context(), req, s.key(q.Header.Get("Idempotency-Key")))
+			if errors.Is(e, errGoalBudgetExhausted) {
+				problem(w, protocol.CodeBudgetExhausted)
+				return
+			}
 			if e != nil {
 				conflict(w)
 				return
@@ -213,6 +236,10 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				}
 			}
 			r, e := en.commandContext(q.Context(), snap.ID, cmd, key)
+			if errors.Is(e, lifecycle.ErrStaleRevision) {
+				problem(w, protocol.CodeStaleRevision)
+				return
+			}
 			if e != nil {
 				conflict(w)
 				return
@@ -222,7 +249,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Method == "GET" && q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "coordinator": en.coordinator})
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "routing_policy": adapter.CurrentPolicy(), "adapters": en.c.bindings(), "coordinator": en.coordinator})
 			return
 		}
 		if q.Method == "POST" && principal.Client != "studio" && q.URL.Path != "/v1/runs" {

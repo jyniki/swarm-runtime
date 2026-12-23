@@ -8,7 +8,7 @@
 
 ```sh
 make build
-go test -race -run '^TestACP' -v .
+go test -race -run '^TestACP' -v ./internal/engine
 python3 -B examples/swarm-demo/test_t3.py
 ```
 
@@ -51,16 +51,18 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 |切换|`/history`、`/attach RUN_ID`（仅空线程显式接续）、`/use RUN_ID`，只限本会话|当前只支持最近一次 Run；旧 Run 可通过授权 CLI 核对|
 |暂停 / 恢复|无|`/pause`、`/resume`|
 |取消|`/cancel` 或 ACP `session/cancel`|同左|
-|回执丢失|`/recover`|`/recover`，复用原幂等键、修订与代次|
+|回执丢失|`/recover` 只查询已登记的事件或会话状态|`/recover` 只读原操作回执并复核 Run、Goal、修订与代次|
 
 `session/cancel` 仅作用于当前运行中的 `session/prompt`。停止对 `/status` 等查询的等待不会误取消后台任务。取消请求返回时可能仍为 `cancelling`，需用 `/status` 核对真正终态。关闭线程客户端或等待超时仅停止本地等待，不发送取消。不同线程并发，单线程内的重复在途请求被拒绝。已执行完成的请求若由用户再次主动提交会形成新操作；`/recover` 只用于回执未知的变更。
 
-会话文件保存在 `SWARM_HOME/acp/` 下，按环境、项目名、真实目录和运行模式分开，单个会话用跨进程锁防止双写。文件包含消息、Run ID、事件游标和待核对请求；不得公开或提交。`session/load` 在回应前重播已有用户和助手消息、计划与工具进度；外部离线期间新增的状态待下一次 `/status` 拉取。ACP 客户端以 300ms 间隔查询游标，按实际事件生成 `session/update`，不透传原始补丁和命令日志。通用模式以 `sessionUpdate=plan`、`tool_call` 和 `tool_call_update` 表示任务计划和尝试进度，Demo 只报告固定验证计划与验收结果。
+会话文件保存在 `SWARM_HOME/acp/` 下，绑定 `swarm/4`、实例、环境、项目名、真实目录和运行模式。单个会话用跨进程锁防止双写。文件包含消息、Run ID、事件游标和待核对请求；不得公开或提交。`session/load` 先验证本地记录，再与当前服务握手，均通过才重播消息、计划与工具进度。未标版本的记录不能导入，保留原文件，重新创建线程；若此前操作结果未知，先在原实例核实。离线期间新增的状态待下一次 `/status` 拉取。
+
+`/recover` 不会重发创建、修订、暂停或取消。通用模式只读 `GET /v1/receipts/{key}` 和关联快照、事件。回执不存在、操作键或目标不符时保留未决状态，不能据此再次派工。Demo 中 `/new` 与 `/use` 按原 `event_id` 查询 `receipt`，不切换当前 Run；其他操作核对 `status`。
 
 ## 回执和进度续读
 
 - 变更已获回执，但后续查询失败：使用返回的 Run ID 和 `/status` 续查。不要重发目标。只有变更回执本身未知时才用 `/recover`。
-- 通用 ACP 读取运行快照的 `event_cursor`，分页追到这个序号。快照之后产生的事件留到下一轮查询；中途读失败保留上次已保存的游标。旧服务未提供此字段时，按每页最多 256 条续读，读到新事件后再刷新计划，无法保证旧服务的状态与事件来自同一时点。Demo 从隔离会话的 `status` 续读。
+- 通用 ACP 读取运行快照的 `event_cursor`，分页追到这个序号。快照之后产生的事件留到下一轮查询；中途读失败保留上次已保存的游标。缺失或回退的游标直接拒绝。Demo 从隔离会话的 `status` 续读。
 - 尝试恢复时可能只有 `recovered` 事件。ACP 根据当前尝试状态补齐已展示工具的结束通知，重复查询不会重复通知。
 - 通用 MCP 的 `swarm_events` 保持数组返回格式。第一次传 `{"id":"RUN_ID"}`；后续将上一页最后一条 `seq` 作为十进制字符串，例如 `{"id":"RUN_ID","after":"256"}`，读到空数组为止。游标必须来自同一 Run；不同 Run 的事件可以交错，不能用行数推算下一页。
 

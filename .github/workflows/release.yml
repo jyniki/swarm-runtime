@@ -11,26 +11,36 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GOTOOLCHAIN: local
+  GOTELEMETRY: 'off'
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_NOSYSTEM: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  release:
-    name: Build and publish release artifacts
+  build:
+    name: Build candidate and test Linux archive
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      GOTOOLCHAIN: local
-      GOTELEMETRY: 'off'
-      GIT_CONFIG_GLOBAL: /dev/null
-      GIT_CONFIG_NOSYSTEM: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      checksums: ${{ steps.pin.outputs.checksums }}
+      revision: ${{ steps.pin.outputs.revision }}
+      tag_object: ${{ steps.pin.outputs.tag_object }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
       - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version-file: go.mod
@@ -40,21 +50,79 @@ jobs:
           go mod download
           go mod verify
           git diff --exit-code -- go.mod go.sum
-      - name: Build release candidate
+      - name: Build and pin release candidate
+        id: pin
         run: |
           test -n "$RELEASE_TAG"
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = linux/amd64
           test "$(git status --porcelain --untracked-files=all)" = ""
           python3 -B integrations/release_check.py "$RUNNER_TEMP/swarm-release" --go go
-      - name: Verify checksums
+          python3 -B integrations/release_inventory.py "$RUNNER_TEMP/swarm-release/local-check.json" "$RELEASE_TAG"
+          git rev-parse --verify HEAD | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+          git rev-parse --verify "refs/tags/$RELEASE_TAG" | sed 's/^/tag_object=/' >> "$GITHUB_OUTPUT"
+          sha256sum "$RUNNER_TEMP/swarm-release/SHA256SUMS" | awk '{print "checksums=" $1}' >> "$GITHUB_OUTPUT"
+      - name: Upload verified candidate
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: swarm-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/swarm-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: Test original macOS archive and both inventories
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ needs.build.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/swarm-release
+      - name: Verify release on Apple Silicon
+        env:
+          CHECKSUMS: ${{ needs.build.outputs.checksums }}
+        run: |
+          python3 -B integrations/release_verify.py "$RUNNER_TEMP/swarm-release" \
+            --checksums-sha256 "$CHECKSUMS" --host darwin-arm64
+
+  publish:
+    name: Publish the tested artifacts
+    needs: [build, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/swarm-release
+      - name: Verify original tag and checksums, then publish
         working-directory: ${{ runner.temp }}/swarm-release
-        run: sha256sum -c SHA256SUMS
-      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECKSUMS: ${{ needs.build.outputs.checksums }}
+          TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
+          REVISION: ${{ needs.build.outputs.revision }}
         run: |
-          gh release create "$RELEASE_TAG" \
-            "$RUNNER_TEMP/swarm-release"/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --generate-notes \
-            --title "Swarm Runtime $GITHUB_REF_NAME"
+          printf '%s  SHA256SUMS\n' "$CHECKSUMS" | sha256sum --check --strict -
+          sha256sum --check --strict SHA256SUMS
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$TAG_OBJECT"
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "${flags[@]}" ./* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --notes "Native package checks: linux-amd64, darwin-arm64. Source: $REVISION. SHA256SUMS digest: $CHECKSUMS." \
+            --title "Swarm Runtime $RELEASE_TAG"

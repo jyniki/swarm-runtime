@@ -171,7 +171,7 @@ def main():
             try:
                 client.request('POST',f'/v1/runs/{rid}/commands',
                                body=json.dumps(dict(op='cancel',epoch=0,revision=before['revision'])),
-                               headers={'X-Swarm-Protocol':'swarm/3','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
+                               headers={'X-Swarm-Protocol':'swarm/4','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
                                         'Authorization':'Bearer '+(state/'api.token').read_text().strip(),
                                         'Content-Type':'application/json','Idempotency-Key':f'stale-{i}'})
                 response=client.getresponse()

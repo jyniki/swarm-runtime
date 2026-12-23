@@ -8,6 +8,8 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
+var errGoalBudgetExhausted = errors.New("goal budget exhausted")
+
 // The goals row points at the sole current run. All counters live in its
 // transactional snapshot, so claiming a new run and inheriting its
 // allowance cannot race the commit of a receipt or an idempotency key.
@@ -57,7 +59,7 @@ func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	g.Repairs, g.LastGap = old.Goal.Repairs, old.Goal.LastGap
 	r.Deadline = old.Deadline
 	if g.AttemptsUsed >= g.Budget.MaxAttempts || g.PriorRequests >= g.Budget.MaxRequests || r.Deadline <= time.Now().Unix() {
-		return errors.New("goal budget exhausted")
+		return errGoalBudgetExhausted
 	}
 	for i := range g.Decisions {
 		g.Decisions[i].Expires = minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour)).UTC().Format(time.RFC3339Nano)

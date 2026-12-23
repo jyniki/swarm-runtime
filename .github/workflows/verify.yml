@@ -2,10 +2,15 @@ name: Swarm isolated verification
 on:
   pull_request:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   offline:
@@ -67,6 +72,12 @@ jobs:
         run: python3 -B integrations/smoke.py bin/swarmctl
       - name: Current format, scoped client and Goal delivery
         run: python3 -B integrations/test_contract.py bin/swarmctl
+      - name: Local Studio setup and grant isolation
+        run: python3 -B integrations/test_studio_setup.py bin/swarmctl
+      - name: Check binary inventory and release provenance
+        run: python3 -B integrations/test_release_inventory.py
+      - name: Verify Python read-only node with Go coordinator
+        run: python3 -B integrations/test_python_node.py bin/swarmctl
       - name: Read-only native session lookup
         run: python3 -B integrations/test_workbench.py bin/swarmctl
       - name: Verify Multica history completeness before writing receipts

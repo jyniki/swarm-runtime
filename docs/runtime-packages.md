@@ -4,7 +4,8 @@
 
 | Go 包 | 负责什么 | 不负责什么 |
 | --- | --- | --- |
-| `pkg/protocol` | `swarm/3`、请求大小上限、Command、Event、Receipt、Turn、TurnPage | Run 内部状态、凭据、数据库结构 |
+| `pkg/protocol` | `swarm/4`、请求大小上限、Command、Event、Receipt、Turn、TurnPage | Run 内部状态、凭据、数据库结构 |
+| `pkg/adapter` | Commander、Worker、Provider 的公开适配器接口和绑定名 | 具体进程、调度状态、授权和 SQLite |
 | `pkg/client` | 可信管理程序的本机 HTTP 请求、握手及 HTTP 状态错误 | 工作台授权、持续 SSE 订阅、自动重试 |
 | `internal/auth` | Bearer 鉴权、实例标识、协议请求头 | 项目与具体动作授权 |
 | `internal/engine` | 唯一协调循环、命令与项目授权、执行编排和交付判定 | 向外部 Go 调用方暴露运行状态对象 |
@@ -24,7 +25,7 @@
 1. `pkg/client` 使用相同的地址和实例标识先查 `health`。服务端 `internal/engine/api.go` 在处理请求体前检查访问令牌、协议和实例。工作台通过 `client_api.go` 再核项目授权。
 2. `internal/engine/commands.go` 校验幂等键，`lifecycle.Run.Allow` 核对当前代次、修订与未决副作用。引擎组织 `store.Tx` 的操作顺序；所有生产 SQL 由 `internal/store` 执行，原始数据库连接和事务句柄只在包内可见。Goal、Run、事件、会话、原始回执和可见对话一次提交，最终事件写入失败则一起回滚。
 3. `internal/engine/engine.go` 保持唯一调度循环。`scheduler.FairOrder` 只计算顺序。`recovery.Supervise` 在执行前取得租约，结果未知时交回引擎核销。
-4. `internal/engine/dispatch.go` 根据任务种类选择本地或远端 Worker、集成或总控执行器。总控与集成仅在协调端运行，未知类型和未注册节点拒绝执行。`commander.go` 负责构造快照和审核计划，`codex.go` 负责唯一启用的 Codex 适配。`worker_workspace.go` 按 Git 基线创建隔离目录、应用依赖、检查实际输出并回收；LayerFS 先卸载，随后回收临时 Worktree。
+4. `internal/engine/adapters.go` 在启动时解析显式 Commander、Worker、Provider 绑定；`dispatch.go` 根据任务种类选择 Registry 中的本地或远端 Worker、集成或总控执行器。总控与集成仅在协调端运行，未知类型和未注册节点拒绝执行。`commander.go` 负责构造快照和审核计划，`codex.go` 负责 Codex 请求，`relay.go` 负责 Magpie Relay。`worker_workspace.go` 按 Git 基线创建隔离目录、应用依赖、检查实际输出并回收；LayerFS 先卸载，随后回收临时 Worktree。
 5. `internal/engine/receipts.go` 让实时执行、重启恢复和远端核销使用同一回执规则。结果未知时保留原尝试，取消或旧代次结果不能触发新的交付；同一目标修订重复出现相同缺口则停止自动返工。
 6. `internal/engine/delivery_feedback.go` 先绑定交付哈希，再调用 `delivery.Matches` 核对不可变补丁中的文件、行及方向。验收与合并独立。
 

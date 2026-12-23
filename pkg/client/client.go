@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
@@ -64,8 +65,10 @@ func (c *Client) Call(ctx context.Context, route string, payload any, key string
 	var h struct {
 		Protocol, Instance string
 		Capabilities       []string
+		Adapters           adapter.Bindings
+		Policy             adapter.RoutingPolicy `json:"routing_policy"`
 	}
-	if json.Unmarshal(health, &h) != nil || h.Protocol != protocol.Version || h.Instance != c.instance || !slices.Contains(h.Capabilities, "admin") {
+	if json.Unmarshal(health, &h) != nil || h.Protocol != protocol.Version || h.Instance != c.instance || !slices.Contains(h.Capabilities, "admin") || h.Adapters.Validate() != nil || h.Policy != adapter.CurrentPolicy() {
 		return nil, ErrContract
 	}
 	if route == "health" {
@@ -109,15 +112,15 @@ func (c *Client) request(ctx context.Context, route string, payload any, key str
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		message := strings.TrimSpace(string(b))
+		message := "invalid runtime error response"
 		code := protocol.CodeInternal
-		var envelope struct{ Code, Error string }
+		var envelope protocol.Error
 		if json.Unmarshal(b, &envelope) == nil {
 			if envelope.Code != "" {
 				code = envelope.Code
 			}
-			if envelope.Error != "" {
-				message = envelope.Error
+			if envelope.Message != "" {
+				message = envelope.Message
 			}
 		}
 		if len(message) > 500 {

@@ -29,8 +29,11 @@ func ValidPath(p string) bool {
 	return p != "" && p != "." && !strings.HasPrefix(p, "-") && !strings.HasPrefix(p, "../") && p != ".." && !filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, "\x00\n\r\\") && !strings.Contains("/"+strings.ToLower(p)+"/", "/.git/")
 }
 func Validate(ts []Task, maxTasks int) error {
-	if len(ts) == 0 || len(ts) > maxTasks {
-		return errors.New("empty or oversized plan")
+	if len(ts) == 0 {
+		return errors.New("empty plan: at least one task is required")
+	}
+	if len(ts) > maxTasks {
+		return fmt.Errorf("%d tasks exceed max_tasks=%d", len(ts), maxTasks)
 	}
 	ids := map[string]Task{}
 	for _, t := range ts {

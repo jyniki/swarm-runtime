@@ -56,7 +56,7 @@ func TestRemoteReservationIsAtomic(t *testing.T) {
 func TestRemoteMissingPass(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	job := dispatch{Protocol: Protocol, ID: uid(), Task: Task{ID: "read"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Task: Task{ID: "read"}}
 	raw := jsonBytes(job)
 	out := receipt{Protocol: Protocol, ID: job.ID, Fingerprint: digest(raw)}
 	must(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s' '"+string(jsonBytes(out))+"'\n"), 0700))
@@ -82,7 +82,7 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	c.Magpie = simulatedGateway(t, probe)
 	routes, err := checkRoutes(ctx, c)
 	must(t, err)
-	job := dispatch{Protocol: Protocol, ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))
@@ -100,7 +100,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case <-ctx.Done():
@@ -129,7 +129,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 		}
 	}
 	rows := p.snapshot()
-	if len(rows) != 1 || rows[0].Tokens != 42 || rows[0].Served != "deepseek-flash" || rows[0].Status != 200 {
+	if len(rows) != 1 || rows[0].Failure != "" || rows[0].Tokens != 42 || rows[0].Served != "deepseek-flash" || rows[0].Status != 200 {
 		t.Fatal("delayed EOF lost gateway evidence", rows)
 	}
 }

@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/jyniki/swarm-runtime/internal/routing"
 )
 
 // A pool is shared by overlapping local jobs in a single Run. No socket,
@@ -273,7 +271,7 @@ func archiveReply(s *bufio.Scanner, sid string, id int) string {
 	return "unconfirmed"
 }
 
-func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string, relay *Relay, trace *SharedTrace) (string, string, []Route, error) {
+func jcodeShared(ctx context.Context, c Config, runID, wd, tools, prompt string, relay *Relay, trace *SharedTrace) (string, string, error) {
 	start := time.Now()
 	trace.Offsets = make(map[string]int64)
 	mark := func(stage string) { trace.Offsets[stage] = time.Since(start).Microseconds() }
@@ -287,26 +285,26 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 	}()
 	trace.Failure = "acquire"
 	if _, err := exec.LookPath("jcode"); err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
-	pool, err := acquireJcode(ctx, r.ID, c)
+	pool, err := acquireJcode(ctx, runID, c)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
-	defer pool.release(r.ID)
+	defer pool.release(runID)
 	mark("acquired")
 	trace.Failure = "queue"
 	select {
 	case pool.slots <- struct{}{}:
 		defer func() { <-pool.slots }()
 	case <-ctx.Done():
-		return "", "", nil, ctx.Err()
+		return "", "", ctx.Err()
 	}
 	mark("admitted")
 	trace.Failure = "dial"
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", pool.socket)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -383,11 +381,11 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		return expect(ev)
 	}
 	if _, err = exchange("hello", "hello_ok", map[string]any{"min_version": 1, "max_version": 1, "client": "swarm-runtime"}); err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	f, err := exchange("create_session", "attached", map[string]any{"working_dir": wd, "tool_allowlist": strings.Split(tools, ","), "system_prompt": marker + "You are an isolated Swarm coding worker. Follow the current task and repository instructions. Only access the assigned working directory. Never delegate or contact other agents."})
 	if err != nil {
-		return "", "", nil, err
+		return "", "", err
 	}
 	sid = f.Session.SID
 	mark("attached")
@@ -395,7 +393,7 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 	actual, e1 := filepath.EvalSymlinks(f.Session.Dir)
 	expected, e2 := filepath.EvalSymlinks(wd)
 	if sid == "" || e1 != nil || e2 != nil || actual != expected {
-		return "", "", nil, errors.New("Jcode attached to unexpected directory")
+		return "", "", errors.New("Jcode attached to unexpected directory")
 	}
 	defer func() {
 		// Keep the slot until acknowledgement, but never retry a completed
@@ -423,18 +421,13 @@ func jcodeShared(ctx context.Context, c Config, r *Run, wd, tools, prompt string
 		mark("turn_done")
 		trace.Failure = "verify_turn"
 	}
-	rows := relay.snapshot()
-	enrich(ctx, c, rows)
-	if err == nil {
-		err = verifyRoutes(rows, routing.WorkerModel)
-	}
-	if err == nil && (!f.Success || len(rows) == 0) {
+	if err == nil && !f.Success {
 		err = errors.New("Jcode shared session lacks verified successful turn")
 	}
 	if err == nil {
 		trace.Failure = ""
 	}
-	return trim(reply.String(), 8000), sid, rows, err
+	return trim(reply.String(), 8000), sid, err
 }
 func trimRaw(s string, n int) string {
 	if len(s) > n {

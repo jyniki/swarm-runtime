@@ -1,6 +1,6 @@
 # Contributing to Swarm Runtime
 
-感谢参与 Swarm Runtime。Runtime 是一个严格按目标、授权、证据和 Git Worktree 交付的执行服务。贡献需要保持当前 `swarm/3` 契约、单协调器事实来源和失败时停止的边界。
+感谢参与 Swarm Runtime。Runtime 是一个严格按目标、授权、证据和 Git Worktree 交付的执行服务。贡献需要保持当前 `swarm/4` 契约、单协调器事实来源和失败时停止的边界。
 
 ## 开始开发
 
@@ -16,8 +16,8 @@ make verify
 
 ## 改动规则
 
-- 先阅读[代码地图](docs/runtime-packages.md)、[`docs/turns.md`](docs/turns.md)、[`docs/goal-contract.md`](docs/goal-contract.md) 和 [`docs/release-3.md`](docs/release-3.md)。
-- 保持 `swarm/3` 的严格版本检查。协议不匹配时返回诊断，不迁移、不覆盖、不降级。
+- 先阅读[代码地图](docs/runtime-packages.md)、[`docs/turns.md`](docs/turns.md)、[`docs/goal-contract.md`](docs/goal-contract.md) 和 [`docs/release-4.md`](docs/release-4.md)。
+- 保持 `swarm/4` 的严格版本检查。协议不匹配时返回诊断，不迁移、不覆盖、不降级。
 - 不新增第二套调度器，不让工作台直读 SQLite、直接派工或直接调用 Git、SSH、模型。
 - 所有写入范围、授权、幂等、回执和未知副作用都要有正例和负例。
 - 不在测试、日志或文档中提交凭据、Token、用户项目路径或原始模型提示。

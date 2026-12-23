@@ -1,7 +1,7 @@
 // Package protocol defines the current Swarm wire format, independent of the engine and SQLite.
 package protocol
 
-const Version = "swarm/3"
+const Version = "swarm/4"
 const MaxPayload = 4 << 20
 
 type Command struct {

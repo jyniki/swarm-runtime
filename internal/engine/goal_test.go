@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,17 @@ func TestGoalDeliveryAndSeparateAcceptance(t *testing.T) {
 	if !g.Verified || g.Accepted || g.Autonomy != "L3" || g.AttemptsUsed != 3 || g.Repairs != 0 || len(g.Decisions) != 0 || len(g.Evidence) != 1 || g.Evidence[0].Hash != g.DeliveryHash || g.Evidence[0].Run != r.ID || g.Evidence[0].Base != r.Request.Base {
 		t.Fatal("goal did not produce a single verified delivery", g)
 	}
+	var report map[string]any
+	must(t, json.Unmarshal(jsonBytes(evidenceFor(r)), &report))
+	if report["schema"] != Protocol || report["goal_id"] != g.ID || report["goal_revision"] != float64(g.Revision) || report["base"] != r.Request.Base || report["delivery_hash"] != g.DeliveryHash {
+		t.Fatal("unbound delivery evidence", report)
+	}
+	g.DeliveryHash = digest([]byte("drift"))
+	must(t, json.Unmarshal(jsonBytes(evidenceFor(r)), &report))
+	if report["delivery_hash"] != "" {
+		t.Fatal("unverified delivery exported", report)
+	}
+	g.DeliveryHash = g.Evidence[0].Hash
 	if dirty, err := gStatus(c.Projects["sample"]); err != nil || dirty != "" {
 		t.Fatal("source checkout changed", dirty, err)
 	}
@@ -147,6 +159,47 @@ func TestGoalBudgetSingleActiveAndRestart(t *testing.T) {
 	next = waitFor(t, en, next.ID, "blocked")
 	if next.Goal.AttemptsUsed != 3 || len(next.Attempts) != 2 || !strings.Contains(next.Reason, "budget") {
 		t.Fatal("overran goal budget", next.Reason)
+	}
+}
+
+func TestRepairRespectsRemainingDeliveryAttempts(t *testing.T) {
+	for _, tc := range []struct {
+		kind, commander, endpoint string
+		minimum                   int
+	}{
+		{"integration", "codex", "worktree", 4},
+		{"review", "codex", "worktree", 4},
+		{"worker", "codex", "worktree", 3},
+		{"worker", "manual", "worktree", 2},
+		{"integration", "manual", "worktree", 3},
+		{"worker", "codex", "report", 1},
+	} {
+		for remaining := 0; remaining <= tc.minimum; remaining++ {
+			level := "L3"
+			if tc.endpoint == "report" {
+				level = "L0"
+			}
+			r := Run{ID: "run", Revision: 1, Epoch: 1, State: "running",
+				Request: Request{Commander: tc.commander, Tasks: []Task{{ID: "a"}, {ID: "b"}}, Policy: &GoalPolicy{Autonomy: level}},
+				Goal: &GoalState{Endpoint: tc.endpoint, Autonomy: level, Revision: 1, AttemptsUsed: 4,
+					Budget: GoalBudget{MaxAttempts: 4 + remaining, MaxRepairs: 1}}}
+			x := &Attempt{ID: "failed", Kind: tc.kind, Task: "a", Revision: 1, Status: "failed", Error: "check verify failed: exit 1"}
+			reason := x.Error
+			if tc.kind == "review" {
+				x.Error = "review rejected"
+				x.Result.Text = "missing boundary check"
+				reason = x.Result.Text
+			}
+			r.Attempts = []*Attempt{x}
+			r.repairGoal(x)
+			if remaining < tc.minimum {
+				if r.State != "blocked" || r.Goal.Repairs != 0 || r.Goal.RepairLog[0].Action != "stop_budget" || r.Revision != 1 || x.Status != "failed" || !strings.Contains(r.Reason, reason) {
+					t.Errorf("started impossible repair for %+v with %d attempts left", tc, remaining)
+				}
+			} else if r.Goal.Repairs != 1 || x.Status != "superseded" || r.State == "blocked" {
+				t.Errorf("prevented affordable repair for %+v: %s", tc, r.Reason)
+			}
+		}
 	}
 }
 

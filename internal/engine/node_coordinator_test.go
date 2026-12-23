@@ -80,7 +80,7 @@ func TestUnknownPushConfirmedOnlyByExactRef(t *testing.T) {
 	c.Publish = map[string]string{"sample": "hub"}
 	base, err := verifyBase(ctx, repo, "")
 	must(t, err)
-	job := dispatch{Protocol: Protocol, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: task("write", "one", "a"), Timeout: 30, Requests: 1}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: task("write", "one", "a"), Timeout: 30, Requests: 1}
 	raw := jsonBytes(job)
 	out, err := node(ctx, c, raw, false)
 	must(t, err)

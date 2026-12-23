@@ -8,7 +8,7 @@ import (
 )
 
 func TestWireFormat(t *testing.T) {
-	if protocol.Version != "swarm/3" {
+	if protocol.Version != "swarm/4" {
 		t.Fatal(protocol.Version)
 	}
 	for _, tc := range []struct {

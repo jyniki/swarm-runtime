@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   govulncheck:
     name: Go vulnerability scan
@@ -36,6 +40,10 @@ jobs:
           git diff --exit-code -- go.mod go.sum
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+      - name: Fuzz write paths and controller decisions
+        run: |
+          go test -run '^$' -parallel 2 -fuzz '^FuzzWriteScope$' -fuzztime 15s ./internal/plan
+          go test -run '^$' -parallel 2 -fuzz '^FuzzDecisionRoundTrip$' -fuzztime 15s ./internal/controller
 
   repository-secrets:
     name: Repository secret pattern check

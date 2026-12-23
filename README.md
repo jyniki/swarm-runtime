@@ -1,8 +1,8 @@
-# Swarm Runtime 3.0.0-alpha.1
+# Swarm Runtime 4.0.0-alpha.1
 
 [![Offline verification](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml) [![Security checks](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。[当前发布记录](docs/release-3.md) · [当前对话契约和验证范围](docs/turns.md) · [历史验收记录](docs/archive/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [产品化路线](docs/productization.md) · [错误码](docs/error-codes.md) · [swarm/3 Schema](docs/swarm-3-schema.json)。
+独立的 Go 执行服务与 CLI。Codex 规划、Jcode 并行、Magpie 按轮处理推理强度。默认 L3 + Strict，交付已验证的 Git Worktree，不自动合并或发布。[当前发布记录](docs/release-4.md) · [验收证据摘要](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [当前对话契约和验证范围](docs/turns.md) · [历史验收记录](docs/archive/acceptance-v2.md) · [总计划](ROADMAP.md) · [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [产品化路线](docs/productization.md) · [错误码](docs/error-codes.md) · [Agent 与模型适配契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json)。
 
 ## 产品能力
 
@@ -21,7 +21,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 ## 架构
 
-下面是当前 `swarm/3` 的实际组件边界。Runtime 是唯一执行和状态事实来源，Studio、Orca、T3、Multica 通过公开接入协议访问它。
+下面是当前 `swarm/4` 的实际组件边界。Runtime 是唯一执行和状态事实来源，Studio、Orca、T3、Multica 通过公开接入协议访问它。
 
 ![Swarm Runtime 架构图](docs/diagrams/rendered/swarm-architecture.svg)
 
@@ -46,18 +46,24 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 - **恢复模型**：事件游标、原操作回执、尝试租约和策略指纹用于断线、重启、迟到回执和重复请求核销。
 - **协议边界**：HTTP/SSE 面向 Studio 和脚本，ACP 面向 T3，MCP 面向 Orca，Multica 使用独立 Profile。所有入口最终调用同一 Runtime Engine。
 
-当前版本只支持 `swarm/3`，不迁移旧状态，不覆盖旧实例。代码结构和 Go 管理客户端示例见[包与职责](docs/runtime-packages.md)，对话与回执见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-3.md`](docs/release-3.md)。
+当前版本只支持 `swarm/4`，不迁移旧状态，不覆盖旧实例。代码结构和 Go 管理客户端示例见[包与职责](docs/runtime-packages.md)，对话与回执见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-4.md`](docs/release-4.md)。
 
 ## 先在隔离环境试用
 
-本机需 Git、Go 1.26.12+、Python 3.11+。开发者可以直接安装当前 Go module：
+本机需 Git、Go 1.26.12+、Python 3.11+。v4 是开发候选，请在对应源码检出中构建；`@latest` 不保证包含本协议：
 
 ```sh
-go install github.com/jyniki/swarm-runtime/cmd/swarmctl@latest
-swarmctl version
+make build
+bin/swarmctl version
+trial=$(mktemp -d)
+python3 -B integrations/quickstart.py --bin bin/swarmctl --output "$trial/result"
+git -C "$trial/result" apply delivery.patch
+python3 -B "$trial/result/verify.py"
 ```
 
-`go install` 仅安装 `swarmctl`，请将 `GOBIN`（默认 `$(go env GOPATH)/bin`）加入 PATH。`make build` 和本地候选压缩包还提供 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。
+这条 CLI 路径不需要工作台、模型账号或推理额度。它创建临时 Git 仓库，启动真实 Runtime，用两个固定动作并行实现区间规范化和序列化。输出 `models: synthetic`、`counts: [1, 2, 1]`（Run、并行 Worker、集成）及交付摘要。最后两行在导出目录独立复验，预期 `3 checks passed`。临时实例自动清理，`$trial/result` 仅保留补丁、`swarm/4` 证据、检查脚本及复验生成的文件。每次试用须新建目录。[已下载压缩包的用法](docs/release.md#在独立目录试运行)。
+
+`go install ./cmd/swarmctl` 仅安装 `swarmctl`，请将 `GOBIN`（默认 `$(go env GOPATH)/bin`）加入 PATH。`make build` 和本地候选压缩包还提供 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。
 
 源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 
@@ -67,12 +73,16 @@ python3 -B integrations/studio_demo.py --bin bin/swarmctl
 
 首行 JSON 的 `home` 为临时实例目录。在另一终端运行 `SWARM_HOME=该目录 "/path/to/Swarm Studio.app/Contents/MacOS/SwarmStudio"`。连接后提交“区间规范化与序列化”。两条固定动作真实写文件并运行检查，不调用模型。脚本结束会移除该临时实例和合成交付，不要在这里放真实文件。
 
+Studio 显示「待连接」时，可在「连接管理」选择上述临时目录里的 `studio.json`。这个文件由 Runtime 授权时生成，包含客户端令牌，不要上传或提交。缺文件、连错实例和模型不可用是三个不同阶段的问题，见[连接排查](docs/operations.md#连接排查)。
+
+为可信 Git 仓库新建本机实例，可在配套 Studio 选择「设置本机项目」，也可用 [`swarmctl studio setup`](docs/operations.md#新建本机工作区)。先预览真实目录、提交和授权范围，确认后才写入新目录并监听回环地址。默认只读，创建实例不会自动提交任务。
+
 ## 新建受控实例
 
 只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。为示例项目配置下方可信检查后，任选入口：
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
-- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/3` 服务，不依赖其他工作台。
+- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/4` 服务，不依赖其他工作台。
 - Orca：启动服务前执行 `swarmctl orca grant sample --control`，为专用 Bot 配置 `swarmctl orca-mcp --bot UUID --project sample --allow-runs`。每次调用重新核验宿主聊天，不接收手填聊天 ID。`goal_start` 需目标和稳定键，`goal_status` 只查询。
 - T3：通过 `swarm acp --project sample --allow-runs` 和原生许可发起 `/new 目标`，`/status` 查看交付。
 - Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。参考 [隔离样例](integrations/multica/goal_probe.py)。
@@ -99,5 +109,7 @@ python3 -B integrations/studio_demo.py --bin bin/swarmctl
 `inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。`max_run_seconds` 包含暂停时间，`max_inference_requests` 保守预留每次生成和分类；达到 Runtime 或 Codex 上游请求额度就停止。当前契约不接受金额预算字段。
 
 ## 验证和发布
+
+[安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口实测范围](docs/release-4.md) · [T3 会话恢复](docs/acp.md)
 
 [Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute --output /new/dir`，该命令消耗已配置的模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。

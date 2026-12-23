@@ -1,0 +1,175 @@
+package engine
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jyniki/swarm-runtime/internal/routing"
+)
+
+func TestRelayConcurrentAdmission(t *testing.T) {
+	t.Setenv("SWARM_HOME", t.TempDir())
+	id := uid()
+	must(t, os.MkdirAll(runDir(id), 0700))
+	var proxy Relay
+	var sent atomic.Int32
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			_, status := proxy.admit(t.Context(), id, 32, Route{})
+			if status == 0 {
+				sent.Add(1)
+			} else if status != http.StatusConflict {
+				t.Errorf("unexpected status %d", status)
+			}
+		})
+	}
+	wg.Wait()
+	if sent.Load() != 1 || countRequests(id) != 2 || len(proxy.snapshot()) != 1 {
+		t.Fatal("overlapping generations admitted for one turn")
+	}
+}
+
+func TestScopedBlockingAttempt(t *testing.T) {
+	a := &Attempt{ID: "a", Revision: 2, Epoch: 3, Task: "@plan", Error: "codex: exit status 1", Status: "failed"}
+	r := &Run{ID: uid(), State: "blocked", Revision: 2, Epoch: 3, Reason: "@plan: codex: exit status 1", Attempts: []*Attempt{a}}
+	view := func() any { return scopedSnapshot(&Grant{Client: "studio"}, runSnapshot{Run: r})["blocking_attempt"] }
+	if view() != a.ID {
+		t.Fatal("missing current failure")
+	}
+	for _, status := range []string{"unknown", "superseded", "done"} {
+		a.Status = status
+		if view() != nil {
+			t.Fatal("misattributed", status)
+		}
+	}
+	a.Status = "failed"
+	a.Epoch--
+	if view() != nil {
+		t.Fatal("stale epoch")
+	}
+	a.Epoch++
+	r.Reason = "run deadline reached"
+	if view() != nil {
+		t.Fatal("unrelated failure")
+	}
+}
+
+func TestScopedRoutesOmitGatewayIdentifiers(t *testing.T) {
+	r := &Run{Attempts: []*Attempt{{Result: Result{Routes: []Route{{Request: "PRIVATE-request", Response: "PRIVATE-response", Failure: "quota_exhausted"}}}}}}
+	body := string(jsonBytes(scopedSnapshot(&Grant{Client: "studio"}, runSnapshot{Run: r})))
+	if strings.Contains(body, "PRIVATE") || !strings.Contains(body, "quota_exhausted") || r.Attempts[0].Result.Routes[0].Response != "PRIVATE-response" {
+		t.Fatal("scoped view exposed private identifiers or changed the original receipt")
+	}
+}
+
+func TestRelayOutcome(t *testing.T) {
+	t.Setenv("SWARM_HOME", t.TempDir())
+	t.Setenv("SWARM_MAGPIE_KEY", "")
+	created := "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp\",\"model\":\"gpt-6.3-astra\"}}\n\n"
+	worker := "data: {\"id\":\"chat\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
+	for _, tc := range []struct {
+		name, kind, body, failure string
+	}{
+		{"EOF after creation", "plan", created, "response_truncated"},
+		{"changed ID", "plan", created + `data: {"type":"response.completed","response":{"id":"different","status":"completed"}}` + "\n\n", "response_invalid"},
+		{"named error", "plan", created + "event: error\ndata: {\"code\":\"rate_limit_exceeded\",\"message\":\"PRIVATE\"}\n\n", "rate_limited"},
+		{"failed even with done", "plan", created + "data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp\",\"error\":{\"message\":\"PRIVATE\"}}}\n\ndata: [DONE]\n\n", "response_failed"},
+		{"quota", "plan", created + `data: {"type":"error","code":"insufficient_quota","message":"PRIVATE"}` + "\n\n", "quota_exhausted"},
+		{"incomplete", "plan", created + `data: {"type":"response.incomplete","response":{"id":"resp","status":"incomplete"}}` + "\n\n", "response_incomplete"},
+		{"empty", "plan", created + `data: {"type":"response.completed","response":{"id":"resp","status":"completed","output":[]}}` + "\n\n", "response_empty"},
+		{"output", "plan", created + `data: {"type":"response.completed","response":{"id":"resp","status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}]}}` + "\n\n", ""},
+		{"worker partial", "worker", worker, "response_truncated"},
+		{"worker empty", "worker", "data: {\"id\":\"chat\",\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n", "response_empty"},
+		{"worker empty call", "worker", worker + "data: {\"id\":\"chat\",\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n", "response_empty"},
+		{"worker refused", "worker", worker + "data: {\"error\":{\"code\":\"usage_limit_reached\",\"message\":\"PRIVATE\"}}\n\ndata: [DONE]\n\n", "quota_exhausted"},
+		{"worker length", "worker", worker + "data: {\"id\":\"chat\",\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", "response_incomplete"},
+		{"worker complete", "worker", worker + "data: {\"id\":\"chat\",\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, tc.body)
+			}))
+			defer up.Close()
+			c := defaults()
+			c.Magpie = up.URL + "/v1"
+			r := &Run{ID: uid(), Tasks: []Task{{ID: "test", Action: "jcode"}}}
+			must(t, os.MkdirAll(runDir(r.ID), 0700))
+			a := &Attempt{ID: uid(), Task: "test", Kind: tc.kind, Node: "local", Status: "failed", Error: "jcode: exit status 1"}
+			r.Attempts = []*Attempt{a}
+			proxy, err := serveRelay(t.Context(), c, r, a)
+			must(t, err)
+			defer proxy.close()
+			path, group, model := "/responses", c.ControllerGroup, routing.ControllerModel
+			if tc.kind == "worker" {
+				path, group, model = "/chat/completions", c.WorkerGroup, routing.WorkerModel
+			}
+			req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+path, strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"reasoning_effort":"low"}`, group)))
+			must(t, err)
+			req.Header.Set("Authorization", "Bearer "+proxy.token)
+			res, err := http.DefaultClient.Do(req)
+			must(t, err)
+			defer res.Body.Close()
+			data, err := io.ReadAll(res.Body)
+			must(t, err)
+			if strings.Contains(string(data), "PRIVATE") {
+				t.Error("upstream diagnostic leaked to the client")
+			}
+			a.Result.Routes = proxy.snapshot()
+			report := evidenceFor(r)
+			if len(report.Rows) != 1 || report.Rows[0].HTTP != 200 || report.Rows[0].Failure != tc.failure || strings.Contains(string(jsonBytes(report)), "PRIVATE") {
+				t.Errorf("unexpected outcome %+v", report.Rows)
+			}
+			if (verifyRoutes(a.Result.Routes, model) == nil) != (tc.failure == "") || r.goalRetryable(a) != (tc.kind == "worker" && tc.failure == "") {
+				t.Error("incorrect success or retry eligibility")
+			}
+			if tc.failure != "" {
+				next := req.Clone(t.Context())
+				next.Body, err = req.GetBody()
+				must(t, err)
+				retry, err := http.DefaultClient.Do(next)
+				must(t, err)
+				defer retry.Body.Close()
+				if retry.StatusCode != http.StatusConflict || len(proxy.snapshot()) != 1 || countRequests(r.ID) != 2 {
+					t.Error("failed turn allowed another generation")
+				}
+			}
+		})
+	}
+}
+
+func TestGatewayJSON(t *testing.T) {
+	for _, tc := range []struct{ body, failure string }{
+		{`{"id":"a","choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`, ""},
+		{`{"id":"a","choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "response_empty"},
+		{`{"id":"a","choices":[{"message":{"tool_calls":[{"function":{"name":"write"}}]},"finish_reason":"tool_calls"}]}`, ""},
+		{`{"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}`, "rate_limited"},
+		{`{"id":"a","model":"unknown-model"}`, "unexpected upstream model"},
+	} {
+		row := Route{Kind: "worker", Failure: "response_truncated"}
+		w := httptest.NewRecorder()
+		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, routing.WorkerModel, func() {})
+		if row.Failure != tc.failure || (w.Body.Len() == 0) != (tc.failure != "") {
+			t.Errorf("unexpected JSON outcome %+v", row)
+		}
+	}
+}
+
+func TestGatewayRejection(t *testing.T) {
+	for _, tc := range []struct{ code, failure string }{
+		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "gateway rejected"},
+	} {
+		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
+		if got := rejectedFailure(strings.NewReader(raw)); got != tc.failure {
+			t.Errorf("%s: got %s", tc.code, got)
+		}
+	}
+}

@@ -14,18 +14,26 @@ import (
 )
 
 func TestAdminFence(t *testing.T) {
-	for _, mode := range []string{"protocol", "instance", "capability", "redirect", "conflict", "lost"} {
+	for _, mode := range []string{"policy", "protocol", "missing", "drift", "instance", "capability", "redirect", "conflict", "lost"} {
 		t.Run(mode, func(t *testing.T) {
 			var writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer demo" || r.Header.Get("X-Swarm-Protocol") != "swarm/3" || r.Header.Get("X-Swarm-Instance") != "2a97516c354b68848cdbd8f5" {
+				if r.Header.Get("Authorization") != "Bearer demo" || r.Header.Get("X-Swarm-Protocol") != "swarm/4" || r.Header.Get("X-Swarm-Instance") != "2a97516c354b68848cdbd8f5" {
 					t.Error("invalid headers")
 				}
 				if r.URL.Path == "/v1/health" {
-					version, id, capability := "swarm/3", r.Header.Get("X-Swarm-Instance"), "admin"
+					version, id, capability := "swarm/4", r.Header.Get("X-Swarm-Instance"), "admin"
+					bindings := `{"commander":"codex","worker":"jcode","provider":"magpie"}`
+					policy := `{"controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"openai/gpt-6.3-astra","worker_model":"deepseek/deepseek-flash","classifier":"jevgo/jev-latest","stays":"turn","effort":"auto","routing":"order"}`
 					switch mode {
+					case "policy":
+						policy = strings.Replace(policy, "auto", "high", 1)
+					case "missing":
+						bindings = `null`
+					case "drift":
+						bindings = strings.Replace(bindings, "magpie", "ollama", 1)
 					case "protocol":
-						version = "swarm/2"
+						version = "swarm/3"
 					case "instance":
 						id = "another"
 					case "capability":
@@ -34,7 +42,7 @@ func TestAdminFence(t *testing.T) {
 						http.Redirect(w, r, "/outside", http.StatusFound)
 						return
 					}
-					fmt.Fprintf(w, `{"protocol":%q,"instance":%q,"capabilities":[%q]}`, version, id, capability)
+					fmt.Fprintf(w, `{"protocol":%q,"instance":%q,"capabilities":[%q],"adapters":%s,"routing_policy":%s}`, version, id, capability, bindings, policy)
 					return
 				}
 				writes.Add(1)

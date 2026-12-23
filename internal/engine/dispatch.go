@@ -19,7 +19,7 @@ type executors struct {
 }
 
 func defaultExecutors() executors {
-	return executors{local: localWorker, remote: remote, controller: commander, integrate: integrate}
+	return executors{local: localWorker, remote: remote, controller: runCommander, integrate: integrate}
 }
 
 func (e executors) execute(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {

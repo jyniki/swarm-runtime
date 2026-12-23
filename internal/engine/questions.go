@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/store"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 var questionID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -111,10 +112,10 @@ func (en *Engine) registerQuestions(m *http.ServeMux, principal *Grant) {
 	if principal.Client != "studio" || !principal.Control {
 		return
 	}
-	deny := func(w http.ResponseWriter) { reply(w, 403, object{"error": "question or project unavailable"}) }
+	deny := func(w http.ResponseWriter) { problem(w, protocol.CodeAuthorizationDenied) }
 	respond := func(w http.ResponseWriter, out questionReceipt, err error) {
 		if err != nil {
-			reply(w, 409, object{"error": errQuestionConflict.Error()})
+			problem(w, protocol.CodeConflict)
 			return
 		}
 		reply(w, 200, out)

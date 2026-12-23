@@ -1,8 +1,10 @@
 # Goal 自主交付契约 · SW-033
 
-[总览](../ROADMAP.md) · [Runtime](runtime-roadmap.md) · [Studio](studio-roadmap.md)｜2026-12-19｜**开发基线，已在本机候选实现核心路径，范围见[当前发布记录](release-3.md)**。这是 RT-01～04 共同使用的语义约束，不增加一套协议。字段名用于说明含义，线上格式、严格校验器和脱敏回放样本由 R1 一起交付。当前 `Request.Goal` 字符串、`Run.Revision`、`ready` 和 `/v1/health` 均不能证明达标。
+[总览](../ROADMAP.md) · [Runtime](runtime-roadmap.md) · [Studio](studio-roadmap.md)｜2026-12-19｜**开发基线，已在本机候选实现核心路径，范围见[当前发布记录](release-4.md)**。这是 RT-01～04 共同使用的语义约束，不增加一套协议。字段名用于说明含义，线上格式、严格校验器和脱敏回放样本由 R1 一起交付。当前 `Request.Goal` 字符串、`Run.Revision`、`ready` 和 `/v1/health` 均不能证明达标。
 
 ## 一份目标，一条执行链
+
+自动返工前先核对完成本次交付最少还需的执行次数。Codex 重规划至少需要规划、一项 Worker、集成和评审四次；单项重试不需要再规划。手工计划重新执行原任务和集成，报告型目标不要求集成和评审。剩余次数不足时保留失败尝试和原修订，记录 `stop_budget`，不发起无法完成的返工。该下限不保证复杂任务一定能完成，各次派工仍独立检查预算。
 
 `Project → Goal → Run → Revision → Task → Attempt → Evidence / Delivery`
 

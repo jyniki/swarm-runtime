@@ -10,12 +10,40 @@ import unittest
 from unittest.mock import patch
 
 import managed_live as live
+import model_chain_orca as orca
 
 
 SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_incomplete_stream_is_not_offline_delivery(self):
+        policy = dict(policy_fingerprint="p", controller=dict(group="gc", expected_model="o/c"),
+                      worker=dict(group="gw", expected_model="d/w"))
+        kinds = ["plan", "worker", "worker", "integration", "review"]
+        calls = []
+        for i in (1, 2, 3, 5):
+            role = "worker" if kinds[i-1] == "worker" else "controller"
+            model = policy[role]["expected_model"]
+            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p",
+                              requested_model=policy[role]["group"], sent_model=model, served_model=model[-1]))
+        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k) for k in kinds],
+                      evidence=dict(schema="swarm/4", run_id="r", calls=calls))
+        self.assertTrue(live.routes_verified(report))
+        calls[0]["failure"] = "response_incomplete"
+        self.assertFalse(live.routes_verified(report))
+
+    def test_orca_observes_slow_planning_without_resubmission(self):
+        rows = iter([dict(id="one", state="running"), dict(id="one", state="ready")])
+        def inspect(*args):
+            self.assertEqual(args, ("inspect", "one"))
+            return next(rows)
+        with patch.object(orca.time, "monotonic", side_effect=[0, 1, 68]), patch.object(orca.time, "sleep"):
+            self.assertEqual(orca.observe_delivery(inspect, "one")["state"], "ready")
+        with patch.object(orca.time, "monotonic", side_effect=[0, 230]):
+            with self.assertRaises(TimeoutError):
+                orca.observe_delivery(inspect, "one")
+
     def test_generated_harness_watchdog(self):
         # Run the actual script sent to the transient service with a fake Runtime.
         argv = ["managed_live.py", "--host", "demo", "--release", "abcdef1",
@@ -40,7 +68,7 @@ class OfflineTests(unittest.TestCase):
         def service(*args):
             def health(cmd):
                 self.assertEqual(cmd, "health")
-                return dict(protocol="swarm/3", instance="demo", coordinator={"generation": 1})
+                return dict(protocol="swarm/4", instance="demo", coordinator={"generation": 1})
 
             yield health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
 

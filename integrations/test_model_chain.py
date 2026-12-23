@@ -15,6 +15,7 @@ from pathlib import Path
 
 from benchmark import command, env_for, service
 from route_fixture import MODELS
+from live import verify_evidence
 
 WORK = {
     "intervals": """def normalize(data):
@@ -66,6 +67,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             call["classification"] = content
         elif model == "gpt-6.3-astra":
             review = "Review the actual integrated patch" in text
+            if not review:
+                prompts = [part["text"] for message in req["input"] if message.get("role") == "user"
+                           for part in message["content"] if "Snapshot: " in part.get("text", "")]
+                prompt, = prompts
+                snapshot, _ = json.JSONDecoder().raw_decode(prompt.split("Snapshot: ", 1)[1])
+                call["max_tasks"] = snapshot.get("max_tasks")
             tasks = (
                 []
                 if review
@@ -250,6 +257,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     )
     assert hashlib.sha256(patch.encode()).hexdigest() == run["goal"]["delivery_hash"]
     report = ctl("evidence", rid)
+    verify_evidence(run, report)
     assert report["configured_checks_passed"] and len(report["calls"]) == 6
     for row in report["calls"]:
         assert row["policy_fingerprint"] == check["routing"]["policy_fingerprint"]
@@ -261,6 +269,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert len(classify) == 4, classify
     controller = [r for r in calls if r["model"] == "gpt-6.3-astra"]
     assert [r["phase"] for r in controller] == ["plan", "review"]
+    assert controller[0]["max_tasks"] == len(WORK), controller
     assert [r["effort"] for r in controller] == ["low", "xhigh"]
     for name, level in [("intervals", "max"), ("serialize", "low")]:
         worker = [(r["done"], r["effort"]) for r in calls if r.get("task") == name]
@@ -310,6 +319,7 @@ def verify_repair(ctl, cmd, root, rid, calls):
     assert integrations[0]["check_receipts"] != integrations[1]["check_receipts"]
     assert goal["evidence"][0]["attempt"] == integrations[-1]["id"]
     assert [x["phase"] for x in calls if "phase" in x] == ["plan", "review", "plan", "review"]
+    assert [x["max_tasks"] for x in calls if x.get("phase") == "plan"] == [len(WORK)] * 2
     assert len(ctl("evidence", rid)["calls"]) == 10
     print(json.dumps(dict(status="PASS", models="synthetic", entry="CLI review repair", runs=1,
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
@@ -387,6 +397,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
             checks={"verify": [sys.executable, "-B", "verify.py"]},
             project_checks={"demo": ["verify"]},
             require_checks=True,
+            max_tasks=len(WORK),
             max_inference_requests=24 if repair else 16,
             timeout_seconds=50,
         )

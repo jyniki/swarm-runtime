@@ -2,29 +2,54 @@
 
 `make release-check RELEASE_DIR=/new/output` 从当前提交构建，输出目录不得已存在。仅全新安装和同版本恢复，拒绝不匹配的状态、协议和证据。`preflight_only=true` 表示源码快照未经干净提交确认；即使为 false 也仅代表本机检查。包内 Demo 的 `integrations/studio_demo.py --bin <swarmctl>` 可供独立 Studio 连接。只在隔离目录运行，退出时清理。
 
-在输出目录用 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）检查两个二进制、三个包和 `local-check.json`。摘要用于核对文件一致性。实际执行平台见 `unpacked_smoke_host`，`cross_compiled_only` 仅做了交叉编译和包内容检查。`package_members` 列出每个包的完整清单。
+在输出目录用 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）检查两个二进制、两份 CycloneDX 清单、三个包和 `local-check.json`。摘要用于核对文件一致性。实际执行平台见 `unpacked_smoke_host`，`cross_compiled_only` 仅做了交叉编译和包内容检查。`package_members` 列出每个包的完整清单。
 
 |文件|用途|
 |---|---|
 |`swarm-runtime-darwin-arm64.tar.gz` 或 `swarm-runtime-linux-amd64.tar.gz`|选本机平台。解压得到 `swarm-runtime/bin/swarmctl` 和 `swarm`、`swarmd`、`swarm-mcp` 三个相对链接。|
+|`swarmctl-平台.cdx.json`|从每个成品的 Go build info 提取实际链接的模块及 Go 标准库版本；元数据绑定对应二进制的 SHA-256。未包含外部安装的 Agent、网关及宿主。|
 |`swarm-native-demo.tar.gz`|配合同批次运行包。含 Studio 合成启动器、本文、合成区间应用及其验证程序、Orca 安装脚本和专属 MCP 入口、Bot 卡片、Multica Profile、[独立取消确认工具](multica.md)及 `integrations/workbench.py` 命令行桥接。T3 的 ACP 入口已内置于二进制。|
 |`swarmctl-darwin-arm64`、`swarmctl-linux-amd64`|与相应运行包内的 `swarmctl` 内容一致；保留给已有脚本。|
 
+## 复验同一批成品
+
+源码维护者可在另一台原生主机复验下载的整套文件。使用与构建相同的干净 Git 提交、Go 工具链、Git 和 Python 3.11+；将九个文件放在检出目录之外，`CHECKSUMS` 取自可信构建记录中 `SHA256SUMS` 文件本身的 SHA-256。不要用待检查目录自行生成的值代替独立的摘要。核对来源后，在源码根目录执行：
+
+```sh
+python3 -B integrations/release_verify.py /path/to/release \
+  --checksums-sha256 "$CHECKSUMS" --host darwin-arm64 --source /path/to/swarm-runtime
+```
+
+Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码快照、完整文件集合与两份 CycloneDX 清单，核对归档中的程序、别名、权限及 Demo 源码，然后在临时目录执行本机包的 CLI、授权契约、补丁重放、MCP 和 Multica 检查。它不重编译，也不会改动原始下载。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。
+
+GitHub 发布流程仅接受与程序版本匹配的已有 tag。Ubuntu 构建并运行 Linux 包，macOS Apple Silicon 按同一制品 ID 下载并复验 macOS 包。`local-check.json` 保留构建时的 `cross_compiled_only`，第二台机器的证据在 macOS 作业日志中。两个只读作业均通过后，发布作业重新下载原制品，复核摘要和远端 tag 对象，发布说明列出提交和校验文件摘要。常规 PR 检查、本机复验或 SSH 节点验收均不能代替这两个原生作业。
+
 ## 在独立目录试运行
 
-准备 Git、Python 3.10+。在已核对摘要的输出目录执行下列示例。Linux 改用 `swarm-runtime-linux-amd64.tar.gz`。`mktemp` 生成新目录，保留 Demo 的私有状态供检查。
+准备 Git、Python 3.11+。在已核对摘要的输出目录执行下列示例。Linux 改用 `swarm-runtime-linux-amd64.tar.gz`。两份包须来自同一构建。
 
 ```sh
 trial=$(mktemp -d)
 tar -xzf swarm-runtime-darwin-arm64.tar.gz -C "$trial"
 tar -xzf swarm-native-demo.tar.gz -C "$trial"
 "$trial/swarm-runtime/bin/swarmctl" version
+python3 -B "$trial/swarm-native-demo/integrations/quickstart.py" \
+  --bin "$trial/swarm-runtime/bin/swarmctl" --output "$trial/result"
+git -C "$trial/result" apply delivery.patch
+python3 -B "$trial/result/verify.py"
+```
+
+CLI Demo 使用合成任务，不请求模型。应得到 `[1, 2, 1]` 和 `3 checks passed`。`result/evidence.json` 中的 `delivery_hash` 是 `delivery.patch` 的 SHA-256。输出路径已存在时直接拒绝，服务及私有状态在退出时清理。
+
+需要另试 Orca 时，再执行：
+
+```sh
 python3 -B "$trial/swarm-native-demo/integrations/orca/install_demo.py" \
   --root "$trial/pilot" --bin "$trial/swarm-runtime/bin/swarmctl"
 ```
 
 安装脚本只在新建的 `pilot` 目录准备合成 Git 仓库、私有配置、状态及工具，不改工作台。将其输出的绝对路径作为单独测试 Bot 的 stdio 命令。按 `examples/swarm-demo/ORCA-BOT.md` 选择固定动作试点方式。直接使用命令时需要显式代号；传入 `--native-bot` 使用宿主身份时禁止传 `conversation`。安装目录含运行时生成的令牌及回执，不应作为发布包分发。
 
-`workbench.py` 是独立的 CLI 桥接，不会自动选中上述 Demo。使用前显式指定 `SWARMCTL`、`SWARM_HOME`、`SWARM_ADDR` 及测试工作台环境；查看参数可执行 `python3 -B "$trial/swarm-native-demo/integrations/workbench.py" --help`。
+`workbench.py` 只查询已绑定的原生 Demo 会话，不会自动选中上述 Demo。使用前显式指定 `SWARMCTL`、`SWARM_HOME`、`SWARM_ADDR` 及测试工作台环境；查看参数可执行 `python3 -B "$trial/swarm-native-demo/integrations/workbench.py" --help`。
 
 T3 使用 `swarm acp --demo`，连接单独配置的 Demo 协调器；Orca 默认按需启停自己的 Demo 服务，不能据此推断三端共享。`integrations/multica/profile.py` 是受限适配器，需隔离的 Multica 实例提供工作区、任务绑定和本机 `adapter.json`，包内不带任何账号和运行配置。可用 `python3 -B "$trial/swarm-native-demo/integrations/multica/profile.py" models` 确认返回 `swarm/demo`。真实宿主联验需在对应源码树中另行执行。

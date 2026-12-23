@@ -7,6 +7,7 @@ import sys
 import time
 
 from fixture import git_env
+from live import ACCEPTANCE, GOAL
 from test_model_chain import exercise
 
 
@@ -40,7 +41,7 @@ def exercise_multica(
             "base": base,
             "scope": ["intervals.py", "serialize.py"],
             "protected": ["verify.py"],
-            "acceptance": "verify.py",
+            "acceptance": f"{GOAL} {ACCEPTANCE}" if live_output else "verify.py",
             "budget": {
                 "max_requests": 16,
                 "max_attempts": 5 if live_output else 8,

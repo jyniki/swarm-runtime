@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Bridge existing workbench records to a Swarm run. No workbench writes."""
+"""Read an existing native Demo session without starting a host or submitting work."""
 import argparse
-import hashlib
 import json
 import os
 import re
 import subprocess
 import uuid
-from pathlib import Path
 
 
 def invoke(*args):
@@ -15,35 +13,8 @@ def invoke(*args):
     return json.loads(result.stdout)
 
 
-def resolve(source, environment, ref):
-    if not ref or ref.startswith('-'):
-        raise ValueError('expected an exact workspace, thread or issue ID')
-    if source == 'orca':
-        repos = invoke('orca', 'repo', 'list', '--environment', environment, '--json')['result']['repos']
-        matches = [r for r in repos if r['id'] == ref or r['displayName'] == ref]
-        if len(matches) != 1:
-            raise ValueError('use one unique repo id')
-        obj = matches[0]
-        return obj['id'], obj['displayName'], obj['kind']
-    if source == 't3':
-        args = ['t3', 'thread', 'show', ref, '--messages', '0', '--json']
-        if environment != 'local':
-            args.extend(['--base-dir', str(Path(environment).expanduser().resolve(strict=True))])
-        data = invoke(*args)
-        obj = data.get('thread',data)
-        return obj.get('threadId') or obj.get('id') or ref, obj.get('projectId'), 'thread'
-    args = ['multica','issue','get',ref,'--output','json']
-    if environment != 'local':
-        args.extend(['--workspace-id',environment])
-    obj = invoke(*args)
-    obj = obj.get('issue',obj)
-    return obj.get('id') or ref, obj.get('project_id') or obj.get('projectId'), 'issue'
-
-
 def native_query(p, args, ctl):
     """Address only an existing Demo session. No host lookup or fallback to submit."""
-    if args.project is not None or args.event is not None:
-        p.error('--native cannot submit work; omit --project and --event')
     if args.bot is not None and args.source != 'orca':
         p.error('--bot is only valid with orca')
     if args.agent is not None and args.source != 'multica':
@@ -88,42 +59,14 @@ def native_query(p, args, ctl):
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('source',choices=['orca','t3','multica'])
-    p.add_argument('reference', help='Legacy record, or with --native: chat UUID, ACP sessionId or Profile sessionID')
-    p.add_argument('--environment',default='local',help='Orca environment, T3 data directory (ACP namespace with --native) or Multica workspace ID')
+    p.add_argument('reference', help='chat UUID, ACP sessionId or Profile sessionID')
+    p.add_argument('--environment',default='local',help='T3 ACP namespace or Multica workspace ID')
     p.add_argument('--bot', help='Pinned local Orca Bot UUID for --native')
     p.add_argument('--agent', help='Multica Agent UUID for --native')
     p.add_argument('--after', help='Last cursor of this Run for --native status')
-    p.add_argument('--project',help='Registered local Swarm project alias')
-    p.add_argument('--event',help='Stable, unique source event ID for deduplication')
-    g=p.add_mutually_exclusive_group()
-    g.add_argument('--bind',metavar='RUN')
-    g.add_argument('--goal')
-    g.add_argument('--list',action='store_true')
-    g.add_argument('--native', choices=['status', 'history'], help='Read an existing native Demo session only')
-    args=p.parse_args()
-    ctl=os.getenv('SWARMCTL','swarmctl')
-    if args.native:
-        native_query(p, args, ctl)
-        return
-    if any(value is not None for value in (args.bot, args.agent, args.after)):
-        p.error('--bot, --agent and --after require --native')
-    ident,project,kind=resolve(args.source,args.environment,args.reference)
-    ref=json.dumps([args.environment,kind,ident],separators=(',',':'))
-    if args.list:
-        print(json.dumps(invoke(ctl, 'list', args.source, ref), ensure_ascii=False, indent=2))
-        return
-    if args.bind:
-        run=invoke(ctl,'bind',args.bind,args.source,ref)
-    elif args.goal:
-        if not args.event or not args.project:
-            p.error('provide --event and --project; a business project may span several repos')
-        key=hashlib.sha256(json.dumps([args.source,ref,args.event]).encode()).hexdigest()
-        run=invoke(ctl,'run','--project',args.project,'--key',key,'--source',args.source,'--ref',ref,'--',args.goal)
-    else:
-        print(json.dumps({'source': args.source, 'ref': ref, 'project_hint': project, 'kind': kind},
-                         ensure_ascii=False))
-        return
-    print(json.dumps({'run_id': run['id'], 'state': run['state'], 'reference': ref}, ensure_ascii=False))
+    p.add_argument('--native', required=True, choices=['status', 'history'])
+    native_query(p, p.parse_args(), os.getenv('SWARMCTL', 'swarmctl'))
 
-if __name__=='__main__':
+
+if __name__ == '__main__':
     main()

@@ -17,10 +17,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/auth"
+	"github.com/jyniki/swarm-runtime/pkg/client"
 )
 
 type acpOptions struct {
 	project, root, environment string
+	instance                   string
 	demo                       bool
 	wait                       time.Duration
 }
@@ -57,6 +61,7 @@ func acp(ctx context.Context, args []string) error {
 	if o.demo && (len(cfg.Projects) != 1 || len(cfg.Nodes) > 0 || len(cfg.Roots) > 0) {
 		return errors.New("--demo requires a private demo-only instance")
 	}
+	o.instance = cfg.Instance
 	o.root, err = resolve(ctx, cfg, o.project)
 	if err != nil {
 		return err
@@ -158,7 +163,7 @@ func serveACP(ctx context.Context, o acpOptions, input io.Reader, output io.Writ
 			s.initialized = true
 			s.reply(q.ID, object{"protocolVersion": 1, "agentInfo": object{"name": "swarm", "title": "Swarm Runtime", "version": Version}, "authMethods": []any{}, "agentCapabilities": object{"loadSession": true, "promptCapabilities": object{"image": false, "audio": false, "embeddedContext": false}}})
 		case "session/new", "session/load":
-			if err := s.open(q, p); err != nil {
+			if err := s.open(ctx, q, p); err != nil {
 				s.fail(q.ID, -32602, err.Error())
 			}
 		case "session/set_model":
@@ -215,12 +220,14 @@ func (s *acpService) notify(sid string, u object) {
 var acpID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
 type acpRecord struct {
-	ID      string      `json:"session_id"`
-	RunID   string      `json:"run_id,omitempty"`
-	Cursor  int64       `json:"cursor"`
-	History []object    `json:"history"`
-	Pending *acpPending `json:"pending,omitempty"`
-	// Derived from History so pre-upgrade transcripts need no migration.
+	Format     string      `json:"format"`
+	Instance   string      `json:"instance"`
+	Scope      string      `json:"scope"`
+	ID         string      `json:"session_id"`
+	RunID      string      `json:"run_id,omitempty"`
+	Cursor     int64       `json:"cursor"`
+	History    []object    `json:"history"`
+	Pending    *acpPending `json:"pending,omitempty"`
 	toolStatus map[string]string
 	planDigest string
 }
@@ -232,9 +239,42 @@ type acpPending struct {
 	Revision int    `json:"revision"`
 }
 
+func (s *acpService) scope() string {
+	return digest(jsonBytes([]any{s.environment, s.project, s.root, s.demo}))
+}
 func (s *acpService) path(sid string) string {
-	key := digest(jsonBytes([]any{s.environment, s.project, s.root, s.demo}))
-	return filepath.Join(home(), "acp", key, sid+".json")
+	return filepath.Join(home(), "acp", s.scope(), sid+".json")
+}
+func (s *acpService) admin() (*client.Client, error) {
+	token, err := os.ReadFile(tokenFile())
+	if err != nil || auth.Instance(strings.TrimSpace(string(token))) != s.instance {
+		return nil, client.ErrContract
+	}
+	return client.NewAdmin(address(), string(token))
+}
+func (s *acpService) call(ctx context.Context, route string, payload any, key string) ([]byte, error) {
+	c, err := s.admin()
+	if err != nil {
+		return nil, err
+	}
+	return c.Call(ctx, route, payload, key)
+}
+func (s *acpService) validPending(r *acpRecord) bool {
+	p := r.Pending
+	if p == nil {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(p.Key, "acp-"+r.ID+"-")
+	if !ok || !acpID.MatchString(suffix) {
+		return false
+	}
+	if s.demo {
+		return one(p.Op, "start", "new", "cancel") && p.Text == "" || one(p.Op, "use", "attach") && acpID.MatchString(p.Text)
+	}
+	if p.Op == "new" {
+		return strings.TrimSpace(p.Text) != ""
+	}
+	return r.RunID != "" && p.Epoch > 0 && p.Revision > 0 && (one(p.Op, "pause", "resume", "cancel") && p.Text == "" || p.Op == "message" && strings.TrimSpace(p.Text) != "")
 }
 func (s *acpService) lease(sid string) (func(), error) {
 	if !acpID.MatchString(sid) {
@@ -255,19 +295,30 @@ func (s *acpService) lease(sid string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 func (s *acpService) read(sid string) (*acpRecord, error) {
-	b, e := os.ReadFile(s.path(sid))
-	var r acpRecord
-	if e != nil || json.Unmarshal(b, &r) != nil || r.ID != sid || r.RunID != "" && !acpID.MatchString(r.RunID) {
-		return nil, errors.New("session not found or invalid")
+	if _, err := s.admin(); err != nil {
+		return nil, err
 	}
-	return &r, nil
+	b, e := os.ReadFile(s.path(sid))
+	r := &acpRecord{Cursor: -1}
+	if e != nil || decode(b, r) != nil || r.Format != Protocol || r.Instance != s.instance || r.Scope != s.scope() ||
+		r.ID != sid || r.RunID != "" && !acpID.MatchString(r.RunID) || r.Cursor < 0 || r.History == nil || !s.validPending(r) {
+		return nil, errors.New("session not found or incompatible with current Runtime")
+	}
+	return r, nil
 }
-func (s *acpService) save(r *acpRecord) error { return atomicFile(s.path(r.ID), jsonBytes(r)) }
-func (s *acpService) open(q acpRequest, p acpParams) error {
+func (s *acpService) save(r *acpRecord) error {
+	if _, err := s.admin(); err != nil {
+		return err
+	}
+	return atomicFile(s.path(r.ID), jsonBytes(r))
+}
+func (s *acpService) open(ctx context.Context, q acpRequest, p acpParams) error {
 	sid := p.SessionID
 	creating := q.Method == "session/new"
 	if creating {
 		sid = uid()
+	} else {
+		delete(s.loaded, sid)
 	}
 	result := object{"models": object{"currentModelId": "swarm", "availableModels": []object{{"modelId": "swarm", "name": "Swarm"}}}}
 	if !filepath.IsAbs(p.CWD) {
@@ -290,7 +341,7 @@ func (s *acpService) open(q acpRequest, p acpParams) error {
 	}
 	defer unlock()
 	if creating {
-		if e = s.save(&acpRecord{ID: sid}); e != nil {
+		if e = s.save(&acpRecord{ID: sid, Format: Protocol, Instance: s.instance, Scope: s.scope(), History: []object{}}); e != nil {
 			return e
 		}
 		result["sessionId"] = sid
@@ -299,11 +350,14 @@ func (s *acpService) open(q acpRequest, p acpParams) error {
 		if e != nil {
 			return e
 		}
+		if _, e := s.call(ctx, "health", nil, ""); e != nil {
+			return client.ErrContract
+		}
 		for _, entry := range r.History {
 			s.notify(sid, entry)
 		}
 		if r.Pending != nil {
-			s.notify(sid, acpText("agent", "An operation has no confirmed receipt. Use /recover to replay only its idempotency key.\n"))
+			s.notify(sid, acpText("agent", "An operation has no confirmed receipt. Use /recover to check it without resubmitting.\n"))
 		}
 	}
 	s.loaded[sid] = true

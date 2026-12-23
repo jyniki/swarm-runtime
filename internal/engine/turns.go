@@ -116,17 +116,17 @@ func (en *Engine) turnsFor(w http.ResponseWriter, q *http.Request, g *Grant) {
 		}
 	}
 	if err != nil {
-		reply(w, 400, object{"error": "invalid turn cursor"})
+		problem(w, protocol.CodeBadRequest)
 		return
 	}
 	id := q.PathValue("id")
 	if _, err := en.store.get(id); err != nil {
-		reply(w, 404, object{"error": "run unavailable"})
+		problem(w, protocol.CodeNotFound)
 		return
 	}
 	page, err := en.store.visibleTurns(id, after, through, g)
 	if err != nil {
-		reply(w, 409, object{"error": "invalid turn range"})
+		problem(w, protocol.CodeConflict)
 		return
 	}
 	reply(w, 200, page)

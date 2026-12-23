@@ -2,6 +2,11 @@ package lifecycle
 
 import "errors"
 
+var (
+	ErrStaleRevision          = errors.New("stale commander epoch or task revision")
+	ErrUnsupportedGoalCommand = errors.New("unsupported goal command")
+)
+
 type Run struct {
 	State                          string
 	Epoch, Revision                int
@@ -10,7 +15,7 @@ type Run struct {
 
 func (r Run) Allow(op string, epoch, revision int) error {
 	if epoch != r.Epoch || revision != r.Revision {
-		return errors.New("stale commander epoch or task revision")
+		return ErrStaleRevision
 	}
 	if (r.State == "cancelled" || r.State == "cancelling") && op != "bind" {
 		return errors.New("cancelled run")
@@ -24,7 +29,7 @@ func (r Run) Allow(op string, epoch, revision int) error {
 			return errors.New("goal cancellation in progress")
 		}
 		if op == "switch" || op == "approve" {
-			return errors.New("unsupported goal command")
+			return ErrUnsupportedGoalCommand
 		}
 	}
 	if r.Unknown && !reconciliation && !(r.Goal && (op == "decide" || op == "cancel")) {

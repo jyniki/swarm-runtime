@@ -5,14 +5,16 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 const (
-	ControllerGroup = "group/swarm-controller"
-	WorkerGroup     = "group/swarm-worker"
-	ControllerModel = "openai/gpt-6.3-astra"
-	WorkerModel     = "deepseek/deepseek-flash"
-	Classifier      = "jevgo/jev-latest"
+	ControllerGroup = adapter.ControllerGroup
+	WorkerGroup     = adapter.WorkerGroup
+	ControllerModel = adapter.ControllerModel
+	WorkerModel     = adapter.WorkerModel
+	Classifier      = adapter.Classifier
 )
 
 // Only externally managed groups may be used. Never create one, modify a
@@ -28,28 +30,14 @@ func ValidateGateway(endpoint, controller, worker string) error {
 	return nil
 }
 
-type Binding struct {
-	Group  string   `json:"group"`
-	Model  string   `json:"expected_model"`
-	Levels []string `json:"reasoning_levels"`
-	Status string   `json:"status"`
-}
-type Status struct {
-	Version       string  `json:"magpie_cli_version"`
-	Classifier    string  `json:"classifier"`
-	JevConfigured bool    `json:"classifier_configured"`
-	Routing       string  `json:"routing"`
-	Stays         string  `json:"stays"`
-	Effort        string  `json:"effort"`
-	Controller    Binding `json:"controller"`
-	Worker        Binding `json:"worker"`
-	Fingerprint   string  `json:"policy_fingerprint,omitempty"`
-}
+type Binding = adapter.Binding
+type Status = adapter.Status
 
 // Magpie currently offers human-readable group inspection. Fail closed on any
 // unrecognized routing line, extra member, fixed effort or fallback classifier.
 func Conforms(text string, b Binding) bool {
-	fields := map[string]string{"routing": "order", "stays": "turn", "effort": "auto", "classifier": Classifier}
+	policy := adapter.CurrentPolicy()
+	fields := map[string]string{"routing": policy.Routing, "stays": policy.Stays, "effort": policy.Effort, "classifier": policy.Classifier}
 	header, model := false, false
 	for _, line := range strings.Split(text, "\n") {
 		row := strings.Fields(line)
@@ -85,8 +73,9 @@ func Conforms(text string, b Binding) bool {
 }
 
 func InitialStatus() Status {
+	policy := adapter.CurrentPolicy()
 	return Status{
-		Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto",
+		Classifier: policy.Classifier, Routing: policy.Routing, Stays: policy.Stays, Effort: policy.Effort,
 		Controller: Binding{Group: ControllerGroup, Model: ControllerModel, Status: "unknown"},
 		Worker:     Binding{Group: WorkerGroup, Model: WorkerModel, Status: "unknown"},
 	}

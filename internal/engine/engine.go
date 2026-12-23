@@ -37,6 +37,11 @@ type Engine struct {
 }
 
 func engine(c Config) (*Engine, error) {
+	registry, e := buildAdapterRegistry(c)
+	if e != nil {
+		return nil, e
+	}
+	c.adapters = registry
 	s, e := openStore()
 	if e != nil {
 		return nil, e

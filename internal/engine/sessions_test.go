@@ -94,6 +94,23 @@ func TestProgressReconnectAcrossRuns(t *testing.T) {
 	}
 }
 
+func TestDemoSessionRejectsOrphanReceipt(t *testing.T) {
+	_, en := acpDemo(t, false)
+	s := SessionRequest{Source: "t3", Environment: "demo", Conversation: uid(), Op: "start"}
+	ref := s.ref()
+	q := Request{Project: "demo", Goal: "Verify synthetic interval union", Commander: "manual", Mode: "local", Source: s.Source, Reference: ref, Tasks: []Task{{ID: "verify", Action: "verify", Goal: "Check against integer oracle"}}, Checks: []string{"verify"}}
+	_, err := en.create(t.Context(), q, "session:start:"+ref)
+	must(t, err)
+	if _, err := en.session(t.Context(), s); err == nil {
+		t.Fatal("repaired an unbound receipt")
+	}
+	id, err := en.store.db.SessionRun(ref)
+	must(t, err)
+	if id != "" {
+		t.Fatal("unexpected binding")
+	}
+}
+
 func TestDemoSessionIsolation(t *testing.T) {
 	c, repo := fixture(t)
 	c.Roots = nil
@@ -209,6 +226,14 @@ func TestSessionHistoryAndFencing(t *testing.T) {
 	must(t, err)
 	next, err := invoke("new", "", "evt-1")
 	must(t, err)
+	lookup := SessionRequest{Source: "t3", Environment: "demo", Conversation: "thread-77", Op: "receipt", Event: "evt-1"}
+	if view, err := en.session(t.Context(), lookup); err != nil || view.ID != next.ID {
+		t.Fatal("missing recorded action", err)
+	}
+	lookup.Event = "missing"
+	if _, err := en.session(t.Context(), lookup); err == nil {
+		t.Fatal("unconfirmed action accepted")
+	}
 	if next.ID == first.ID {
 		t.Fatal("fresh run was not created")
 	}

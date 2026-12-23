@@ -1,12 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 var errQuestionUnknown = errors.New("question outcome unknown")
@@ -122,16 +121,11 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if err != nil {
 		return result, err
 	}
-	q, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.Magpie, "/")+"/responses", bytes.NewReader(payload))
+	registry, err := c.registry()
 	if err != nil {
 		return result, err
 	}
-	q.Header.Set("Content-Type", "application/json")
-	q.Header.Set("Accept", "application/json")
-	q.Header.Set("X-Session-Id", p.ID)
-	q.Header.Set("User-Agent", "swarm/"+p.ID)
-	authorizeMagpie(q)
-	res, err := magpieHTTP.Do(q)
+	res, err := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: routing.ControllerGroup, Payload: payload, Session: p.ID, Accept: "application/json"})
 	if err != nil {
 		return result, errQuestionUnknown
 	}

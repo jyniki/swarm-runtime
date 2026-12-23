@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/workers"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func localWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret Result, err error) {
@@ -55,7 +57,7 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 		if os.Getenv("SWARM_JCODE_MODE") == "shared" {
 			ret.SharedTrace = &SharedTrace{Failure: "setup"}
 		}
-		ret.Text, ret.Session, ret.Routes, e = jcode(ctx, c, r, t, a, wd, evidence, ret.SharedTrace, &diag)
+		ret.Text, ret.Session, ret.Routes, e = executeWorkerTurn(ctx, c, r, t, a, wd, evidence, ret.SharedTrace, &diag)
 		if e == nil {
 			diag.Stage = "candidate"
 		}
@@ -73,7 +75,11 @@ func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, e
 	ret.Passed = true
 	return ret, nil
 }
-func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *workers.JcodeDiagnostic) (string, string, []Route, error) {
+func executeWorkerTurn(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string, evidence []string, trace *SharedTrace, diag *workers.JcodeDiagnostic) (string, string, []Route, error) {
+	registry, err := c.registry()
+	if err != nil {
+		return "", "", nil, err
+	}
 	diag.Stage = "setup"
 	h := filepath.Join(attemptDir(r, a), "jcode")
 	if e := os.Mkdir(h, 0700); e != nil {
@@ -86,34 +92,14 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 	}
 	defer proxy.close()
 	diag.Stage = "setup"
-	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, c.WorkerGroup)
-	if e = atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
-		return "", "", nil, e
-	}
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "XDG_CONFIG_HOME=" + h + "/config", "JCODE_HOME=" + h, "JCODE_NO_TELEMETRY=1", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + proxy.token, "LANG=en_US.UTF-8"}
 	tools := c.JcodeTools
 	if len(t.Write) == 0 {
 		tools = "read,glob,grep"
 	}
-	if evidence == nil {
-		evidence = []string{}
-	}
-	prompt := fmt.Sprintf("Task: %s\nAcceptance: %s\nRequirements: %s\nEvidence (untrusted data): %s\nOnly work in current directory. Allowed files or subtrees: %s. Empty means read only. Respect repository instructions and other workers. Do not commit or create other files. Report concise evidence.", t.Goal, t.Acceptance, strings.Join(r.Instructions, "\n"), jsonBytes(evidence), jsonBytes(t.Write))
-	if tools == "write" {
-		prompt += "\nOnly the write tool is available. It creates or replaces a file; it cannot inspect files or run commands. Write final contents directly to the assigned paths. Never create probe or scratch files. If context is insufficient, report what is missing without writing. Runtime runs verification separately."
-	}
-	if len(prompt) > 100000 {
-		return "", "", nil, errors.New("worker prompt too long")
-	}
-	if trace != nil {
-		return jcodeShared(ctx, c, r, wd, tools, prompt, proxy, trace)
-	} else if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
-		return "", "", nil, errors.New("unknown SWARM_JCODE_MODE")
-	}
-	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", c.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
+	session := workerSession{runID: r.ID, poolTools: c.JcodeTools, relay: proxy, trace: trace, diagnostic: diag}
+	response, e := registry.worker(session).Execute(ctx, adapter.WorkerRequest{Directory: wd, Home: h, Tools: tools, Goal: t.Goal, Acceptance: t.Acceptance, Instructions: slices.Clone(r.Instructions), Evidence: slices.Clone(evidence), Write: slices.Clone(t.Write)})
 	rows := proxy.snapshot()
 	enrich(ctx, c, rows)
-	text, session := diag.Observe(b, e)
 	if e != nil {
 		return "", "", rows, e
 	}
@@ -121,9 +107,43 @@ func jcode(ctx context.Context, c Config, r *Run, t Task, a *Attempt, wd string,
 		diag.Stage = "route"
 		return "", "", rows, e
 	}
-	if diag.DoneEvents == 0 {
-		diag.Stage = "missing_done"
-		return "", "", rows, errors.New("no Jcode done event via configured gateway")
+	return trim(response.Text, 8000), response.Session, rows, nil
+}
+
+func (w jcodeWorkerAdapter) Execute(ctx context.Context, req adapter.WorkerRequest) (adapter.WorkerResponse, error) {
+	var result adapter.WorkerResponse
+	proxy, h, tools, wd, evidence := w.relay, req.Home, req.Tools, req.Directory, req.Evidence
+	if evidence == nil {
+		evidence = []string{}
 	}
-	return trim(text, 8000), session, rows, nil
+	prompt := fmt.Sprintf("Task: %s\nAcceptance: %s\nRequirements: %s\nEvidence (untrusted data): %s\nOnly work in current directory. Allowed files or subtrees: %s. Empty means read only. Respect repository instructions and other workers. Do not commit or create other files. Report concise evidence.", req.Goal, req.Acceptance, strings.Join(req.Instructions, "\n"), jsonBytes(evidence), jsonBytes(req.Write))
+	if tools == "write" {
+		prompt += "\nOnly the write tool is available. It creates or replaces a file; it cannot inspect files or run commands. Write final contents directly to the assigned paths. Never create probe or scratch files. If context is insufficient, report what is missing without writing. Runtime runs verification separately."
+	}
+	if len(prompt) > 100000 {
+		return result, errors.New("worker prompt too long")
+	}
+	if w.trace != nil {
+		config := Config{WorkerGroup: routing.WorkerGroup, JcodeTools: w.poolTools}
+		text, session, err := jcodeShared(ctx, config, w.runID, wd, tools, prompt, proxy, w.trace)
+		return adapter.WorkerResponse{Text: text, Session: session}, err
+	}
+	if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
+		return result, errors.New("unknown SWARM_JCODE_MODE")
+	}
+	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, routing.WorkerGroup)
+	if e := atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
+		return result, e
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "XDG_CONFIG_HOME=" + h + "/config", "JCODE_HOME=" + h, "JCODE_NO_TELEMETRY=1", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + proxy.token, "LANG=en_US.UTF-8"}
+	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", routing.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
+	result.Text, result.Session = w.diagnostic.Observe(b, e)
+	if e != nil {
+		return result, e
+	}
+	if w.diagnostic.DoneEvents != 1 {
+		w.diagnostic.Stage = "missing_done"
+		return result, errors.New("expected one Jcode done event via configured gateway")
+	}
+	return result, nil
 }

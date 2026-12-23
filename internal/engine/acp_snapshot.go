@@ -20,7 +20,7 @@ func (s *acpService) trustedSnapshot(ctx context.Context, r *acpRecord) (acpSnap
 	if !acpID.MatchString(r.RunID) {
 		return row, errors.New("no active run")
 	}
-	b, e := call(ctx, "runs/"+r.RunID, nil, "")
+	b, e := s.call(ctx, "runs/"+r.RunID, nil, "")
 	if e != nil {
 		return row, e
 	}
@@ -29,6 +29,9 @@ func (s *acpService) trustedSnapshot(ctx context.Context, r *acpRecord) (acpSnap
 	}
 	if row.Request.Source != "t3" || row.Request.Reference != s.environment+":"+r.ID || row.Request.Project != s.project || row.Path != s.root || row.ID != r.RunID {
 		return acpSnapshot{}, errors.New("ACP binding mismatch")
+	}
+	if row.EventCursor == nil || *row.EventCursor < r.Cursor {
+		return acpSnapshot{}, errors.New("missing or regressed runtime event cursor")
 	}
 	return row, nil
 }
@@ -64,14 +67,8 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 	}
 	v := acpView{SessionView: SessionView{ID: row.ID, Cursor: r.Cursor}}
 	high := row.EventCursor
-	if high == nil {
-		return acpView{}, errors.New("missing runtime event cursor")
-	}
-	if *high < r.Cursor {
-		return acpView{}, errors.New("runtime event cursor moved backwards")
-	}
 	for v.Cursor < *high {
-		b, e := call(ctx, fmt.Sprintf("runs/%s/events?after=%d", row.ID, v.Cursor), nil, "")
+		b, e := s.call(ctx, fmt.Sprintf("runs/%s/events?after=%d", row.ID, v.Cursor), nil, "")
 		if e != nil {
 			return acpView{}, e
 		}

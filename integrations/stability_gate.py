@@ -1,6 +1,5 @@
 """Run a frozen hybrid or offline Demo series. No automatic retries or upgrades."""
 import argparse
-from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -45,7 +44,8 @@ def evaluate(record, window, pin):
         assert record['cursor'] > record['first_session']['cursor']
         assert record['runtime']['policy']['policy_fingerprint'] == pin['policy']
         assert record['runtime']['tools'] == pin['tools']
-        run, calls = record['run'], record['evidence']['calls']
+        run, report = record['run'], record['evidence']
+        assert report['delivery_hash'] == record['delivery_hash']
     else:
         assert record['passed'] and record['local_cleanup'] and record['remote_cleanup']
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
@@ -56,14 +56,16 @@ def evaluate(record, window, pin):
         live = record['delivery']['live']
         assert live['workers'] == 2 and live['integrations'] == 1 and sorted(live['nodes']) == ['local','peer']
         assert live['parallel'] and live['ref_removed'] and live['original_clean'] and live['checks_replayed']
-        run, calls = live['run'], live['calls']
+        run, report = live['run'], live['evidence']
+        assert report['base'] == pin['baseline'] and report['delivery_hash'] == live['delivery_sha256']
+    assert report.get('schema') == 'swarm/4' and report['run_id'] == run and report['goal_id']
+    assert report['state'] == 'ready' and report['configured_checks_passed'] is True
+    assert report['revision'] == report['goal_revision'] == 1
+    assert re.fullmatch('[a-f0-9]{64}', report['delivery_hash'])
+    calls = report['calls']
+    assert all(c.get('http_status') == 200 and not c.get('failure') for c in calls)
     assert 4 <= len(calls) <= 16 and {c['attempt_index'] for c in calls} == {1,2,3,5}
-    if not all(type(c.get('reported_usd')) in (int, float) for c in calls):
-        raise ValueError('missing or non-numeric cost')
-    amounts = [Decimal(str(c['reported_usd'])) for c in calls]
-    if not all(a.is_finite() and a >= 0 for a in amounts):
-        raise ValueError('invalid cost')
-    return run, len(calls), sum(amounts)
+    return run, len(calls)
 
 
 def main():
@@ -74,17 +76,16 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--host', required=True)
     p.add_argument('--node-version', required=True)
-    p.add_argument('--stop-usd', type=Decimal, required=True, help='post-call threshold, not provider reservation')
     args = p.parse_args()
-    if not __debug__ or not args.stop_usd.is_finite() or args.stop_usd <= 0:
-        p.error('requires assertions and a positive reporting threshold')
+    if not __debug__:
+        p.error('requires assertions')
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
     pin = frozen(release)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     windows = WINDOWS[args.series]
     summary = dict(passed=False, series=args.series, host=args.host, candidate=pin, windows=windows,
-                   request_limit=len(windows)*16, stop_usd=str(args.stop_usd), results=[])
+                   request_limit=len(windows)*16, results=[])
     def save():
         tmp = out / 'summary.part'
         tmp.write_text(json.dumps(summary, indent=2) + '\n')
@@ -98,7 +99,7 @@ def main():
             raise RuntimeError(f'{name} exited {proc.returncode}')
         return json.loads((out / name).read_text())
     save()
-    seen, total = set(), Decimal(0)
+    seen = set()
     node = ['--node-version', args.node_version]
     mac = ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
@@ -121,20 +122,16 @@ def main():
                 data = run(name, 'managed_live.py', node + ['--offline-seconds', str(window), '--execute'], window+330)
             else:
                 data = run(name, 'dual_node.py', mac + ['--live', '--normal-only'], 410)
-            rid, count, amount = evaluate(data, window, pin)
+            rid, count = evaluate(data, window, pin)
             if not rid or rid in seen:
                 raise ValueError('duplicate or missing Run')
             seen.add(rid)
-            total += amount
-            result = dict(file=name, run=rid, requests=count, reported_usd=str(amount),
+            result = dict(file=name, run=rid, requests=count,
                           wall_seconds=round(time.monotonic()-start,3), sha256=digest(out / name))
             summary['results'].append(result)
-            summary['reported_usd'] = str(total)
             del summary['active']
             save()
-            print(name, rid, 'verified', count, total, flush=True)
-            if total >= args.stop_usd:
-                raise ValueError('reported cost stop threshold reached')
+            print(name, rid, 'verified', count, flush=True)
         summary['passed'] = len(seen) == len(windows)
     except BaseException as e:
         summary['stopped'] = type(e).__name__

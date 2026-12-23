@@ -1,4 +1,5 @@
 """Check Demo Git isolation and candidate provenance using disposable repositories."""
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -46,12 +47,23 @@ def check_archives(root):
         assert not (root/'bad').exists()
     else:
         raise AssertionError('extra file accepted')
+    with tarfile.open(root/'mode.tar.gz', 'w:gz') as tar:
+        member = tarfile.TarInfo('swarm-runtime/bin/swarmctl')
+        member.mode = 0o644
+        member.size = 8
+        tar.addfile(member, io.BytesIO(b'original'))
+    try:
+        unpack(root/'mode.tar.gz', root/'invalid-mode', 'swarm-runtime', files)
+    except ValueError:
+        assert not (root/'invalid-mode').exists()
+    else:
+        raise AssertionError('non-executable archive entry accepted')
 
 
 def main():
     if not __debug__:
         raise SystemExit('Do not disable checks')
-    required = ('cmd/swarmctl/main.go', 'pkg/protocol/protocol.go', 'integrations/multica/test_receipts.py')
+    required = ('deploy/swarm-node.py', 'cmd/swarmctl/main.go', 'pkg/protocol/protocol.go', 'integrations/multica/test_receipts.py')
     with tempfile.TemporaryDirectory(prefix='release-inputs-') as tmp:
         root = Path(tmp).resolve()
         outer = root/'outer'

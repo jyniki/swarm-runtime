@@ -132,13 +132,13 @@ func (g *GoalState) Reset(at time.Time) {
 	g.Evidence = []GoalEvidence{}
 }
 
-func (g *GoalState) RepairAction(key, kind string) string {
+func (g *GoalState) RepairAction(key, kind string, minimumAttempts int) string {
 	for _, previous := range g.RepairLog {
 		if previous.GoalRevision == g.Revision && previous.Key == key {
 			return "stop_no_progress"
 		}
 	}
-	if g.Repairs >= g.Budget.MaxRepairs || g.AttemptsUsed >= g.Budget.MaxAttempts {
+	if g.Repairs >= g.Budget.MaxRepairs || minimumAttempts < 1 || g.Budget.MaxAttempts-g.AttemptsUsed < minimumAttempts {
 		return "stop_budget"
 	}
 	if kind == "worker" {
