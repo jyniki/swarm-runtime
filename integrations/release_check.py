@@ -16,6 +16,7 @@ import zipfile
 from fixture import git_env
 from release_assets import DEMO, package
 from release_inventory import inventory
+from release_notices import runtime_files
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ('darwin-arm64', 'linux-amd64')
@@ -72,13 +73,18 @@ def copy_preflight_inputs(repo, src):
             shutil.copyfile(path, target)
 
 
-def verify(root, go):
-    src = root/'src'
-    info = snapshot(src)
+def build_env():
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'GOCACHE', 'GOPATH', 'GOMODCACHE',
                                       'TMPDIR', 'GOMAXPROCS') if k in os.environ}
     env.update(GOTOOLCHAIN='local', GOENV='off', GOWORK='off', GOPROXY='off', GOTELEMETRY='off',
                GOFLAGS='-mod=readonly', GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    return env
+
+
+def verify(root, go):
+    src = root/'src'
+    info = snapshot(src)
+    env = build_env()
 
     def output(*cmd):
         return subprocess.check_output(cmd, cwd=src, env=env, text=True).strip()
@@ -92,15 +98,17 @@ def verify(root, go):
     native = src/'bin/swarmctl'
     info['version'] = output(native, 'version')
     other, = (t for t in TARGETS if t != host)
-    system, arch = other.split('-')
     cross = src/'bin'/('swarmctl-'+other)
-    subprocess.run([go, 'build', '-trimpath', '-ldflags=-s -w', '-o', cross, './cmd/swarmctl'],
-                   cwd=src, env=dict(env, GOOS=system, GOARCH=arch, CGO_ENABLED='0'), check=True)
+    subprocess.run(['make', other.split('-')[0], 'GO='+go], cwd=src, env=env, check=True)
     binaries = {'swarmctl-'+host: native, cross.name: cross}
+    packages = {}
     for name, path in binaries.items():
         build = json.loads(output(go, 'version', '-m', '-json', path))
-        report = inventory(build, name.removeprefix('swarmctl-'), info['version'], digest(path))
+        platform = name.removeprefix('swarmctl-')
+        report = inventory(build, platform, info['version'], digest(path))
+        packages[platform] = runtime_files(src, path, build, platform, go, env)
         (root/(name+'.cdx.json')).write_text(json.dumps(report, indent=2)+'\n')
+    binaries.update(package(root, info, packages))
     return info, binaries
 
 
@@ -119,7 +127,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix='swarm-release-') as tmp:
         root = Path(tmp).resolve()
         info, artifacts = verify(root, args.go)
-        artifacts.update(package(root, info, artifacts))
         artifacts.update({x.name: x for x in root.glob("swarmctl-*.cdx.json")})
         dest.mkdir(parents=True)
         for name, path in artifacts.items():

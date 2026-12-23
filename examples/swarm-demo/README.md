@@ -1,6 +1,6 @@
 # Swarm Demo · 独立合成项目
 
-只使用本目录自带的 `app/intervals.py` 和 `app/verify.py`。测试启动临时 Git 仓库、独立 HOME、回环端口和私有状态，不使用正式业务项目。需要 Python 3.10+、Git、当前分支构建的 `bin/swarmctl`；T3 联调另需 `t3`。从源码根目录执行：
+只使用本目录自带的 `app/intervals.py` 和 `app/verify.py`。测试启动临时 Git 仓库、独立 HOME、回环端口和私有状态，不使用正式业务项目。需要 Python 3.11+、Git、当前分支构建的 `bin/swarmctl`；T3 联调另需 `t3`。单独试用 ACP 或 T3，分别在源码根目录执行 `make demo-acp` 或 `make demo-t3`，无需其他工作台。另有以下 MCP 和互操作专项：
 
 ```sh
 make build

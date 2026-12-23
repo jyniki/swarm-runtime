@@ -102,6 +102,11 @@ func routeModels(ctx context.Context, c Config) (map[string][]string, string) {
 			return nil, "duplicate_entry"
 		}
 		slices.Sort(m.Levels)
+		for i, level := range m.Levels {
+			if level == "" || strings.TrimSpace(level) != level || (i > 0 && m.Levels[i-1] == level) {
+				return nil, "invalid_levels"
+			}
+		}
 		models[m.ID] = m.Levels
 	}
 	return models, "ok"
@@ -136,7 +141,14 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	}
 	// Independent read-only commands share one deadline. A slow provider
 	// inspection must not consume the worker group's entire time allowance.
-	checks = append(checks, routeProbe{Stage: "version"}, routeProbe{Stage: "classifier"}, routeProbe{Stage: routing.ControllerGroup}, routeProbe{Stage: routing.WorkerGroup})
+	checks = append(checks, routeProbe{Stage: "version"}, routeProbe{Stage: "classifier"}, routeProbe{Stage: "controller_errors"})
+	providers := []string{"openai", "deepseek", "jevgo"}
+	fallbackStart := len(checks)
+	for _, provider := range providers {
+		checks = append(checks, routeProbe{Stage: "fallback/" + provider})
+	}
+	groupStart := len(checks)
+	checks = append(checks, routeProbe{Stage: routing.ControllerGroup}, routeProbe{Stage: routing.WorkerGroup})
 	var wg sync.WaitGroup
 	read := func(i int, validate func(string) string, args ...string) {
 		wg.Go(func() {
@@ -158,25 +170,40 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 		return "ok"
 	}, "--version")
 	read(2, func(v string) string {
-		status.JevConfigured = slices.Contains(strings.Fields(v), routing.Classifier)
+		status.JevConfigured = routing.ClassifierListed(v)
 		if !status.JevConfigured {
 			return "classifier_missing"
 		}
 		return "ok"
 	}, "provider", "jevgo")
+	provider, _, _ := strings.Cut(routing.ControllerModel, "/")
+	read(3, func(v string) string {
+		if !routing.PassesErrors(v) {
+			return "controller_errors_unverified"
+		}
+		return "ok"
+	}, "provider", provider)
+	for i, id := range providers {
+		read(fallbackStart+i, func(v string) string {
+			if !routing.NoFallback(id, v) {
+				return "fallback_unverified"
+			}
+			return "ok"
+		}, "provider", "fallback", id)
+	}
 	bindings := []*routing.Binding{&status.Controller, &status.Worker}
 	for i, b := range bindings {
 		levels, ok := models[b.Group]
 		b.Levels = models[b.Model]
 		switch {
 		case !ok:
-			checks[i+3].Code = "missing_group"
+			checks[groupStart+i].Code = "missing_group"
 		case len(b.Levels) == 0:
-			checks[i+3].Code = "missing_model_levels"
+			checks[groupStart+i].Code = "missing_model_levels"
 		case !slices.Equal(levels, b.Levels):
-			checks[i+3].Code = "inconsistent_levels"
+			checks[groupStart+i].Code = "inconsistent_levels"
 		default:
-			read(i+3, func(v string) string {
+			read(groupStart+i, func(v string) string {
 				if !routing.Conforms(v, *b) {
 					return "binding_mismatch"
 				}
@@ -186,7 +213,7 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	}
 	wg.Wait()
 	for i, b := range bindings {
-		b.Status = checks[i+3].Code
+		b.Status = checks[groupStart+i].Code
 		if b.Status == "ok" {
 			b.Status = "configured"
 		}
@@ -203,7 +230,11 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	if err := sub.Err(); err != nil {
 		return status, checks, err
 	}
-	status.Fingerprint = digest(jsonBytes(status))
+	status.Fingerprint = digest(jsonBytes(struct {
+		routing.Status
+		ControllerErrors string   `json:"controller_errors"`
+		NoFallback       []string `json:"no_fallback"`
+	}{status, "pass", providers}))
 	return status, checks, nil
 }
 

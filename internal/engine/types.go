@@ -261,6 +261,7 @@ type Route struct {
 }
 type Result struct {
 	JcodeDiagnostic *workers.JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
+	JcodeWriteCalls int                      `json:"jcode_write_calls,omitempty"`
 
 	SharedTrace *SharedTrace `json:"shared_trace,omitempty"`
 	GitRef      string       `json:"git_ref,omitempty"`

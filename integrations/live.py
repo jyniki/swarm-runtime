@@ -13,39 +13,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fixture import binary, fixture_env
-
-GOAL = (
-    "In exactly two parallel, independent Python tasks, one file per task, "
-    "implement intervals.py: normalize(pairs) sorts half-open signed integer intervals, rejects start>=end "
-    "with ValueError (both (1,1) and (3,2) are invalid; require strictly positive length) and merges overlaps and touching intervals into a list of tuples, [] for empty. Example [(2,4),(1,2)] gives [(1,4)]. "
-    'Implement serialize.py: serialize(pairs) returns a string joining pairs in input order, e.g. [(-1,2),(5,7)] becomes "-1:2,5:7" with no spaces, [] becomes "". '
-    "Each task must include its complete function spec, write only its own file once using write. "
-    "No imports or other files. Runtime applies the plan, uses tools and runs verify.py separately. Judge the code, not the invocation transcripts."
+from interval_demo import (
+    ACCEPTANCE, GOAL, REPAIR_CHECK, VERIFY, check_failure, verify_demo_writes, verify_evidence, verify_routes,
 )
-ACCEPTANCE = "All verify.py checks pass, only two requested files change."
-VERIFY = """from intervals import normalize
-from serialize import serialize
-assert normalize([])==[] and serialize([])==''
-assert normalize([(4,8),(1,2),(1,3),(3,4)])==[(1,8)]
-assert serialize(normalize([(1,2),(-4,-1),(4,9),(3,7)]))=='-4:-1,1:2,3:9'
-for pair in [(3,2),(1,1)]:
-    try: normalize([pair])
-    except ValueError: pass
-    else: raise AssertionError('invalid interval accepted')
-print('verified')
-"""
+import stability_gate
 
 
-REPAIR_CHECK = """try:
-    assert serialize([(1,2),(3,4)], separator='|')=='1:2|3:4'
-except (TypeError, AssertionError):
-    print("Correction required by verify.py: serialize(pairs, separator=',') must accept the optional keyword separator, used instead of comma between pairs. Preserve all other behavior.")
-    raise
-"""
-
-
-@contextmanager
-def service(exe, root, client, *, repair=False, question=False):
+def prepare(exe, root, client, *, repair=False, question=False):
     repo = root / "demo"
     repo.mkdir()
     with socket.socket() as s:
@@ -113,6 +87,12 @@ def service(exe, root, client, *, repair=False, question=False):
         run(exe, client, "grant", "demo", "--control", *(["--questions"] if question else []))
     status = ctl("route-check")
     assert status["route_available"]
+    return ctl, run, env, status["routing"]
+
+
+@contextmanager
+def coordinator(exe, root, env):
+    port = int(env["SWARM_ADDR"].rsplit(":", 1)[1])
     proc = subprocess.Popen(
         [exe, "serve"], cwd=root, env=env, stderr=subprocess.DEVNULL
     )
@@ -127,21 +107,18 @@ def service(exe, root, client, *, repair=False, question=False):
                 time.sleep(0.05)
         else:
             raise TimeoutError("service unavailable")
-        yield ctl, run, env, status["routing"]
+        yield proc
     finally:
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=30)
 
 
-def verify_evidence(row, report):
-    assert report["calls"] and all(c.get("http_status") == 200 and not c.get("failure") for c in report["calls"])
-    assert report.get("schema") == "swarm/4" and report["run_id"] == row["id"]
-    assert report["goal_id"] == row["goal"]["id"] and report["goal_revision"] == row["goal"]["revision"]
-    assert report["state"] == row["state"] and report["revision"] == row["revision"]
-    assert report["base"] == row["request"]["base"]
-    assert report["delivery_hash"] and report["delivery_hash"] == row["goal"]["delivery_hash"]
-    assert report["configured_checks_passed"] and row["goal"]["verified"]
+@contextmanager
+def service(exe, root, client, *, repair=False, question=False):
+    prepared = prepare(exe, root, client, repair=repair, question=question)
+    with coordinator(exe, root, prepared[2]):
+        yield prepared
 
 
 def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
@@ -149,6 +126,8 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
         raise ValueError("question requires isolated Studio")
     repair = entry == "repair"
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    gateway = destination / "gateway"
+    receipt = stability_gate.local_gateway(exe, gateway, entry)
     with tempfile.TemporaryDirectory(prefix="swarm-studio-live-") as tmp:
         root = Path(tmp).resolve()
         with service(
@@ -157,6 +136,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             entry if entry in ("studio", "multica", "orca") else None,
             repair=repair, question=question,
         ) as (ctl, run, env, policy):
+            stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
             task_limit = json.loads((root / "state/config.json").read_text())["max_tasks"]
             client_ok = True
 
@@ -272,6 +252,8 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             ]
             summary = {
                 "binary_sha256": hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
+                "gateway_summary_sha256": receipt["files"]["summary.json"],
+                "gateway_rechecked": False,
                 "entry": entry,
                 "client_ok": client_ok,
                 "side_question_verified": client_ok if question else None,
@@ -281,6 +263,11 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 "counts": counts,
                 "verified": row["goal"]["verified"],
                 "attempts": [(a["kind"], a["status"]) for a in attempts],
+                "worker_write_calls": [a["result"].get("jcode_write_calls") for a in workers],
+                "failed_checks": [
+                    {"revision": a["revision"], "check": label}
+                    for a in attempts if (label := check_failure(a)) is not None
+                ],
                 "plans": [
                     {
                         "revision": a["revision"],
@@ -298,6 +285,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             )
             print(row["state"], counts, summary["attempts"], flush=True)
             if row["state"] != "ready":
+                print("Failed checks:", summary["failed_checks"], flush=True)
                 print(
                     "Failure detail:",
                     [
@@ -335,6 +323,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 assert counts == [1, 2, 1] and len(attempts) == 5
             for revision in range(1, row["revision"] + 1):
                 batch = [a for a in workers if a["revision"] == revision]
+                verify_demo_writes(batch)
                 assert len(batch) == 2 and max(a["started"] for a in batch) < min(
                     a["ended"] for a in batch
                 )
@@ -363,27 +352,21 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 (destination / file).write_bytes((work / file).read_bytes())
             assert run(sys.executable, "-B", destination / "verify.py") == "verified"
             verify_evidence(row, evidence)
-            calls = evidence["calls"]
-            assert {c["served_model"] for c in calls} == {
-                "gpt-6.3-astra",
-                "deepseek-flash",
-            }
-            assert all(
-                c["http_status"] == 200
-                and c["policy_fingerprint"] == policy["policy_fingerprint"]
-                and c["sent_model"] == policy[c["kind"]]["expected_model"]
-                and c["requested_model"] == policy[c["kind"]]["group"]
-                for c in calls
-            )
             summary.update(
                 delivery_hash=sha,
                 checks_replayed=True,
                 parallel=True,
-                verified_routes=True,
+                verified_routes=False,
             )
-            (destination / "evidence.json").write_text(
-                json.dumps(summary, indent=2) + "\n"
-            )
+            try:
+                verify_routes(attempts, evidence["calls"], policy)
+                summary["verified_routes"] = True
+                stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
+                summary["gateway_rechecked"] = True
+            finally:
+                (destination / "evidence.json").write_text(
+                    json.dumps(summary, indent=2) + "\n"
+                )
             assert client_ok
             print("Verified delivery:", sha)
 

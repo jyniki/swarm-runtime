@@ -10,6 +10,27 @@
 
 两个入口均逐次向本机 Orca 查询当前聊天和 Bot 清单，要求两次 `_meta.runtimeId` 相同、当前聊天唯一且未关闭、Bot 名和固定 UUID 一一对应且 `paused=false`。宿主在两次查询之间重启则拒绝，当次不自动重试；完整重启后同一身份的引用保持稳定。预检不能替代真实 MCP 子进程中的双聊天冷启动；用户只说“查看进度”时应发现只读 `goal_status`，未绑定不得改调 `goal_start`。
 
+## 原生 Goal 连接诊断
+
+在与 MCP 相同的本机 Bot 聊天环境中运行，使用已登记的独立 Demo 及对应的 `SWARM_HOME`、`SWARM_ADDR`：
+
+```sh
+swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
+```
+
+该命令先核对宿主身份，再检查本地 Orca 项目授权、Git 根目录、来源与基线、实例和服务健康。只访问 Runtime 的健康接口，不读取 Run、不派工、不调用模型。`runtime_verified` 表示当前握手成功；`control_granted` 只描述本机项目控制授权，并不启用启动工具，也不保证模型可用。`--check`、`--check-runtime` 和 `--allow-runs` 互斥。授权文件与令牌均留在本机，不要粘贴到聊天。
+
+| 结果 | 下一步 |
+|---|---|
+| `no active chat` / `Orca host context unavailable` | 回到目标 Bot 的原生聊天；按名称查询聊天列表不能建立调用者身份。 |
+| `configuration` / `instance_mismatch` / `contract_mismatch` | 核对同一安装的目录、实例、协议和模型适配器。不要覆盖旧数据。 |
+| `unauthorized` / `authorization_denied` | 由实例所有者核对本机凭据与项目授权；不要改用别的项目或自动补权限。 |
+| `project_identity_mismatch` | 核对项目软链、仓库来源和授权时的提交。 |
+| `unavailable` | 无法确认任务状态。先恢复服务或存储连接，再查原聊天，禁止根据错误重新派工。 |
+| `no authorized goal in this chat` | 仅当 Runtime 明确返回当前聊天未绑定时显示；查询到此结束。 |
+
+当前管理接口 `GET /v1/orca/{ref}` 成功返回 `bound` 和 `id`，无绑定时分别为 `false` 和空字符串；存储查询失败返回 HTTP 503。两个字段必须各出现一次且类型正确。缺失、重复、值为 `null`、大小写不符、额外字段、字段矛盾或 Run ID 不一致时，客户端返回 `contract_mismatch`，不会把不完整的回复解释成空聊天。
+
 ## 本轮增量 · 2026-12-18
 
 - **Orca**：默认仍用显式代号。分支的专属启动器可选 `swarm-demo-mcp --native-bot <本机测试 Bot UUID> --orca-cli /usr/local/bin/orca`。参数只在安装时由操作者指定，不由模型填写。此模式每次工具调用都向本机 CLI 查询当前聊天，要求恰有一条未关闭的 `self=true`，并以本机 Bot 名唯一匹配预先固定的 UUID。工具不接受 `conversation`，也不向 Runtime 转发聊天文本。原生与显式绑定分属独立命名空间，不能隐式迁移。只适用于隔离单机试点，不作为跨租户鉴权。
@@ -50,9 +71,9 @@
 
 ## 同一隔离协调器联调（分支构建）
 
-`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
+默认只运行 [Multica 单端验证](multica.md)。显式选择 `--interop` 后，`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
 
-集成验证使用临时 Multica 服务、真实 T3 客户端及独立 Orca MCP 启动器，轮换三种发起来源。每轮执行和复验各一次，同一 Issue 重投复用原 Run，取消只影响目标 Run。Orca 桌面还需要独立的共享实例验收。专项测试命令：`python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1`。需 Postgres 17、Go 与两款 CLI，不指向已有工作区。
+集成验证使用临时 Multica 服务、真实 T3 客户端及独立 Orca MCP 启动器，轮换三种发起来源。每轮执行和复验各一次，同一 Issue 重投复用原 Run，取消只影响目标 Run。Orca 桌面还需要独立的共享实例验收。专项测试命令：`python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --interop`。需 Postgres 17、Go 与两款 CLI，不指向已有工作区。
 
 ## 临时对照试验（可选，与已绑定实例分开）
 

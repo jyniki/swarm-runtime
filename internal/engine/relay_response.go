@@ -13,24 +13,38 @@ type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(body io.Reader) string {
+func rejectedFailure(status int, body io.Reader) string {
 	var rejected struct{ Error *gatewayError }
 	if json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&rejected) == nil && rejected.Error != nil {
 		if failure := rejected.Error.failure(); failure != "response_failed" {
 			return failure
 		}
 	}
+	if status == http.StatusTooManyRequests {
+		return "limit_unspecified"
+	}
 	return "gateway rejected"
 }
 
 func (e gatewayError) failure() string {
+	var quota, rate, generic bool
 	for _, code := range []string{e.Code, e.Type} {
 		switch code {
 		case "insufficient_quota", "usage_limit_reached", "quota_exhausted":
-			return "quota_exhausted"
-		case "rate_limit_exceeded", "rate_limit_error":
-			return "rate_limited"
+			quota = true
+		case "rate_limit_exceeded":
+			rate = true
+		case "rate_limit_error":
+			generic = true
 		}
+	}
+	switch {
+	case quota && !rate:
+		return "quota_exhausted"
+	case rate && !quota:
+		return "rate_limited"
+	case generic || quota && rate:
+		return "limit_unspecified"
 	}
 	return "response_failed"
 }

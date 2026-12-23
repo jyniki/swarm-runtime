@@ -1,10 +1,10 @@
 # 产品化路线与放行门槛
 
-Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 当前是 `0.10.0-alpha.5`，只连接当前协议、当前实例和明确授权。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
+Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议、当前实例和明确授权。Studio 版本由独立仓库的 `Packaging/Info.plist` 定义，配对时按成品核对 `pair.json`。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
 ## 当前状态
 
-当前候选已经完成 Alpha 级的代码、构建、隔离、恢复、跨机和真实模型验收。完整身份和证据以 [`release-4.md`](release-4.md) 为准。Runtime 的公开 PR 仍是 Draft，Studio 尚未公开发布；本地验收成功不等于已合并或已发布。
+两个产品均处于 Alpha。按[验收批次](release-4-evidence.md)核对源码、平台、成品摘要和配对版本；[发布记录](release-4.md)列出各批次的适用范围。检查当前变更时，以待审提交自己的 CI 和实测记录为准。正式模型验收仍受[自动判档故障](model-chain.md#正式模型验收前的故障检查)阻塞。
 
 ### 已完成
 
@@ -13,7 +13,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
 - Magpie 固定双组路由，Jev 只判断当前轮次的推理强度；请求、出口和实际生效信息分开记录。
 - 失败、响应中断、回执未知和评审拒绝进入有限返工或核销流程，不自动静默重发。
-- 本机、`rt_dev` Linux 原生、混合 CLI、断线恢复、Studio 托管服务、T3、Multica 和 Orca MCP 隔离 Demo 已有当前候选证据。
+- 本机、`rt_dev` Linux 原生、混合 CLI、断线恢复、Studio 托管服务、T3、Multica 和 Orca MCP 隔离 Demo 已有独立验收记录。
 - 旧版原型和历史验收已移到 `docs/archive/`，不再作为当前产品入口。
 
 ## 产品阶段
@@ -23,7 +23,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 - 提供 macOS arm64、Linux amd64 包和校验文件。
 - 空目录安装、`swarmctl init`、`project add`、`doctor`、Demo 和证据导出独立完成。
 - 连接失败、协议不匹配、实例不匹配、授权不足、项目身份变化、过期操作、未知回执和额度停止有稳定错误码。
-- CI 只接受干净提交，发布 workflow 只从版本 tag 构建。
+- CI 只接受干净提交。手动[预演双平台包](release.md#github-双平台预演和发布)只验证，推送匹配的版本 tag 才发布。
 
 ### Beta：稳定运行和恢复
 
@@ -45,7 +45,7 @@ Runtime `4.0.0` 与 Studio `1.0.0` 分别发布。稳定版本只承诺当前协
 
 ## 后续执行顺序
 
-1. 保持 Runtime PR #4 的当前提交与本版证据一致，完成维护者审阅后再单独决定是否合入公开 `main`。
+1. 对 Orca 聊天诊断和审批恢复变更执行独立审阅、双平台构建与同版远端复验。
 2. 完成 Orca 正式 Bot、Studio 前台质量和远端常驻/接管专项，分别保留当前提交的独立报告。
 3. 完成 Developer ID、公证、Gatekeeper、卸载和全新安装，冻结 Alpha API 后生成 RC。
 4. 在全新目录和同版恢复上运行最终发布门禁，核对同一制品 ID、CycloneDX、SHA256SUMS、Demo 和文档。

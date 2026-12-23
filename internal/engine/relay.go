@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -142,6 +143,15 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 	}
 	return jsonBytes(body), known(effort), nil
 }
+
+func classificationFailed(header http.Header) bool {
+	values := header.Values("X-Magpie-Classifier-Status")
+	if len(values) == 0 {
+		return false
+	}
+	return len(values) != 1 || !one(strings.ToLower(strings.TrimSpace(values[0])), "ok", "success", "succeeded")
+}
+
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
 	policy, err := checkRoutes(ctx, c)
 	if err != nil {
@@ -229,14 +239,14 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
 		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
 		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
-		if res.Header.Get("X-Magpie-Classifier-Status") == "failed" {
+		if classificationFailed(res.Header) {
 			row.Failure = "classification failed"
 			publish()
 			http.Error(w, row.Failure, 502)
 			return
 		}
 		if res.StatusCode != http.StatusOK {
-			row.Failure = rejectedFailure(res.Body)
+			row.Failure = rejectedFailure(res.StatusCode, res.Body)
 			publish()
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(res.StatusCode)

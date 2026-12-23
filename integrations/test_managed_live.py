@@ -1,10 +1,13 @@
 """Exercise the offline gate with simulated clocks; no SSH, systemd or inference."""
 
 import ast
+from copy import deepcopy
 from contextlib import contextmanager, redirect_stdout
 import hashlib
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +20,78 @@ SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_restart_does_not_count_as_uninterrupted_delivery(self):
+        first = dict(run='r', instance='i', ready_ns=SECOND)
+        row = dict(run='r', runtime=dict(instance='i', coordinator=dict(boot_id='second')),
+                   state='ready', clock_stable=True, elapsed_ns=80*SECOND,
+                   plan_end_ns=4*SECOND, first_worker_ns=5*SECOND, second_worker_ns=6*SECOND,
+                   last_end_ns=78*SECOND, verified=True, parallel=True, requests_after=12,
+                   evidence=dict(calls=[{}]*6), restart=dict(prior_boot='first', requests_before=10,
+                   calls_before=5), duplicate_suppressed=True, original_clean=True,
+                   checks_replayed=True, cleanup=True)
+        with patch.object(live, 'routes_verified', return_value=True):
+            self.assertFalse(live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1))
+            self.assertTrue(live.assess_restart(row))
+            self.assertFalse(live.assess_restart(dict(row, requests_after=14)))
+            self.assertFalse(live.assess_restart(dict(row, restart=None)))
+            row['second_worker_ns'] = 57*SECOND
+            live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1)
+            self.assertFalse(live.assess_restart(row))
+
+    def test_restart_must_preserve_work_before_approval(self):
+        prior = dict(state='waiting', id='demo', event_cursor=9, inference_requests=10,
+                     request=dict(project='demo', goal='synthetic'),
+                     attempts=[dict(kind=k, id=str(i), status='done')
+                               for i, k in enumerate(('plan', 'worker', 'worker'))],
+                     goal=dict(autonomy='L2', attempts_used=3, decisions=[
+                         dict(task='@integration', status='pending', id='decision')]))
+        original = dict(inspect=prior, events=[dict(seq=9)], evidence=dict(
+            calls=[dict(attempt_index=i) for i in (1, 2, 3)]))
+        for fault in ('attempt', 'cursor', 'approval', 'requests', 'calls', 'events', None):
+            with self.subTest(fault=fault):
+                restored = deepcopy(original)
+                row = restored['inspect']
+                if fault == 'attempt':
+                    row['attempts'][1]['id'] = 'replacement'
+                if fault == 'cursor':
+                    row['event_cursor'] += 1
+                if fault == 'approval':
+                    row['goal']['decisions'][0]['id'] = 'replacement'
+                if fault == 'requests':
+                    row['inference_requests'] += 1
+                if fault == 'calls':
+                    restored['evidence']['calls'].pop()
+                if fault == 'events':
+                    restored['events'][0]['seq'] += 1
+                writes = []
+
+                def ctl(op, *args):
+                    if op == 'decide':
+                        writes.append(args)
+                        return
+                    return restored[op]
+
+                with patch.object(live, 'GOAL', 'synthetic', create=True):
+                    if fault:
+                        with self.assertRaises(AssertionError):
+                            live.resume_milestone('demo', original, ctl)
+                        self.assertFalse(writes)
+                    else:
+                        live.resume_milestone('demo', original, ctl)
+                        self.assertEqual(writes, [('demo', 'decision', 'approve', '--key', 'demo-approval')])
+
+    def test_restart_rejects_identity_drift_and_same_boot(self):
+        ready = dict(instance='one', coordinator=dict(owner='local', generation=1, boot_id='a'))
+        for changes in [dict(instance='two'), dict(owner='standby'), dict(generation=2), dict(boot_id='a')]:
+            after = deepcopy(ready)
+            after['coordinator']['boot_id'] = 'b'
+            if 'instance' in changes:
+                after.update(changes)
+            else:
+                after['coordinator'].update(changes)
+            with self.assertRaises(AssertionError):
+                live.verify_restart(ready, after)
+
     def test_incomplete_stream_is_not_offline_delivery(self):
         policy = dict(policy_fingerprint="p", controller=dict(group="gc", expected_model="o/c"),
                       worker=dict(group="gw", expected_model="d/w"))
@@ -53,8 +128,23 @@ class OfflineTests(unittest.TestCase):
             live.subprocess, "check_output", return_value="{}"
         ) as ssh:
             live.main()
-        params = ast.literal_eval(ssh.call_args.kwargs["input"].splitlines()[0].split("=", 1)[1])
+        program = ssh.call_args.kwargs["input"]
+        params = ast.literal_eval(program.splitlines()[0].split("=", 1)[1])
         self.assertEqual((params[0], params[-1]), ("preflight", 300))
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, '-I', '-B', '-S', '-'], cwd=folder, text=True, check=True, timeout=10,
+                           input="__name__ = 'probe'\n" + program + '''
+verify_demo_writes([dict(result=dict(files=[name], jcode_write_calls=1)) for name in ('intervals.py','serialize.py')])
+try:
+    verify_evidence({}, {'calls': []})
+except AssertionError:
+    pass
+else:
+    raise AssertionError('accepted missing receipts')
+unit = {}
+exec(DRILL[-2], unit)
+assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepare', 'coordinator', 'host_service'))
+''')
         harness = {}
         exec(params[-2], harness)
         watchdog, hard = live.lifetimes(300)
@@ -64,13 +154,18 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.lifetimes(86400)
 
-        @contextmanager
-        def service(*args):
+        def prepare(*args):
             def health(cmd):
                 self.assertEqual(cmd, "health")
                 return dict(protocol="swarm/4", instance="demo", coordinator={"generation": 1})
 
-            yield health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
+            return health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
+
+        @contextmanager
+        def coordinator(*args):
+            yield None
+
+        harness["coordinator"] = coordinator
 
         exe = Path(live.__file__)
         digest = hashlib.sha256(exe.read_bytes()).hexdigest()
@@ -91,7 +186,7 @@ class OfflineTests(unittest.TestCase):
             ), patch.object(live.time, "sleep", side_effect=tick), self.assertRaises(TimeoutError):
                 # A transient change that has reversed by the time the client reconnects.
                 harness["clock_offset"] = lambda: SECOND if now == 20 else 0
-                harness["host_service"](root, exe, digest, service, watchdog)
+                harness["host_service"](root, exe, digest, prepare, watchdog)
             self.assertGreater(now, 300)
             self.assertLess(now, hard)
             self.assertFalse(root.exists())
@@ -103,7 +198,7 @@ class OfflineTests(unittest.TestCase):
             row = dict(
                 run="r", runtime={"instance": "i"}, state="ready", clock_stable=True,
                 elapsed_ns=(window + 10) * SECOND, plan_end_ns=4 * SECOND,
-                first_worker_ns=5 * SECOND, last_end_ns=52 * SECOND, verified=True,
+                first_worker_ns=5 * SECOND, second_worker_ns=6 * SECOND, last_end_ns=52 * SECOND, verified=True,
                 duplicate_suppressed=True, original_clean=True, checks_replayed=True, cleanup=True,
             )
             row.update(changes)

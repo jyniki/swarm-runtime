@@ -31,7 +31,8 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+          set-safe-directory: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -50,17 +51,18 @@ jobs:
         run: go test -count=1 -race -timeout=5m ./...
       - name: Build native and cross-platform command
         run: |
-          mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/swarmctl ./cmd/swarmctl
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
+          make build linux darwin
+          cmp bin/swarmctl "bin/swarmctl-$(go env GOHOSTOS)-$(go env GOHOSTARCH)"
           bin/swarmctl version
       - name: Verify Go install entry point
         run: |
           GOBIN="$RUNNER_TEMP/swarm-bin" go install github.com/jyniki/swarm-runtime/cmd/swarmctl
           test "$(bin/swarmctl version)" = "$("$RUNNER_TEMP/swarm-bin/swarmctl" version)"
+          python3 -B integrations/test_install.py
       - name: Local Git isolation and release inputs
-        run: python3 -B integrations/test_release_inputs.py
+        run: |
+          python3 -B integrations/test_release_inputs.py
+          python3 -B integrations/test_release_build.py
       - name: Verify SSH peer identity without a network connection
         run: python3 -B integrations/test_peer_pin.py
       - name: Hybrid gate, offline windows and accelerated soak (no SSH or inference)
@@ -94,3 +96,13 @@ jobs:
         run: |
           python3 -B integrations/test_bundle.py bin/swarmctl
           python3 -B integrations/benchmark_cost.py --check
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+      - name: Verify public JSON envelopes against the native CLI
+        if: runner.os == 'Linux'
+        run: |
+          python -m venv "$RUNNER_TEMP/schema"
+          "$RUNNER_TEMP/schema/bin/python" -m pip --disable-pip-version-check install --only-binary=:all: --require-hashes -r .github/schema-linux-cp312.txt
+          "$RUNNER_TEMP/schema/bin/python" -B integrations/test_public_schema.py bin/swarmctl

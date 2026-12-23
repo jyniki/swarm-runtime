@@ -1,8 +1,9 @@
 GO ?= go
 BIN ?= $(HOME)/.local/bin
-.PHONY: build test verify install smoke linux
+SWARM_BUILD = GOWORK=off CGO_ENABLED=0 $(GO) build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w'
+.PHONY: build test verify install smoke linux darwin
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl ./cmd/swarmctl
+	$(SWARM_BUILD) -o bin/swarmctl ./cmd/swarmctl
 	ln -sf swarmctl bin/swarm
 	ln -sf swarmctl bin/swarmd
 	ln -sf swarmctl bin/swarm-mcp
@@ -15,18 +16,21 @@ verify: test
 smoke: build
 	python3 integrations/smoke.py bin/swarmctl
 linux:
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
-install: build
-	mkdir -p "$(BIN)"
-	test ! -e "$(BIN)/swarm" && test ! -e "$(BIN)/swarmctl" && test ! -e "$(BIN)/swarmd" && test ! -e "$(BIN)/swarm-mcp"
-	install -m 755 bin/swarmctl "$(BIN)/swarmctl"
-	ln -s swarmctl "$(BIN)/swarmd"
-	ln -s swarmctl "$(BIN)/swarm-mcp"
-	ln -s swarmctl "$(BIN)/swarm"
+	GOOS=linux GOARCH=amd64 $(SWARM_BUILD) -o bin/swarmctl-linux-amd64 ./cmd/swarmctl
+darwin:
+	GOOS=darwin GOARCH=arm64 $(SWARM_BUILD) -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
+install: export SWARM_INSTALL_DIR := $(BIN)
+install:
+	python3 -B integrations/install.py env $(SWARM_BUILD)
 
-.PHONY: acceptance demo-acp release-check
+.PHONY: acceptance demo-acp demo-t3 demo-multica release-check schema-check
+schema-check: build
+	python3 -B integrations/test_public_schema.py bin/swarmctl
+
 acceptance: verify build
+	python3 -B integrations/test_install.py
 	python3 -B integrations/test_release_inputs.py
+	GO="$(GO)" python3 -B integrations/test_release_build.py
 	python3 -B integrations/test_release_inventory.py
 	python3 -B integrations/test_peer_pin.py
 	python3 -B integrations/test_python_node.py bin/swarmctl
@@ -46,7 +50,13 @@ acceptance: verify build
 	python3 -B integrations/benchmark_cost.py --check
 
 demo-acp: build
-	python3 -B examples/swarm-demo/test_t3.py
+	python3 -B integrations/acp_demo.py --bin bin/swarm
+
+demo-t3: build
+	python3 -B integrations/acp_demo.py --bin bin/swarm --t3
+
+demo-multica: build
+	SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py "$${MULTICA_SOURCE:?Set MULTICA_SOURCE to a clean Multica v0.16.1 checkout}"
 
 # Local candidate only: require cached modules and an unused destination.
 release-check:

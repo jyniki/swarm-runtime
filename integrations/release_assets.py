@@ -9,9 +9,11 @@ from fixture import git_env
 
 
 DEMO = (
+    'LICENSE',
     'docs/release.md',
     'integrations/studio_demo.py',
     'integrations/quickstart.py',
+    'integrations/acp_demo.py',
     'integrations/fixture.py',
     'docs/multica.md',
     'examples/swarm-demo/ORCA-BOT.md',
@@ -67,14 +69,12 @@ def unpack(path, dest, prefix, files, links=()):
     return expected
 
 
-def package(root, info, binaries):
+def package(root, info, packages):
     src = root/'src'
     assets = {}
     contents = {}
-    for name, binary in binaries.items():
-        platform = name.removeprefix('swarmctl-')
+    for platform, files in packages.items():
         target = root/f'swarm-runtime-{platform}.tar.gz'
-        files = {'bin/swarmctl': binary}
         archive(target, 'swarm-runtime', files, ALIASES)
         contents[target.name] = unpack(target, root/platform, 'swarm-runtime', files, ALIASES)
         assets[target.name] = target
@@ -109,9 +109,18 @@ def smoke(root, host, version):
     trial = root/'quickstart'
     summary = json.loads(run(sys.executable, '-B', adapter_dir/'quickstart.py',
                              '--bin', bin_dir/'swarmctl', '--output', trial))
-    run('git', '-C', trial, 'apply', 'delivery.patch')
-    if summary['counts'] != [1, 2, 1] or run(sys.executable, '-B', trial/'verify.py') != '3 checks passed':
+    if (summary['counts'] != [1, 2, 1] or
+            run(sys.executable, '-B', adapter_dir/'quickstart.py', '--verify', trial) != '3 checks passed'):
         raise ValueError('Packaged CLI Demo failed replay')
+    run('git', '-C', trial, 'init', '-q')
+    run('git', '-C', trial, 'apply', '--index', 'delivery.patch')
+    if run(sys.executable, '-B', trial/'verify.py') != '3 checks passed':
+        raise ValueError('Independent Git replay failed')
+    acp = json.loads(run(sys.executable, '-B', adapter_dir/'acp_demo.py', '--bin', bin_dir/'swarm'))
+    if (acp['provider'] != 'acp' or acp['models'] != 'synthetic' or acp['counts'] != [1, 1, 1]
+            or not acp['run_id'] or acp['state'] != 'awaiting_review'
+            or acp['restored'] is not True or acp['source_clean'] is not True):
+        raise ValueError('Packaged ACP Demo did not restore the original Run')
     launcher = run(sys.executable, '-B', adapter_dir/'orca/install_demo.py',
                    '--root', root/'pilot', '--bin', bin_dir/'swarmctl')
     request = dict(jsonrpc='2.0', id=1, method='tools/call',
@@ -124,4 +133,4 @@ def smoke(root, host, version):
     run(sys.executable, '-B', adapter_dir/'multica/confirm_cancel.py', '--help')
     run(sys.executable, '-B', adapter_dir/'multica/cancel_goal.py', '--help')
     run(sys.executable, '-B', adapter_dir/'workbench.py', '--help')
-    print(f'PASS: extracted {host} entry points, CLI smoke, synthetic MCP Run and Multica model listing')
+    print(f'PASS: extracted {host} entry points, CLI smoke, ACP session reload, synthetic MCP Run and Multica model listing')

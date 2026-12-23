@@ -70,6 +70,26 @@ exit 1
 	if (&Run{}).goalRetryable(&Attempt{Node: "peer", Kind: "worker", Result: got, Error: out.Error}) {
 		t.Fatal("retried remote failure")
 	}
+	replay.Error = ""
+	replay.Result = Result{Passed: true, JcodeWriteCalls: 1}
+	mock(replay)
+	if _, err = sshCall(ctx, Node{}, "node-receipt", raw); !errors.Is(err, recovery.ErrUnknown) {
+		t.Fatal("read-only task reported a write")
+	}
+	job.Task.Write = []string{"one.py"}
+	raw = jsonBytes(job)
+	replay.Fingerprint = digest(raw)
+	mock(replay)
+	got, err = sshCall(ctx, Node{}, "node-receipt", raw)
+	must(t, err)
+	if got.JcodeWriteCalls != 1 {
+		t.Fatal("remote write receipt lost")
+	}
+	replay.Result.JcodeWriteCalls = -1
+	mock(replay)
+	if _, err = sshCall(ctx, Node{}, "node-receipt", raw); !errors.Is(err, recovery.ErrUnknown) {
+		t.Fatal("negative count accepted")
+	}
 }
 
 func TestJcodeDiagnosticProcess(t *testing.T) {

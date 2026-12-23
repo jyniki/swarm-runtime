@@ -108,6 +108,7 @@ func (r *Run) reuseIndependent() {
 		// and controller review run again on the new combined tree.
 		res := a.Result
 		res.Routes = nil
+		res.JcodeWriteCalls = 0
 		res.SharedTrace = nil
 		res.Session = ""
 		stamp := now()

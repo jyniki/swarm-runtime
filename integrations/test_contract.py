@@ -12,6 +12,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 import route_fixture
 from fixture import binary, fixture_env, git_env
@@ -103,7 +104,7 @@ def check_install(exe):
     )
 
 
-def check_diagnostics(exe):
+def check_diagnostics(exe, *, validate=None):
     with tempfile.TemporaryDirectory(prefix="swarm-doctor-") as tmp, ExitStack() as stack:
         root = Path(tmp).resolve()
         state = root / "state"
@@ -126,12 +127,28 @@ def check_diagnostics(exe):
             assert b"PRIVATE_SENTINEL" not in result.stdout + result.stderr
             assert (result.returncode == 0) == (code is None), (command, code, result.returncode)
             report = json.loads(result.stdout)
+            if validate is not None:
+                validate(report)
             assert report["ok"] is (code is None) and report.get("code") == code
             assert report["protocol"] == "swarm/4" and report["check"] == command
             assert bool(report.get("error")) == bool(code)
             return report
 
-        assert check()["route_available"]
+        baseline = check()["routing"]["policy_fingerprint"]
+        reordered = route_fixture.catalog()
+        reordered["data"][0]["reasoning_levels"].reverse()
+        reordered["data"].append({"id": "unrelated", "reasoning_levels": ["", "low", "low"]})
+        with patch.object(route_fixture, "catalog", return_value=reordered):
+            assert check("route-check")["routing"]["policy_fingerprint"] == baseline
+        malformed = route_fixture.catalog()
+        for entry in malformed["data"]:
+            if entry["id"] in ("group/swarm-worker", route_fixture.MODELS["group/swarm-worker"]):
+                entry["reasoning_levels"] = ["low", "high", "low"]
+        with patch.object(route_fixture, "catalog", return_value=malformed):
+            for command in ("doctor", "route-check"):
+                denied = check(command, "unavailable")
+                assert not denied["route_available"] and "policy_fingerprint" not in denied["routing"]
+                assert [(p["stage"], p["code"]) for p in denied["route_checks"]] == [("catalog", "invalid_levels")]
         (tools / "jcode").unlink()
         (root / "jcode").symlink_to("/usr/bin/false")
         env["PATH"] += os.pathsep + "."
@@ -142,6 +159,11 @@ def check_diagnostics(exe):
         cfg["workspace"] = "layerfs"
         check(code="unavailable")
         cfg["workspace"] = "git"
+        cfg["nodes"] = {"demo": {"host": "demo", "binary": "/bin/swarmctl", "slots": 1}}
+        remote = check(code="unavailable")
+        assert remote["route_available"] and next(c for c in remote["checks"] if c["name"] == "ssh")["required"]
+        assert check("route-check")["route_available"]
+        cfg["nodes"] = {}
         shim = tools / "magpie"
         shim.write_text(shim.read_text().replace("effort auto", "effort high"))
         for command in ("doctor", "route-check"):
@@ -429,11 +451,30 @@ def check_client(exe, control):
         )
 
 
+def check_acp_demo(exe):
+    with tempfile.TemporaryDirectory(prefix='swarm-acp-') as tmp:
+        root = Path(tmp).resolve()
+        script = Path(__file__).resolve().with_name('acp_demo.py')
+        env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root/'existing'), TMPDIR=tmp)
+        subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+        env.update(GIT_DIR=str(root/'.git'), GIT_WORK_TREE=tmp, GIT_INDEX_FILE=str(root/'outer-index'))
+        before = snapshot(root)
+        result = json.loads(subprocess.check_output([sys.executable, '-B', script, '--bin', exe],
+                                                    cwd=root, env=env, timeout=45))
+        assert result['provider'] == 'acp' and result['models'] == 'synthetic'
+        assert result['counts'] == [1, 1, 1] and result['state'] == 'awaiting_review'
+        assert result['restored'] is True and result['source_clean'] is True
+        assert snapshot(root) == before
+        print('PASS: standalone ACP Demo, restored session and unchanged caller Git state')
+
+
 def check_quickstart(exe, script):
     with tempfile.TemporaryDirectory(prefix='swarm-quickstart-') as tmp:
         root = Path(tmp).resolve()
-        out = root / 'my result'
+        out = root / '交付 my result'
         env = dict(git_env(), HOME=tmp, SWARM_HOME=str(root / 'existing'))
+        subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+        env.update(GIT_DIR=str(root / '.git'), GIT_WORK_TREE=tmp, GIT_INDEX_FILE=str(root / 'outer-index'), TMPDIR=tmp)
         command = [sys.executable, '-B', script, '--bin', exe, '--output', out]
         result = json.loads(subprocess.check_output(command, cwd=root, env=env, text=True))
         assert result['models'] == 'synthetic' and result['counts'] == [1, 2, 1]
@@ -445,9 +486,39 @@ def check_quickstart(exe, script):
         before = snapshot(out)
         retry = subprocess.run(command, cwd=root, env=env, capture_output=True)
         assert retry.returncode != 0 and snapshot(out) == before and not (root / 'existing').exists()
-        subprocess.run(['git', 'apply', 'delivery.patch'], cwd=out, env=env, check=True)
-        assert subprocess.check_output([sys.executable, '-B', 'verify.py'], cwd=out, env=env).strip() == b'3 checks passed'
-        print('PASS: CLI quickstart, isolated export, no overwrite, patch replay without models')
+        verify = [sys.executable, '-B', script, '--verify', out]
+        original = snapshot(root)
+        for _ in range(2):
+            assert subprocess.check_output(verify, cwd=root, env=env, timeout=15).strip() == b'3 checks passed'
+            assert snapshot(root) == original
+
+        def reject():
+            before = snapshot(root)
+            failed = subprocess.run(verify, cwd=root, env=env, capture_output=True, timeout=15)
+            assert failed.returncode != 0 and b'Traceback' not in failed.stderr and not failed.stdout
+            assert snapshot(root) == before
+
+        evidence = out / 'evidence.json'
+        original_report = evidence.read_bytes()
+        for change in [dict(schema='swarm/3'), dict(calls=None), dict(configured_checks_passed=1),
+                       dict(goal_revision=True), dict(revision=2), dict(state='waiting'), dict(goal_id=''),
+                       dict(base='missing'), dict(delivery_hash='0'*64), dict(unexpected=True)]:
+            evidence.write_text(json.dumps({**report, **change}))
+            reject()
+        evidence.write_bytes(b'{"calls":[{}],'+original_report[1:])
+        reject()
+        evidence.write_bytes(original_report)
+        checker = out / 'verify.py'
+        original_check = checker.read_bytes()
+        checker.write_text("print('3 checks passed')")
+        reject()
+        checker.write_bytes(original_check)
+        patch = out / 'delivery.patch'
+        changed = patch.read_bytes().replace(b'+    return result', b'+    return list(result)')
+        patch.write_bytes(changed)
+        evidence.write_text(json.dumps({**report, 'delivery_hash': hashlib.sha256(changed).hexdigest()}))
+        reject()
+        print('PASS: CLI quickstart, nested Git isolation, repeatable offline replay and altered evidence rejection')
 
 
 def check_cli(exe):
@@ -493,5 +564,6 @@ if __name__ == "__main__":
     check_coordinator(exe)
     check_cli(exe)
     check_quickstart(exe, Path(__file__).resolve().with_name('quickstart.py'))
+    check_acp_demo(exe)
     check_client(exe, False)
     check_client(exe, True)

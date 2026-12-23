@@ -14,6 +14,10 @@ import subprocess
 import sys
 import time
 
+if "DRILL" not in globals():
+    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence
+    from live import coordinator, prepare
+
 
 WINDOWS = (54, 120, 300)
 CLOCK_TOLERANCE_NS = 250_000_000
@@ -46,7 +50,7 @@ def publish(path, record):
     staging.replace(path)
 
 
-def host_service(root, exe, expected, service, watchdog):
+def host_service(root, exe, expected, prepare, watchdog, restart=False):
     # Executed inside the user manager, without a login shell, SSH env or operator CLI settings.
     try:
         if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
@@ -58,31 +62,41 @@ def host_service(root, exe, expected, service, watchdog):
                 .strip()
                 .splitlines()[0][:96]
             )
-        with service(exe, root, None) as (ctl, _, env, policy):
-            health = ctl("health")
-            assert health["protocol"] == "swarm/4" and health["coordinator"]["generation"] == 1
-            offset = clock_offset()
-            publish(
-                root / "ready.json",
-                dict(
-                    instance=health["instance"],
-                    coordinator=health["coordinator"],
-                    address=env["SWARM_ADDR"],
-                    tools=tools,
-                    policy=policy,
-                    sha256=expected,
-                ),
-            )
+        ctl, _, env, policy = prepare(exe, root, None)
+        offset = clock_offset()
+        deadline = time.monotonic() + watchdog
+        for cycle in range(2):
+            if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
+                raise ValueError("release changed")
+            with coordinator(exe, root, env) as proc:
+                health = ctl("health")
+                assert health["protocol"] == "swarm/4" and health["coordinator"]["generation"] == 1
+                publish(
+                    root / ("restarted.json" if cycle else "ready.json"),
+                    dict(
+                        instance=health["instance"],
+                        coordinator=health["coordinator"],
+                        address=env["SWARM_ADDR"],
+                        tools=tools,
+                        policy=policy,
+                        sha256=expected,
+                    ),
+                )
 
-            def stopped():
-                # Sample only the clock, never poll the Runtime for the client.
-                if abs(clock_offset() - offset) > CLOCK_TOLERANCE_NS:
-                    marker = root / "clock-changed"
-                    if not marker.exists():
-                        marker.touch()
-                return (root / "stop").exists()
+                def interrupted():
+                    # Sample only the clock, never poll the Runtime for the client.
+                    if abs(clock_offset() - offset) > CLOCK_TOLERANCE_NS:
+                        (root / "clock-changed").touch(exist_ok=True)
+                    return (root / "stop").exists() or (
+                        restart and not cycle and (root / "restart").exists()
+                    )
 
-            wait_for(stopped, watchdog)
+                wait_for(interrupted, deadline - time.monotonic())
+                if (root / "stop").exists():
+                    return
+                assert proc.poll() is None
+                proc.kill()
+                assert proc.wait(timeout=5) == -9
     except Exception as e:
         publish(root / "failed.json", dict(failure=type(e).__name__))
         raise
@@ -114,13 +128,15 @@ def client(root, exe, ready):
     return ctl, env
 
 
-def submit(ctl):
+def submit(ctl, restart=False):
     return ctl(
         "run",
         "--project",
         "demo",
         "--mode",
         "local",
+        "--autonomy",
+        "L2" if restart else "L3",
         "--key",
         "live-once",
         "--scope",
@@ -131,6 +147,48 @@ def submit(ctl):
         "All verify.py checks pass, only two requested files change.",
         globals()["GOAL"],
     )["id"]
+
+
+def verify_restart(before, after):
+    first, second = before["coordinator"], after["coordinator"]
+    assert before["instance"] == after["instance"]
+    assert first["owner"] == second["owner"] == "local"
+    assert first["generation"] == second["generation"] == 1
+    assert first["boot_id"] and second["boot_id"] and first["boot_id"] != second["boot_id"]
+
+
+def restart_coordinator(root, exe, ready):
+    (root / "restart").touch(exist_ok=False)
+    marker = root / "restarted.json"
+    wait_for(lambda: marker.exists() or not root.exists(), 15)
+    after = json.loads(marker.read_text())
+    verify_restart(ready, after)
+    assert all(after[k] == ready[k] for k in ("address", "sha256", "policy", "tools"))
+    return after, client(root, exe, after)[0]
+
+
+def checkpoint(ctl, rid):
+    return {op: ctl(op, rid) for op in ("inspect", "events", "evidence")}
+
+
+def pending_decision(rid, snapshot):
+    row = snapshot["inspect"]
+    assert row["id"] == rid and row["state"] == "waiting"
+    assert row["request"]["project"] == "demo" and row["request"]["goal"] == globals()["GOAL"]
+    assert row["goal"]["autonomy"] == "L2" and row["goal"]["attempts_used"] == 3
+    assert [a["kind"] for a in row["attempts"]] == ["plan", "worker", "worker"]
+    assert all(a["status"] == "done" for a in row["attempts"])
+    assert {c["attempt_index"] for c in snapshot["evidence"]["calls"]} == {1, 2, 3}
+    assert snapshot["events"][-1]["seq"] == row["event_cursor"]
+    decision, = row["goal"]["decisions"]
+    assert decision["task"] == "@integration" and decision["status"] == "pending"
+    return decision["id"]
+
+
+def resume_milestone(rid, before, ctl):
+    decision = pending_decision(rid, before)
+    assert checkpoint(ctl, rid) == before
+    ctl("decide", rid, decision, "approve", "--key", "demo-approval")
 
 
 def finish(root, exe, ready, session):
@@ -150,6 +208,7 @@ def finish(root, exe, ready, session):
         run=rid,
         state=row["state"],
         evidence=evidence,
+        worker_write_calls=[a["result"].get("jcode_write_calls") for a in attempts if a["kind"] == "worker"],
         observed_ns=observed,
         elapsed_ns=elapsed,
         clock_stable=(
@@ -158,13 +217,14 @@ def finish(root, exe, ready, session):
             and not (root / "clock-changed").exists()
         ),
         attempts=[
-            {k: a.get(k) for k in ("kind", "status", "started", "ended", "failure_class", "id")}
+            {k: a.get(k) for k in ("kind", "node", "status", "started", "ended", "failure_class", "id")}
             for a in attempts
         ],
     )
     if row["state"] != "ready":
         return result
     verify_evidence(row, evidence)
+    verify_demo_writes(a for a in attempts if a["kind"] == "worker")
     assert row["event_cursor"] > session["cursor"]
     assert [x["id"] for x in ctl("list")] == [rid]
     assert len({a["id"] for a in attempts}) == 5
@@ -188,7 +248,20 @@ def finish(root, exe, ready, session):
         row["goal"]["verified"] and not row["goal"]["accepted"] and evidence["configured_checks_passed"]
     )
     assert row["request"]["commander"] == "codex" and row["request"]["mode"] == "local"
-    assert submit(ctl) == rid and ctl("inspect", rid) == row
+    restart = session.get("restart")
+    if restart:
+        assert restart["attempt_ids"] == [a["id"] for a in attempts[:3]]
+        assert restart["calls_before"] == sum(c["attempt_index"] <= 3 for c in evidence["calls"])
+        assert row["goal"]["attempts_used"] == 5 and row["event_cursor"] > restart["cursor"]
+        decision, = row["goal"]["decisions"]
+        assert decision["id"] == restart["decision"] and decision["status"] == "approved"
+        ctl("decide", rid, decision["id"], "approve", "--key", "demo-approval")
+        result.update(restart=restart, requests_after=row["inference_requests"])
+    assert submit(ctl, bool(restart)) == rid and ctl("inspect", rid) == row
+    if restart:
+        events = ctl("events", rid, str(restart["cursor"]))
+        assert events and events[-1]["seq"] == row["event_cursor"]
+        assert all(event["seq"] > restart["cursor"] for event in events)
     assert [x["id"] for x in ctl("list")] == [rid]
     delivery = Path(row["delivery"]).resolve(strict=True)
     assert (
@@ -241,13 +314,14 @@ def finish(root, exe, ready, session):
         parallel=True,
         plan_end_ns=ends[0],
         first_worker_ns=min(starts[1:3]),
+        second_worker_ns=max(starts[1:3]),
         last_end_ns=ends[4],
         cursor=row["event_cursor"],
     )
     return result
 
 
-def remote(phase, tag, release, expected, node, script, window):
+def remote(phase, tag, release, expected, node, restart, policy_pin, script, window):
     watchdog, hard_limit = lifetimes(window)
     assert __debug__ and sys.platform == "linux" and os.getuid() != 0
     assert phase in ("preflight", "start", "finish") and re.fullmatch("[0-9a-f]{32}", tag)
@@ -270,7 +344,7 @@ def remote(phase, tag, release, expected, node, script, window):
         try:
             harness = root / "harness.py"
             harness.write_text(
-                script + f"\nhost_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],service,{watchdog})\n"
+                script + f"\nhost_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r})\n"
             )
             env = dict(
                 HOME=str(home),
@@ -324,10 +398,16 @@ def remote(phase, tag, release, expected, node, script, window):
         if phase == "preflight":
             ctl, _ = client(root, exe, ready)
             assert ctl("list") in (None, [])
+            if restart:
+                after, restored = restart_coordinator(root, exe, ready)
+                assert restored("list") in (None, [])
+                ready["restarted"] = after["coordinator"]
             return dict(**ready, generation_requests=0, cleanup=True)
+        if (ready['policy']['policy_fingerprint'], ready['tools']) != policy_pin:
+            raise RuntimeError('remote policy or tools changed after preflight')
         if phase == "start":
             ctl, _ = client(root, exe, ready)
-            rid = submit(ctl)
+            rid = submit(ctl, restart)
             session = dict(
                 run=rid,
                 instance=ready["instance"],
@@ -340,6 +420,31 @@ def remote(phase, tag, release, expected, node, script, window):
             return session
         session = json.loads((root / "session.json").read_text())
         assert session["instance"] == ready["instance"]
+        if restart:
+            rid = session["run"]
+            if "restart" in session:
+                ready = json.loads((root / "restarted.json").read_text())
+            else:
+                ctl, _ = client(root, exe, ready)
+                state = ctl("inspect", rid)["state"]
+                if state in ("queued", "running"):
+                    cleanup = False
+                    return dict(pending=True)
+                if state == "waiting":
+                    before = checkpoint(ctl, rid)
+                    decision = pending_decision(rid, before)
+                    prior_boot = ready["coordinator"]["boot_id"]
+                    ready, ctl = restart_coordinator(root, exe, ready)
+                    resume_milestone(rid, before, ctl)
+                    row = before["inspect"]
+                    session["restart"] = dict(
+                        prior_boot=prior_boot, decision=decision, cursor=row["event_cursor"],
+                        requests_before=row["inference_requests"], calls_before=len(before["evidence"]["calls"]),
+                        attempt_ids=[a["id"] for a in row["attempts"]],
+                    )
+                    publish(root / "session.json", session)
+                    cleanup = False
+                    return dict(pending=True)
         result = finish(root, exe, ready, session)
         if result is None:
             cleanup = False
@@ -398,7 +503,9 @@ def assess_offline(report, first, first_duration, gap, window, reconnect_index):
         )
         report.update(
             plan_finished_offline=valid and lower < report["plan_end_ns"] < upper,
-            workers_started_offline=valid and lower < report["first_worker_ns"] < upper,
+            workers_started_offline=(
+                valid and lower < report["first_worker_ns"] <= report["second_worker_ns"] < upper
+            ),
             delivered_offline=valid and ready and lower < report["last_end_ns"] < upper,
             routes_verified=routes_verified(report),
         )
@@ -411,10 +518,25 @@ def assess_offline(report, first, first_duration, gap, window, reconnect_index):
     )
 
 
-def main():
+def assess_restart(report):
+    restart = report.get("restart")
+    if not restart or report["state"] != "ready":
+        return False
+    return (
+        restart["prior_boot"] != report["runtime"]["coordinator"]["boot_id"]
+        and restart["requests_before"] == 2 * restart["calls_before"]
+        and restart["requests_before"] < report["requests_after"] <= 16
+        and report["requests_after"] == 2 * len(report["evidence"]["calls"])
+        and all(report.get(k) for k in (
+            "verified", "workers_started_offline", "routes_verified", "parallel",
+            "duplicate_suppressed", "original_clean", "checks_replayed", "cleanup",
+        ))
+    )
+
+
+def main(argv=None, *, candidate=None):
     import inspect
     import fixture
-    import live
     from studio_service import ssh, validate
 
     p = argparse.ArgumentParser(description=__doc__)
@@ -427,22 +549,28 @@ def main():
     p.add_argument("--peer-sha256", required=True)
     p.add_argument("--node-version", required=True, help="Installed NVM Node version, e.g. v26.15.0")
     p.add_argument(
-        "--execute", action="store_true", help="Run one bounded real-model Demo; incurs provider charges"
+        "--restart-at-approval", action="store_true",
+        help="Crash only the isolated coordinator, compare original L2 checkpoint and approve the Demo integration",
     )
-    args = p.parse_args()
+    args = p.parse_args(argv)
+    if args.restart_at_approval and args.offline_seconds == 300:
+        p.error("approval must precede the 210-second Demo deadline")
     if not __debug__ or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.node_version):
         p.error("requires assertions and an explicit Node version")
     validate("status", args.release, args.peer_sha256)
+    if candidate is not None and (args.release != candidate['head'][:7] or args.peer_sha256 != candidate['linux']):
+        raise RuntimeError('remote candidate changed before SSH')
     tag = secrets.token_hex(16)
     host_code = "import hashlib, json, os, shutil, socket, subprocess, sys, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
-    host_code += f"VERIFY={live.VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
+    host_code += f"VERIFY={VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.git_env, fixture.fixture_env, live.service, wait_for, publish, clock_offset, host_service
+            fixture.git_env, fixture.fixture_env, prepare, coordinator,
+            wait_for, publish, clock_offset, host_service
         ]
     )
-    source = inspect.getsource(live.verify_evidence) + "\n" + Path(__file__).read_text()
+    source = inspect.getsource(verify_demo_writes) + "\n" + inspect.getsource(verify_evidence) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (
@@ -451,13 +579,15 @@ def main():
             args.release,
             args.peer_sha256,
             args.node_version,
+            args.restart_at_approval,
+            (candidate['policy'], candidate['tools']) if candidate is not None else None,
             host_code if phase != "finish" else None,
             args.offline_seconds,
         )
-        code = f"DRILL={params!r}\nGOAL={live.GOAL!r}\nVERIFY={live.VERIFY!r}\n" + source
+        code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source
         return json.loads(subprocess.check_output(ssh(args.host), input=code, text=True, timeout=90))
 
-    if not args.execute:
+    if candidate is None:
         print(json.dumps(visit("preflight"), indent=2))
         return
     begin = time.monotonic_ns()
@@ -476,6 +606,8 @@ def main():
     else:
         raise TimeoutError("run did not finish; unit has a bounded lifetime")
     passed = assess_offline(report, first, closed - begin, gap, args.offline_seconds, attempt)
+    if args.restart_at_approval:
+        passed = assess_restart(report)
     print(json.dumps(report, indent=2), flush=True)
     if not passed:
         raise SystemExit("not a passing offline sample")

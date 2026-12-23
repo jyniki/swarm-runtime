@@ -24,6 +24,7 @@ def commit(repo, env):
 
 
 def check_archives(root):
+    assert 'LICENSE' in DEMO
     files = {'bin/swarmctl': root/'outer/seed'}
     archive(root/'first.tar.gz', 'swarm-runtime', files, ALIASES)
     os.utime(root/'outer/seed', (1, 1))

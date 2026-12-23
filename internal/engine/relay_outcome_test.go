@@ -146,12 +146,55 @@ func TestRelayOutcome(t *testing.T) {
 	}
 }
 
+func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
+	t.Setenv("SWARM_HOME", t.TempDir())
+	t.Setenv("SWARM_MAGPIE_KEY", "")
+	for _, values := range [][]string{{"FAILED"}, {"timeout"}, {"fallback"}, {"ok", "failed"}, {"unknown"}, {""}} {
+		t.Run(strings.Join(values, "-"), func(t *testing.T) {
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				for _, value := range values {
+					w.Header().Add("X-Magpie-Classifier-Status", value)
+				}
+				fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
+			}))
+			defer up.Close()
+			c := defaults()
+			c.Magpie = up.URL + "/v1"
+			r := &Run{ID: uid()}
+			must(t, os.MkdirAll(runDir(r.ID), 0700))
+			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
+			must(t, err)
+			defer proxy.close()
+			for _, status := range []int{http.StatusBadGateway, http.StatusConflict} {
+				req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
+				must(t, err)
+				req.Header.Set("Authorization", "Bearer "+proxy.token)
+				res, err := http.DefaultClient.Do(req)
+				must(t, err)
+				data, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				must(t, err)
+				if res.StatusCode != status || strings.Contains(string(data), "PRIVATE") {
+					t.Fatalf("expected blocked response %d, got %d", status, res.StatusCode)
+				}
+			}
+			rows := proxy.snapshot()
+			if len(rows) != 1 || rows[0].Failure != "classification failed" || calls.Load() != 1 || countRequests(r.ID) != 2 {
+				t.Fatal("classifier failure allowed a continuation or lost evidence")
+			}
+		})
+	}
+}
+
 func TestGatewayJSON(t *testing.T) {
 	for _, tc := range []struct{ body, failure string }{
 		{`{"id":"a","choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`, ""},
 		{`{"id":"a","choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "response_empty"},
 		{`{"id":"a","choices":[{"message":{"tool_calls":[{"function":{"name":"write"}}]},"finish_reason":"tool_calls"}]}`, ""},
 		{`{"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}`, "rate_limited"},
+		{`{"error":{"type":"rate_limit_error","code":null}}`, "limit_unspecified"},
 		{`{"id":"a","model":"unknown-model"}`, "unexpected upstream model"},
 	} {
 		row := Route{Kind: "worker", Failure: "response_truncated"}
@@ -163,12 +206,30 @@ func TestGatewayJSON(t *testing.T) {
 	}
 }
 
+func TestGatewayLimitEvidence(t *testing.T) {
+	for _, tc := range []struct{ raw, failure string }{
+		{`{"error":{"type":"rate_limit_error","code":null,"message":"insufficient_quota"}}`, "limit_unspecified"},
+		{`{"error":{"type":"rate_limit_error","code":"insufficient_quota"}}`, "quota_exhausted"},
+		{`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`, "rate_limited"},
+		{`{"error":{"type":"insufficient_quota","code":"rate_limit_exceeded"}}`, "limit_unspecified"},
+		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
+		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
+	} {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw)); got != tc.failure {
+			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
+		}
+	}
+}
+
 func TestGatewayRejection(t *testing.T) {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`)); got != "gateway rejected" {
+		t.Fatal(got)
+	}
 	for _, tc := range []struct{ code, failure string }{
-		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "gateway rejected"},
+		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(strings.NewReader(raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw)); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}
