@@ -44,8 +44,7 @@ except (TypeError, AssertionError):
 """
 
 
-@contextmanager
-def service(exe, root, client, *, repair=False, question=False):
+def prepare(exe, root, client, *, repair=False, question=False):
     repo = root / "demo"
     repo.mkdir()
     with socket.socket() as s:
@@ -113,6 +112,12 @@ def service(exe, root, client, *, repair=False, question=False):
         run(exe, client, "grant", "demo", "--control", *(["--questions"] if question else []))
     status = ctl("route-check")
     assert status["route_available"]
+    return ctl, run, env, status["routing"]
+
+
+@contextmanager
+def coordinator(exe, root, env):
+    port = int(env["SWARM_ADDR"].rsplit(":", 1)[1])
     proc = subprocess.Popen(
         [exe, "serve"], cwd=root, env=env, stderr=subprocess.DEVNULL
     )
@@ -127,11 +132,18 @@ def service(exe, root, client, *, repair=False, question=False):
                 time.sleep(0.05)
         else:
             raise TimeoutError("service unavailable")
-        yield ctl, run, env, status["routing"]
+        yield proc
     finally:
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=30)
+
+
+@contextmanager
+def service(exe, root, client, *, repair=False, question=False):
+    prepared = prepare(exe, root, client, repair=repair, question=question)
+    with coordinator(exe, root, prepared[2]):
+        yield prepared
 
 
 def verify_evidence(row, report):
