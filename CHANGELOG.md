@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **当前本地候选离线门禁**：`c1b8291` 已完成 `make acceptance`，并在发布证据中单独记录安装、协议、工作台、故障恢复、候选传递、三仓库交付和成本去重范围。该记录明确不外推真实模型、远端 CI 或正式发布通过。
+
 - **Multica 单端试用**：新增 `make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1`。`lab.py` 默认只验证 Multica 指派、重投及评论去重；原跨端轮换与固定动作取消专项改为显式 `--interop`。见[验收范围](docs/multica.md)。
 
 - **ACP 和 T3 试用入口**：`make demo-acp` 改为不依赖桌面宿主的 ACP 会话恢复检查；`make demo-t3` 独立运行临时 T3 服务。两种模式都可从[原生 Demo 包](docs/release.md#试用-acp-或-t3)启动。发布复验会用解压后的 `swarm` 重新加载会话并核对执行尝试。跨端绑定保留为独立专项。
