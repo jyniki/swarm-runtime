@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **总控决策契约变更**：规划、评审、交接与候选选择要求明确的 `accepted`、`reason`、`tasks`、`selections` 和任务级 `write`、`depends`。不接受缺失、重复、大小写别名、`null` 或非法 UTF-8，不会用最后一个值覆盖审批或写入范围。见[适配契约](docs/adapter-contract.md#总控决策)。
+
 - **发布复验要求变更**：本地与跨平台构建使用一致的 Go 参数。复验须安装 Make、使用相同补丁版本的 Go 并提前准备模块缓存；两个平台均从源码重建并匹配后才会执行原始下载包。
 
 - **Orca 管理接口变更**：`GET /v1/orca/{ref}` 以 `bound` 和 `id` 明确表示绑定状态。未绑定返回 HTTP 200、`bound=false` 和空 ID，存储故障返回 HTTP 503。缺失、重复、类型不符或相互矛盾的字段会被拒绝，旧响应不再被当作有效绑定，请使用同一构建的服务和 MCP。新增 `orca-mcp --check-runtime` 只读诊断，不启动任务。
