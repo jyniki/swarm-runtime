@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -33,6 +34,18 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_git_and_archive_produce_identical_native_command(self):
         self.assertEqual(self.build(self.repo, 'build'), self.build(self.src, 'build'))
+
+    def test_import_check_works_without_studio_docs_and_rejects_direct_sql(self):
+        script = self.src/'integrations/test_boundaries.py'
+        script.parent.mkdir()
+        shutil.copyfile(release_check.ROOT/'integrations/test_boundaries.py', script)
+        command = [sys.executable, '-B', script, self.go]
+        env = dict(git_env(live=True), GOPROXY='off', GOWORK='off', GOENV='off')
+        subprocess.run(command, cwd=self.src, env=env, check=True)
+        (self.src/'cmd/swarmctl/main.go').write_text('package main\nimport _ "database/sql"\nfunc main() {}\n')
+        result = subprocess.run(command, cwd=self.src, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('directly imports database/sql', result.stderr)
 
     def test_rebuild_rejects_a_different_program_for_either_target(self):
         self.build(self.repo, 'build', 'linux', 'darwin')

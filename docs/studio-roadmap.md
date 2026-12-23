@@ -1,6 +1,6 @@
 # Swarm Studio · 独立开发计划
 
-更新：2026-12-22（上海）｜产品代号 `swarm-studio`｜历史索引 SW-025｜当前状态：0.10.0-alpha.5 本机候选（以独立 Studio 仓库的 `Packaging/Info.plist` 为版本源），[V2 离线交互对照](archive/studio-v2.html) 仅供设计追溯。
+产品代号 `swarm-studio`｜历史索引 SW-025｜本机开发候选。版本以独立 Studio 仓库的 `Packaging/Info.plist` 为准，实际配对以该包的 `pair.json` 和成品核验结果为准。[V2 离线交互对照](archive/studio-v2.html) 仅供设计追溯。
 
 **产品目标**：用户只打开一个桌面窗口，就能选定项目、说明目标、查看必要决策并拿到可复核的交付。沿用 [Goal 契约](goal-contract.md)，不维护第二份执行状态。只连接实现唯一当前契约的 Runtime 服务，不要求注册 Orca、T3 或 Multica。未连接时可以浏览明确标记的演示数据，禁止把演示结果显示为真实执行。界面取舍见[产品设计](studio.md)，依赖关系见[总计划](../ROADMAP.md)。
 

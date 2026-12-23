@@ -1,6 +1,6 @@
 # 产品化路线与放行门槛
 
-Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 当前是 `0.10.0-alpha.5`，只连接当前协议、当前实例和明确授权。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
+Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议、当前实例和明确授权。Studio 版本由独立仓库的 `Packaging/Info.plist` 定义，配对时按成品核对 `pair.json`。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
 ## 当前状态
 
