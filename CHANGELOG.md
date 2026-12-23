@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **固定模型预检变更**：模型组以外还须逐个核对 `openai`、`deepseek`、`jevgo` 均未配置备用模型。`doctor` 和 `route-check` 增加三个 `fallback/` 阶段，策略指纹随之改变。旧诊断和策略指纹不能用于新任务。
+
 - **总控决策范围**：隔离 Codex 规划和评审关闭内置网页搜索，避免工具适配时丢失模型错误码。个人 Codex 配置不变。
 
 - **总控重试策略变更**：`route-check` 与 `doctor` 新增 `controller_errors`，无法核对 `openai` 的 `errors=pass` 时阻止派工。仅有 429、通用 `rate_limit_error` 或相互矛盾的额度与限流信号时，回执使用 `limit_unspecified`。通过[隔离对照](docs/model-chain.md#总控额度与限流对照)分别核对停止派工和原因识别。

@@ -34,6 +34,11 @@ func ValidateGateway(endpoint, controller, worker string) error {
 type Binding = adapter.Binding
 type Status = adapter.Status
 
+func NoFallback(provider, text string) bool {
+	label, rest, ok := strings.Cut(strings.TrimSpace(text), " has no fallback · magpie provider fallback ")
+	return ok && strings.EqualFold(label, provider) && rest == provider+" <provider/model>…"
+}
+
 func PassesErrors(text string) bool {
 	found := false
 	for _, line := range strings.Split(text, "\n") {

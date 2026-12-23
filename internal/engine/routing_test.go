@@ -24,6 +24,9 @@ case "$1" in
  --version) echo 'magpie fixture';;
  provider)
   case "$2" in
+   fallback)
+    test "$#" = 3 || exit 2
+    echo "$3 has no fallback · magpie provider fallback $3 <provider/model>…";;
    openai) echo 'errors pass';;
    jevgo) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
    *) exit 3;;
@@ -242,6 +245,31 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 	}
 }
 
+func TestRejectProviderFallbackBeforeRun(t *testing.T) {
+	for _, provider := range []string{"openai", "deepseek", "jevgo"} {
+		t.Run(provider, func(t *testing.T) {
+			c, _ := fixture(t)
+			bin := t.TempDir()
+			c.Magpie = simulatedGateway(t, bin)
+			path := filepath.Join(bin, "magpie")
+			raw, err := os.ReadFile(path)
+			must(t, err)
+			bad := strings.Replace(string(raw), "fallback)", `fallback) if [ "$3" = "`+provider+`" ]; then echo 'falls back to PRIVATE_OUTPUT'; exit 0; fi`, 1)
+			must(t, os.WriteFile(path, []byte(bad), 0700))
+			en := start(t, c)
+			run, err := en.create(t.Context(), Request{Project: "sample", Goal: "fixed models only"}, "reject")
+			if run != nil || err == nil || !strings.Contains(err.Error(), "fallback/"+provider+": fallback_unverified") || strings.Contains(err.Error(), "PRIVATE_OUTPUT") {
+				t.Fatalf("admitted=%v, error=%v", run != nil, err)
+			}
+			ids, err := en.store.db.IDs(false)
+			must(t, err)
+			if len(ids) != 0 {
+				t.Fatal("unexpected dispatch")
+			}
+		})
+	}
+}
+
 func TestProbeIsolationAndDeadline(t *testing.T) {
 	c, _ := fixture(t)
 	bin := t.TempDir()
@@ -257,7 +285,7 @@ func TestProbeIsolationAndDeadline(t *testing.T) {
 	must(t, os.WriteFile(path, []byte(script), 0700))
 	status, checks, err := probeRoutes(t.Context(), c)
 	must(t, err)
-	if len(checks) != 6 || checks[3].Stage != "controller_errors" || status.Fingerprint != base.Fingerprint {
+	if len(checks) != 9 || checks[3].Stage != "controller_errors" || status.Fingerprint != base.Fingerprint {
 		t.Fatal("diagnostics changed policy", status, checks)
 	}
 	script = strings.Replace(string(raw), "jevgo) echo", "jevgo) sleep 10; echo", 1)
@@ -265,7 +293,7 @@ func TestProbeIsolationAndDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	status, checks, err = probeRoutes(ctx, c)
-	if err == nil || status.Fingerprint != "" || len(checks) != 6 || checks[2].Code != "timeout" || status.Worker.Status != "configured" || status.Controller.Status != "configured" {
+	if err == nil || status.Fingerprint != "" || len(checks) != 9 || checks[2].Code != "timeout" || status.Worker.Status != "configured" || status.Controller.Status != "configured" {
 		t.Fatal("bad partial timeout", status, checks, err)
 	}
 }

@@ -99,6 +99,7 @@ def check(exe):
                 reject(f'{role}.{key}={value!r}', dict(report, routing=dict(route, **{role: binding})))
         probes = report['route_checks']
         reject('incomplete probes', dict(report, route_checks=probes[:-1]))
+        reject('missing provider fallback policy', dict(report, route_checks=probes[:4]+probes[-2:]))
         reject('reordered probes', dict(report, route_checks=probes[::-1]))
         for key, value in [('elapsed_ms', -1), ('code', 'cli_failed'), ('debug', 'sentinel')]:
             reject(key, dict(report, route_checks=[*probes[:-1], dict(probes[-1], **{key: value})]))

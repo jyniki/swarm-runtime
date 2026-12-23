@@ -107,9 +107,11 @@ Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试
 
 ### 预检诊断与冷启动复验
 
-`classifier_missing` 表示在 `magpie provider jevgo` 的已公开模型列表中无法唯一核实 `jevgo/jev-latest`。检查模型条目数与 `models N exposed` 是否一致，仅在说明文字中出现不算。`magpie group` 的模型行应只列一个固定模型，允许 CLI 的显示名称和标准判档说明；组名、路由、持续范围、强度和分类器均不允许附加策略或第二个值。无法解析的格式按绑定不匹配处理。该检查不证明提供商内部没有回退策略。
+`classifier_missing` 表示在 `magpie provider jevgo` 的已公开模型列表中无法唯一核实 `jevgo/jev-latest`。检查模型条目数与 `models N exposed` 是否一致，仅在说明文字中出现不算。`magpie group` 的模型行应只列一个固定模型，允许 CLI 的显示名称和标准判档说明；组名、路由、持续范围、强度和分类器均不允许附加策略或第二个值。无法解析的格式按绑定不匹配处理。组内只有一个模型也不能排除提供商级备用模型。
 
-`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器、总控错误策略与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时只返回 `catalog` 一项，不发起 CLI 查询；目录通过后，六项探测结果全部返回。任何一项失败都不生成策略指纹、不会降级派工。
+在专用实例中分别执行 `magpie provider fallback openai`、`magpie provider fallback deepseek` 和 `magpie provider fallback jevgo`，只读查询时不要追加模型。三项均须明确返回对应提供商的 `has no fallback` 声明。`fallback_unverified` 表示存在备用模型或无法核实输出，`cli_failed` 表示命令执行失败。两种情况均拒绝生成策略指纹，不创建模型任务。此检查仅核对本机 Magpie 的显式配置，不能证明上游内部行为，也不能替代分类器故障注入。
+
+`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器、总控错误策略、三个提供商的备用模型设置与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时只返回 `catalog` 一项，不发起 CLI 查询；目录通过后，九项探测结果全部返回，其中 `controller_errors` 后依次是 `fallback/openai`、`fallback/deepseek`、`fallback/jevgo`，再检查两个组。任何一项失败都不生成策略指纹、不会降级派工。
 
 `invalid_levels` 表示目标模型或组的 `reasoning_levels` 中存在重复项、空字符串或首尾空白。即使组与模型都列出同一组错误档位，也会拒绝。请修正目录声明，再运行 `swarmctl route-check`。档位顺序无关；缺少模型档位报 `missing_model_levels`，组和模型的档位集合不同报 `inconsistent_levels`。预检通过只说明配置一致，不能证明某次请求已成功分类。
 

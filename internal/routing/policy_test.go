@@ -66,3 +66,15 @@ func TestPinnedGateway(t *testing.T) {
 		t.Error("accepted reversed groups")
 	}
 }
+
+func TestProviderFallbackMustBeExplicitlyAbsent(t *testing.T) {
+	line := "OpenAI has no fallback · magpie provider fallback openai <provider/model>…"
+	if !NoFallback("openai", line+"\n") {
+		t.Fatal("missing valid policy")
+	}
+	for _, text := range []string{"", "OpenAI has no fallback", "notes " + line, line + "\n" + line, line + "\nother/model", "✓ OpenAI falls back to other/model", "DeepSeek has no fallback · magpie provider fallback deepseek <provider/model>…"} {
+		if NoFallback("openai", text) {
+			t.Fatal("unverified fallback accepted")
+		}
+	}
+}

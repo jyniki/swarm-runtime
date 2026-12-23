@@ -142,6 +142,11 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	// Independent read-only commands share one deadline. A slow provider
 	// inspection must not consume the worker group's entire time allowance.
 	checks = append(checks, routeProbe{Stage: "version"}, routeProbe{Stage: "classifier"}, routeProbe{Stage: "controller_errors"})
+	providers := []string{"openai", "deepseek", "jevgo"}
+	fallbackStart := len(checks)
+	for _, provider := range providers {
+		checks = append(checks, routeProbe{Stage: "fallback/" + provider})
+	}
 	groupStart := len(checks)
 	checks = append(checks, routeProbe{Stage: routing.ControllerGroup}, routeProbe{Stage: routing.WorkerGroup})
 	var wg sync.WaitGroup
@@ -178,6 +183,14 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 		}
 		return "ok"
 	}, "provider", provider)
+	for i, id := range providers {
+		read(fallbackStart+i, func(v string) string {
+			if !routing.NoFallback(id, v) {
+				return "fallback_unverified"
+			}
+			return "ok"
+		}, "provider", "fallback", id)
+	}
 	bindings := []*routing.Binding{&status.Controller, &status.Worker}
 	for i, b := range bindings {
 		levels, ok := models[b.Group]
@@ -219,8 +232,9 @@ func (m magpieProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	}
 	status.Fingerprint = digest(jsonBytes(struct {
 		routing.Status
-		ControllerErrors string `json:"controller_errors"`
-	}{status, "pass"}))
+		ControllerErrors string   `json:"controller_errors"`
+		NoFallback       []string `json:"no_fallback"`
+	}{status, "pass", providers}))
 	return status, checks, nil
 }
 

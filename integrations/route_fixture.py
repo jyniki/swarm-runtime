@@ -30,6 +30,7 @@ case "$1" in
  --version) echo 'magpie synthetic';;
  provider)
   case "$2" in
+   fallback) test "$#" = 3 || exit 2; echo "$3 has no fallback · magpie provider fallback $3 <provider/model>…";;
    openai) echo 'errors pass';;
    jevgo) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
    *) exit 3;;
