@@ -1,18 +1,20 @@
 """Check an isolated gateway or run a frozen hybrid or offline Demo series."""
 import argparse
+from contextlib import redirect_stdout
 import hashlib
 import json
+import multiprocessing
 from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 
 from interval_demo import verify_routes
 from test_model_chain import GATEWAY_FAULTS, fault_passed, gateway_control, gateway_results
 
 ROOT = Path(__file__).resolve().parent
-WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3}
+WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 3,
+           "hybrid-once": (0,), "offline-once": (54,), "restart-once": (54,)}
 
 
 def digest(file):
@@ -131,12 +133,18 @@ def verify_local_gateway(exe, out, receipt, policy):
             raise RuntimeError(f'gateway report changed: {name}')
 
 
-def evaluate(record, window, pin):
+def evaluate(record, window, pin, *, restart=False, studio=False):
     if window:
         assert record['offline_seconds'] == window and record['runtime']['sha256'] == pin['linux']
-        assert all(record[k] is True for k in ('clock_stable', 'first_reconnect_ready',
-            'workers_started_offline', 'delivered_offline', 'verified', 'routes_verified',
+        assert all(record[k] is True for k in ('clock_stable',
+            'workers_started_offline', 'verified', 'routes_verified',
             'duplicate_suppressed', 'checks_replayed', 'parallel', 'original_clean', 'cleanup'))
+        if restart:
+            from managed_live import assess_restart
+            assert assess_restart(record) and record['delivered_offline'] is False
+            assert record['restart']['attempt_ids'] == [a['id'] for a in record['attempts'][:3]]
+        else:
+            assert 'restart' not in record and record['first_reconnect_ready'] is True and record['delivered_offline'] is True
         assert record['first_session']['run'] == record['run'] == record['evidence']['run_id']
         assert record['first_session']['instance'] == record['runtime']['instance']
         assert record['cursor'] > record['first_session']['cursor']
@@ -152,7 +160,8 @@ def evaluate(record, window, pin):
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
         assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'magpie', 'git'))
         assert pin['local_tools'] == record['local_tools']
-        assert record['entry'] == 'cli' and record['receipts'] == 1 and record['remote_fixed_actions'] == 0
+        assert record['entry'] == ('studio-bridge' if studio else 'cli')
+        assert record['receipts'] == 1 and record['remote_fixed_actions'] == 0
         live = record['delivery']['live']
         assert live['workers'] == 2 and live['integrations'] == 1 and sorted(live['nodes']) == ['local','peer']
         assert all(live[k] is True for k in ('parallel', 'ref_removed', 'original_clean', 'checks_replayed'))
@@ -181,14 +190,50 @@ def evaluate(record, window, pin):
     return run, len(calls)
 
 
+def sample_process(path, driver, argv, candidate, studio):
+    with path.open('x') as stream, redirect_stdout(stream):
+        if driver == 'managed':
+            from managed_live import main as run
+            run(argv, candidate=candidate)
+        elif driver == 'dual':
+            from dual_node import main as run
+            run(argv, candidate=candidate, studio=studio)
+        else:
+            raise ValueError('unknown remote driver')
+
+
+def sample(path, driver, argv, deadline, *, candidate=None, studio=None):
+    proc = multiprocessing.get_context('spawn').Process(
+        target=sample_process, args=(path, driver, argv, candidate, studio))
+    proc.start()
+    try:
+        proc.join(deadline)
+        if proc.exitcode is None:
+            raise TimeoutError(path.name)
+        if proc.exitcode:
+            raise RuntimeError(f'{path.name} exited {proc.exitcode}')
+    finally:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(5)
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+        proc.close()
+    raw = path.read_bytes()
+    return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('--execute', action='store_true', help='run billed hybrid or offline samples')
     p.add_argument('--series', choices=WINDOWS, required=True)
     p.add_argument('--candidate', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--host')
     p.add_argument('--node-version')
+    p.add_argument('--studio-dir', type=Path, help='hybrid-once: run the Studio bridge instead of the CLI')
+    p.add_argument('--offline-seconds', type=int, choices=(54, 120, 300), help='single offline or restart drill only')
     args = p.parse_args()
     if not __debug__:
         p.error('requires assertions')
@@ -197,29 +242,40 @@ def main():
             p.error('gateway is synthetic and local only; omit --execute, --host and --node-version')
     elif not args.execute or not args.host or not args.node_version:
         p.error('live series require --execute, --host and --node-version')
+    elif not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', args.host) or not re.fullmatch(r'v\d+\.\d+\.\d+', args.node_version):
+        p.error('expected one SSH alias and an explicit Node version')
+    if args.studio_dir and (args.series != 'hybrid-once' or not (args.studio_dir / 'Package.swift').is_file()):
+        p.error('--studio-dir requires hybrid-once and a Studio source directory')
+    restart = args.series == 'restart-once'
+    if args.offline_seconds and (args.series not in ('offline-once', 'restart-once') or (restart and args.offline_seconds == 300)):
+        p.error('use --offline-seconds with offline-once or restart-once (restart: 54 or 120)')
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
     pin = frozen(release)
-    if args.series == 'hybrid' and pin['host'] != 'darwin-arm64':
+    hybrid = args.series in ('hybrid', 'hybrid-once')
+    if hybrid and pin['host'] != 'darwin-arm64':
         p.error('hybrid requires a native darwin-arm64 candidate')
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    windows = WINDOWS[args.series]
+    windows = (args.offline_seconds,) if args.offline_seconds else WINDOWS[args.series]
     summary = dict(passed=False, series=args.series, host=args.host, candidate=pin, windows=windows,
                    request_limit=len(windows)*16, results=[])
+    if windows:
+        summary['entry'] = 'studio-bridge' if args.studio_dir else 'cli'
     def save():
         save_summary(out, summary)
-    def run(name, script, flags, deadline):
-        cmd = [sys.executable, '-B', str(ROOT / script), '--host', args.host,
-               '--release', pin['head'][:7], '--peer-sha256', pin['linux'], *flags]
-        with (out / name).open('x') as log:
-            proc = subprocess.run(cmd, stdout=log, stderr=subprocess.PIPE, timeout=deadline)
-        if proc.returncode != 0:
-            raise RuntimeError(f'{name} exited {proc.returncode}')
-        return json.loads((out / name).read_text())
+    def check_inputs():
+        if not all(pin[k] == v for k, v in frozen(release).items()) or pin['local_tools'] != local_tools():
+            raise RuntimeError('candidate or tools changed')
+        for name, expected in files.items():
+            if digest(out / name) != expected:
+                raise RuntimeError(f'changed evidence: {name}')
     save()
     seen = set()
-    node = ['--node-version', args.node_version]
-    mac = ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
+    common = ['--host', args.host, '--release', pin['head'][:7], '--peer-sha256', pin['linux']]
+    node = common + ['--node-version', args.node_version]
+    if restart:
+        node.append('--restart-at-approval')
+    mac = common + ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
         check_gateway(release / ('swarmctl-' + pin['host']), out, summary, save, lambda: frozen(release))
         if args.series == 'gateway':
@@ -227,35 +283,43 @@ def main():
             summary['passed'] = True
             print('Isolated gateway control and all fault checks passed')
             return
+        files = {'control.json': summary['gateway']['control_sha256'], 'gateway.jsonl': summary['gateway']['sha256']}
+        summary['files'] = files
         summary['active'] = 'preflight.json'
         save()
-        pre = run('preflight.json', 'managed_live.py', node, 100)
+        check_inputs()
+        pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
         pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
         assert pin['tools']['magpie'] == pin['routing']['magpie_cli_version'] == pin['local_tools']['magpie']
-        if args.series == 'hybrid':
+        if hybrid:
             summary['active'] = 'fixed.json'
             save()
-            fixed = run('fixed.json', 'dual_node.py', mac, 220)
-            assert fixed['passed'] and fixed['policy'] == pin['policy'] and fixed['remote_cleanup']
+            check_inputs()
+            fixed, files['fixed.json'] = sample(out / 'fixed.json', 'dual', mac, 220)
+            if (not all(fixed[k] is True for k in ('passed', 'remote_cleanup', 'local_cleanup'))
+                    or fixed['live'] is not False or fixed['policy'] != pin['policy']
+                    or fixed['local_sha256'] != pin['mac'] or fixed['remote_sha256'] != pin['linux']):
+                raise RuntimeError('fixed hybrid check did not match candidate or cleanup requirements')
             pin['baseline'] = fixed['baseline_sha']
         for i, window in enumerate(windows, 1):
-            assert all(pin[k] == v for k,v in frozen(release).items())
-            assert pin['local_tools'] == local_tools()
+            check_inputs()
             name = f'{i:02d}.json'
             summary['active'] = name
             save()
             start = time.monotonic()
             if window:
-                data = run(name, 'managed_live.py', node + ['--offline-seconds', str(window), '--execute'], window+330)
+                data, checksum = sample(out / name, 'managed', node + ['--offline-seconds', str(window)], window+330, candidate=pin)
             else:
-                data = run(name, 'dual_node.py', mac + ['--live', '--normal-only'], 410)
-            rid, count = evaluate(data, window, pin)
+                data, checksum = sample(out / name, 'dual', mac, 410, candidate=pin, studio=args.studio_dir)
+            rid, count = evaluate(data, window, pin, restart=restart, studio=bool(args.studio_dir))
             if not rid or rid in seen:
                 raise ValueError('duplicate or missing Run')
             seen.add(rid)
+            files[name] = checksum
+            check_inputs()
             result = dict(file=name, run=rid, requests=count,
-                          wall_seconds=round(time.monotonic()-start,3), sha256=digest(out / name))
+                          wall_seconds=round(time.monotonic()-start,3), sha256=checksum)
             summary['results'].append(result)
             del summary['active']
             save()

@@ -14,7 +14,7 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 - 默认只跑固定只读动作。两端独立生成相同 Git 基线，核验来源、完整 SHA、版本和挑战。错来源与未知 SHA 在执行前拒绝。`swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]` 可独立预检。`--models` 核对双组策略指纹，本身不发生成请求。
 - `--git` 在此次 Linux 临时目录创建专用裸仓库。远端 Worker 仅创建 `refs/swarm/candidates/<attempt>`，本机经 SSH Git 取回，检查提交、唯一父提交、补丁摘要、文件清单及范围，再集成到 Worktree。只清理本次 Demo 的引用并校验旧值；真实通道不自动清理。新代码拒绝多个推送地址和执行期间目的地漂移，不随推标签。两端都更新后才能将发送侧限制计入跨机验收。
 - 固定故障样本在远端写完回执后断开专属 SSH 子进程。Run 阻塞、原尝试状态未知；同键重投不新增 Run，禁止直接重试，`recover` 用原尝试取回结果。固定动作日志、回执数、临时 Worktree 和双方清理独立核对。
-- 显式追加 `--live`（须同时 `--git --models`）会使用两端已经配置的真实模型并产生费用。再追加 `--studio-dir /absolute/path/to/swarm-studio` 改为独立 Swift 原生桥提交，跳过 CLI 的其他任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
+- 真实模型改用[单次远端验收](stability-gate.md#单次远端验收)的 `hybrid-once`，会使用两端已经配置的模型并产生费用。该模式可追加 `--studio-dir /absolute/path/to/swarm-studio`，由独立 Swift 原生桥提交唯一的模型任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
 
 历史记录：早期双机样本使用过不同协议和开发构建，不能作为当前产品证据。当前双机验收必须使用 `docs/release-4.md` 声明的 Runtime 版本、`swarm/4`、完整包摘要和独立 Demo；实际生效推理强度没有可绑定回执时保持未知。
 
@@ -30,9 +30,9 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --node-version v26.15.0
 ```
 
-依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、用户目录下的 Magpie、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、双组策略、服务身份与空列表，不请求生成。若具备真实调用授权，再追加 `--execute`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
+依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、用户目录下的 Magpie、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、双组策略、服务身份与空列表，不请求生成。若具备真实调用授权，使用[单次远端验收](stability-gate.md#单次远端验收)的 `offline-once`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
 
-用 `--offline-seconds 54`（默认）、`120` 或 `300` 指定断线窗口。首条 SSH 会话提交并记录远端游标后退出，客户端断开期间无轮询。窗口不延长任务预算；300 秒还检查完成后的状态保留。服务看门狗为 `90 + max(210, 窗口秒数) + 90` 秒，预留首连和取证时间，systemd 硬上限再加 75 秒。仅调整该次临时服务，不改变常驻 Demo。`python3 -B integrations/test_managed_live.py` 使用合成时钟验证时限和异常，不产生真实调用。
+在 `offline-once` 中用 `--offline-seconds 54`（默认）、`120` 或 `300` 指定断线窗口。首条 SSH 会话提交并记录远端游标后退出，客户端断开期间无轮询。窗口不延长任务预算；300 秒还检查完成后的状态保留。服务看门狗为 `90 + max(210, 窗口秒数) + 90` 秒，预留首连和取证时间，systemd 硬上限再加 75 秒。仅调整该次临时服务，不改变常驻 Demo。`python3 -B integrations/test_managed_live.py` 使用合成时钟验证时限和异常，不产生真实调用。
 
 以首会话总耗时为保守下界、指定窗口为上界，各内缩 250 毫秒，比对远端相对于提交记录的时间差，不比较两台机器的绝对时间。服务每约 100 毫秒检查墙钟与单调时钟的偏移，重连时再比对两种计时，发现超过 250 毫秒的跳变则本次无法证明离线交付。记录规划结束是否落在窗口内，要求两名 Worker 均在断线后启动、执行区间重叠，集成和评审在窗口内完成，首次重连为同一实例和 Run 的 `ready`。验证游标推进、同键重放不增加尝试或 Run、受保护测试、暂存差异摘要、原检出和清理。后续重连才完成的任务可留存最终交付证据，但不算窗口通过。
 
@@ -42,7 +42,7 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 ### SW-014 · 真实模型在集成前恢复
 
-给 `managed_live.py` 追加 `--restart-at-approval` 可先演练空实例重启，不调用模型。明确获准后再同时追加 `--execute`，只针对脚本创建的临时 Demo。使用 54 或 120 秒窗口，300 秒会超过本次任务的审批期限。
+给 `managed_live.py` 追加 `--restart-at-approval` 可先演练空实例重启，不调用模型。真实模型验收须获授权并改用 `stability_gate.py` 的 [restart-once](stability-gate.md#单次远端验收)，只针对脚本创建的临时 Demo。使用 54 或 120 秒窗口，300 秒会超过本次任务的审批期限。
 
 1. 以 L2 提交一个目标。首个 SSH 客户端退出后，两名 Worker 须在断线窗口内启动且执行时间重叠。
 2. 重连并确认两名 Worker 完成、唯一待决项是 `@integration`。测试进程强制终止自己启动的 Runtime 子进程，用原程序和状态目录重启。核对实例、持有者和代次不变，启动标识改变。

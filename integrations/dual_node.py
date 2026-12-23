@@ -142,7 +142,7 @@ def verify_live(row, report, policy):
     verify_routes(attempts, report["calls"], policy)
 
 
-def check_delivery(cli, git, remote_script, root, sha, live, studio, env, evidence, normal_only):
+def check_delivery(cli, git, remote_script, root, sha, live, studio, env, evidence):
     def submit(key, tasks, checks):
         body = dict(
             project="demo",
@@ -220,7 +220,7 @@ assert not hub('for-each-ref')
         return dict(id=name, node="peer", action="write", write=["peer.txt"], goal="write peer.txt")
 
     result = {}
-    if not studio and not normal_only:
+    if not live:
         local = dict(
             id="mac", node="local", action="localwrite", write=["local.txt"], goal="write local.txt"
         )
@@ -317,7 +317,14 @@ def peer_runner(release, expected):
     return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER
 
 
-def main():
+def verify_peer(candidate, evidence, policy):
+    if (evidence['baseline_sha'] != candidate['baseline'] or policy != candidate['routing']
+            or evidence['local_tools'] != candidate['local_tools']
+            or any(evidence['peer_tools'][k] != candidate['tools'][k] for k in ('jcode', 'magpie', 'git'))):
+        raise RuntimeError('hybrid baseline, policy or tools changed before submission')
+
+
+def main(argv=None, *, candidate=None, studio=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--host", required=True, help="Existing, verified SSH alias; no configuration is changed"
@@ -327,24 +334,14 @@ def main():
         "--git", action="store_true", help="Use only a new, disposable bare repo on the peer"
     )
     parser.add_argument("--models", action="store_true", help="Compare Magpie policies, no inference")
-    parser.add_argument(
-        "--live",
-        action="store_true",
-        help="One bounded Codex + Jcode hybrid run (billed); requires --git --models",
-    )
     parser.add_argument("--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl on the Linux peer")
     parser.add_argument("--peer-sha256", required=True, help="Expected installed Linux swarmctl SHA-256")
-    parser.add_argument(
-        "--studio-dir", type=Path, help="Use the Studio test bridge as the only live client"
-    )
-    parser.add_argument("--normal-only", action="store_true", help="Only the single live CLI Run")
-    args = parser.parse_args()
-    if args.normal_only and (not args.live or args.studio_dir):
-        parser.error("--normal-only requires CLI --live")
-    if args.studio_dir and not args.live:
-        parser.error("--studio-dir requires --live")
-    if args.live and not (args.git and args.models):
-        parser.error("--live needs --git --models")
+    args = parser.parse_args(argv)
+    live = candidate is not None
+    if live and not (args.git and args.models):
+        parser.error("hybrid acceptance needs --git --models")
+    if studio and not live:
+        parser.error("Studio acceptance requires the stability gate")
     try:
         runner = peer_runner(args.release, args.peer_sha256)
     except ValueError as exc:
@@ -352,6 +349,9 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.host):
         parser.error("Expected a single SSH alias")
     exe = binary(args.bin)
+    if live and (args.release != candidate['head'][:7] or args.peer_sha256 != candidate['linux']
+                 or hashlib.sha256(exe.read_bytes()).hexdigest() != candidate['mac']):
+        raise RuntimeError('hybrid candidate changed before SSH')
     ssh = shutil.which("ssh")
     if not ssh:
         raise RuntimeError("missing ssh")
@@ -417,7 +417,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
             engine="go",
             transport="ssh",
             project="synthetic demo",
-            live=args.live,
+            live=live,
         )
         with tempfile.TemporaryDirectory(prefix="swarm-studio-dual-") as tmp:
             root = Path(tmp).resolve()
@@ -528,10 +528,10 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     timeout_seconds=100,
                     jcode_tools="write",
                 )
-            if args.studio_dir:
+            if studio:
                 c["checks"] = {"verify": c["checks"]["model"]}
             config.write_text(json.dumps(c))
-            if args.studio_dir:
+            if studio:
                 subprocess.run(
                     [exe, "studio", "grant", "demo", "--control", "--mode", "hybrid"],
                     env=env,
@@ -569,7 +569,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     "protocol": health["protocol"],
                     "version": health["version"],
                 }
-                if args.normal_only:
+                if live:
                     evidence["local_tools"] = {
                         key: subprocess.check_output([key,"--version"], env=env, cwd=root, timeout=8,
                                                      text=True).strip().splitlines()[0][:96]
@@ -587,14 +587,16 @@ print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=Tru
                     policy = cli("route-check")["routing"]
                     assert health["model_policy"] == policy["policy_fingerprint"]
                     evidence["policy"] = health["model_policy"]
+                if live:
+                    verify_peer(candidate, evidence, policy)
                 git("remote", "set-url", "origin", "https://example.invalid/not-the-demo.git")
                 cli("nodes", "check", "peer", "demo", expect=1)
                 git("remote", "set-url", "origin", "https://example.invalid/swarm/demo.git")
                 evidence["wrong_origin"] = "rejected"
-                if args.studio_dir or args.normal_only:
-                    evidence["entry"] = "studio-bridge" if args.studio_dir else "cli"
+                if live:
+                    evidence["entry"] = "studio-bridge" if studio else "cli"
                     evidence["delivery"] = check_delivery(
-                        cli, git, remote_script, root, sha, args.live, args.studio_dir, env, evidence, args.normal_only
+                        cli, git, remote_script, root, sha, live, studio, env, evidence
                     )
                 else:
                     share = submit("parity", ("local", "local"), ("peer", "peer"))
@@ -606,7 +608,7 @@ print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=Tru
                     evidence["parity"] = "matched"
                     if args.git:
                         evidence["delivery"] = check_delivery(
-                            cli, git, remote_script, root, sha, args.live, args.studio_dir, env, evidence, args.normal_only
+                            cli, git, remote_script, root, sha, live, studio, env, evidence
                         )
                     else:
                         check_recovery(cli, root, lambda: submit("lost", ("lost", "peer")), sha)
@@ -634,14 +636,14 @@ print(json.dumps(dict(calls=log.read_text().splitlines() if log.exists() else []
                       receipts=sum((x/'receipt.json').is_file() for x in jobs))))
 """)
                 )
-                if args.normal_only:
+                if live:
                     assert [row["id"] for row in cli("list")] == [evidence["delivery"]["live"]["run"]]
-                n = 0 if args.studio_dir or args.normal_only else 2 + int(args.git)
+                n = 0 if live else 2 + int(args.git)
                 assert counts == {
                     "calls": [sha] * n,
                     "trees": 0,
                     "clean": True,
-                    "receipts": n + int(args.live),
+                    "receipts": n + int(live),
                 }, counts
                 evidence.update(remote_fixed_actions=len(counts["calls"]), receipts=counts["receipts"])
             finally:

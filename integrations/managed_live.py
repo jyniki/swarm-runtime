@@ -321,7 +321,7 @@ def finish(root, exe, ready, session):
     return result
 
 
-def remote(phase, tag, release, expected, node, restart, script, window):
+def remote(phase, tag, release, expected, node, restart, policy_pin, script, window):
     watchdog, hard_limit = lifetimes(window)
     assert __debug__ and sys.platform == "linux" and os.getuid() != 0
     assert phase in ("preflight", "start", "finish") and re.fullmatch("[0-9a-f]{32}", tag)
@@ -403,6 +403,8 @@ def remote(phase, tag, release, expected, node, restart, script, window):
                 assert restored("list") in (None, [])
                 ready["restarted"] = after["coordinator"]
             return dict(**ready, generation_requests=0, cleanup=True)
+        if (ready['policy']['policy_fingerprint'], ready['tools']) != policy_pin:
+            raise RuntimeError('remote policy or tools changed after preflight')
         if phase == "start":
             ctl, _ = client(root, exe, ready)
             rid = submit(ctl, restart)
@@ -532,7 +534,7 @@ def assess_restart(report):
     )
 
 
-def main():
+def main(argv=None, *, candidate=None):
     import inspect
     import fixture
     from studio_service import ssh, validate
@@ -547,18 +549,17 @@ def main():
     p.add_argument("--peer-sha256", required=True)
     p.add_argument("--node-version", required=True, help="Installed NVM Node version, e.g. v26.15.0")
     p.add_argument(
-        "--execute", action="store_true", help="Run one bounded real-model Demo; incurs provider charges"
-    )
-    p.add_argument(
         "--restart-at-approval", action="store_true",
         help="Crash only the isolated coordinator, compare original L2 checkpoint and approve the Demo integration",
     )
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.restart_at_approval and args.offline_seconds == 300:
         p.error("approval must precede the 210-second Demo deadline")
     if not __debug__ or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.node_version):
         p.error("requires assertions and an explicit Node version")
     validate("status", args.release, args.peer_sha256)
+    if candidate is not None and (args.release != candidate['head'][:7] or args.peer_sha256 != candidate['linux']):
+        raise RuntimeError('remote candidate changed before SSH')
     tag = secrets.token_hex(16)
     host_code = "import hashlib, json, os, shutil, socket, subprocess, sys, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
     host_code += f"VERIFY={VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
@@ -579,13 +580,14 @@ def main():
             args.peer_sha256,
             args.node_version,
             args.restart_at_approval,
+            (candidate['policy'], candidate['tools']) if candidate is not None else None,
             host_code if phase != "finish" else None,
             args.offline_seconds,
         )
         code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source
         return json.loads(subprocess.check_output(ssh(args.host), input=code, text=True, timeout=90))
 
-    if not args.execute:
+    if candidate is None:
         print(json.dumps(visit("preflight"), indent=2))
         return
     begin = time.monotonic_ns()

@@ -3,6 +3,7 @@ from copy import deepcopy
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import live
+import dual_node
+import managed_live
 import stability_gate as gate
 
 from dual_node import attempt_summary, verify_live
@@ -23,6 +26,18 @@ class GateTests(unittest.TestCase):
         return dict(status='PASS', models='synthetic', entry='CLI', gateway='m', run='control',
                     runs=1, workers=2, integrations=1, turns=4, generation_requests=6, delivery_hash='a'*64)
 
+    def test_standalone_remote_scripts_are_never_live(self):
+        common = ['--host', 'example.invalid', '--release', 'abcdef1', '--peer-sha256', 'a'*64]
+        for driver, flags in [(dual_node, ['--bin',sys.executable,'--git','--models','--live']),
+                              (managed_live, ['--node-version','v26.15.0','--execute'])]:
+            with self.subTest(driver=driver.__name__), patch.object(sys, 'argv', ['probe', *common, *flags]), \
+                 patch.object(subprocess, 'check_output', side_effect=AssertionError('unexpected SSH')) as ssh, \
+                 redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    driver.main()
+                self.assertEqual(exc.exception.code, 2)
+                ssh.assert_not_called()
+
     def test_standalone_gateway_never_starts_remote_or_billed_series(self):
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / 'report'
@@ -33,7 +48,7 @@ class GateTests(unittest.TestCase):
                  patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
                  patch.object(gate, 'gateway_results', return_value=[dict(run='a')]), \
                  patch.object(gate, 'gateway_failures', return_value=[]), \
-                 patch.object(subprocess, 'run', side_effect=AssertionError('unexpected remote')) as remote:
+                 patch.object(gate, 'sample', side_effect=AssertionError('unexpected remote')) as remote:
                 with redirect_stdout(io.StringIO()):
                     gate.main()
                 remote.assert_not_called()
@@ -66,6 +81,91 @@ class GateTests(unittest.TestCase):
                 faults.assert_not_called()
                 self.assertFalse(summary['gateway']['passed'])
                 self.assertEqual(summary['active'], 'control.json')
+
+    def test_managed_process_isolated_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'PATH': tmp}):
+            root = Path(tmp)
+            ssh = root / 'ssh'
+            ssh.write_text('''#!/bin/sh
+read -r line
+case "$line" in
+  *preflight*) /bin/cat >/dev/null; echo '{"generation_requests":0}' ;;
+  *) exit 9 ;;
+esac
+''')
+            ssh.chmod(0o700)
+            flags = ['--host','example.invalid','--release','abcdef1','--peer-sha256','a'*64,'--node-version','v26.15.0']
+            result, checksum = gate.sample(root/'probe.json', 'managed', flags, 20)
+            self.assertEqual(checksum, gate.digest(root/'probe.json'))
+            self.assertEqual(result, {'generation_requests': 0})
+
+    def test_single_remote_series_and_report_drift(self):
+        for mode in ('offline-once', 'hybrid-once', 'restart-once', 'changed', 'dirty-peer'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                out = root/'report'
+                argv = ['gate','--candidate',tmp,'--output',str(out),'--execute','--host','demo',
+                        '--node-version','v26.15.0','--series',{'changed':'offline', 'dirty-peer':'hybrid'}.get(mode,mode)]
+                if mode == 'hybrid-once':
+                    (root/'Package.swift').touch()
+                    argv += ['--studio-dir', str(root)]
+                elif mode not in ('changed','dirty-peer'):
+                    argv += ['--offline-seconds','120']
+                def remote(path, driver, flags, deadline, *, candidate=None, studio=None):
+                    self.assertEqual('--restart-at-approval' in flags, mode == 'restart-once')
+                    if path.name == 'preflight.json':
+                        self.assertIsNone(candidate)
+                        row = dict(cleanup=True, generation_requests=0, sha256='l', tools={'magpie':'m'},
+                                   policy={'policy_fingerprint':'p','magpie_cli_version':'m'})
+                    elif path.name == 'fixed.json':
+                        self.assertIsNone(candidate)
+                        row = dict(passed=True, policy='p', baseline_sha='b'*40, remote_cleanup=True,
+                                   local_cleanup=mode != 'dirty-peer', local_sha256='m', remote_sha256='l', live=False)
+                    else:
+                        self.assertEqual(candidate['policy'], 'p')
+                        self.assertEqual(studio, root if mode == 'hybrid-once' else None)
+                        self.assertEqual(driver, 'dual' if mode == 'hybrid-once' else 'managed')
+                        if mode == 'changed':
+                            (out/'gateway.jsonl').write_text('changed')
+                        row = {'run':'one'}
+                    path.write_text(json.dumps(row))
+                    return row, gate.digest(path)
+                with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()), \
+                     patch.object(gate, 'frozen', side_effect=lambda _:dict(head='a'*40, linux='l', mac='m', host='darwin-arm64')), \
+                     patch.object(gate, 'local_tools', return_value={'magpie':'m'}), \
+                     patch.object(gate, 'gateway_control', return_value=self.control()), \
+                     patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+                     patch.object(gate, 'sample', side_effect=remote) as samples, \
+                     patch.object(gate, 'evaluate', return_value=('one', 6)) as evaluate_sample:
+                    if mode == 'changed':
+                        with self.assertRaisesRegex(RuntimeError, 'changed evidence'):
+                            gate.main()
+                    elif mode == 'dirty-peer':
+                        with self.assertRaisesRegex(RuntimeError, 'fixed'):
+                            gate.main()
+                        evaluate_sample.assert_not_called()
+                        self.assertEqual(samples.call_count, 2)
+                        continue
+                    else:
+                        gate.main()
+                    self.assertEqual(samples.call_count, 3 if mode == 'hybrid-once' else 2)
+                    self.assertEqual(evaluate_sample.call_args.kwargs, dict(restart=mode=='restart-once',studio=mode=='hybrid-once'))
+                summary = json.loads((out/'summary.json').read_text())
+                self.assertEqual(summary['passed'], mode != 'changed')
+                if mode != 'changed':
+                    self.assertEqual(summary['windows'], [0 if mode == 'hybrid-once' else 120])
+                    self.assertEqual(summary['request_limit'], 16)
+                    self.assertEqual(summary['files']['01.json'], gate.digest(out/'01.json'))
+
+    def test_single_drill_options_cannot_modify_full_series(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gate, 'frozen') as frozen:
+            argv = ['gate','--candidate',tmp,'--output',tmp,'--execute','--host','demo','--node-version','v26.15.0','--series']
+            for flags in [['offline','--offline-seconds','54'], ['hybrid','--studio-dir',tmp],
+                          ['restart-once','--offline-seconds','300'], ['hybrid-once','--offline-seconds','120']]:
+                with patch.object(sys,'argv',argv+flags), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                    gate.main()
+                self.assertEqual(exc.exception.code, 2)
+            frozen.assert_not_called()
 
     def test_late_classifier_failure_stops_only_after_verified_prefix(self):
         from test_model_chain import fault_passed
@@ -114,23 +214,27 @@ class GateTests(unittest.TestCase):
                         upstream=['jev-latest', 'gpt-6.3-astra'], failed=['controller'],
                         calls=[dict(kind='controller', http_status=0, failure='gateway unavailable')])
 
-        for series in ('hybrid', 'offline'):
+        for series in ('hybrid', 'offline', 'hybrid-once', 'offline-once', 'restart-once'):
             with self.subTest(series=series), tempfile.TemporaryDirectory() as root:
                 out = Path(root) / 'report'
                 argv = ['gate', '--execute', '--series', series, '--candidate', root, '--output', str(out),
                         '--host', 'example.invalid', '--node-version', 'v26.15.0']
+                if series == 'hybrid-once':
+                    (Path(root) / 'Package.swift').touch()
+                    argv += ['--studio-dir', root]
                 pin = dict(head='a'*40, linux='l', mac='m', host='darwin-arm64')
                 with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                      patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
                      patch('test_model_chain.exercise', side_effect=synthetic), \
-                     patch.object(subprocess, 'run', side_effect=AssertionError('unexpected remote')) as remote:
+                     patch.object(gate, 'sample', side_effect=AssertionError('unexpected remote')) as remote:
                     with self.assertRaisesRegex(RuntimeError, 'gateway'):
                         gate.main()
                     remote.assert_not_called()
                 summary = json.loads((out / 'summary.json').read_text())
                 self.assertIs(summary['passed'], False)
                 self.assertEqual(summary['results'], [])
+                self.assertEqual(summary['entry'], 'studio-bridge' if series == 'hybrid-once' else 'cli')
                 self.assertIn('classifier_503', summary['gateway']['failed'])
                 self.assertEqual(len((out / 'gateway.jsonl').read_text().splitlines()), len(gate.GATEWAY_FAULTS))
 
@@ -345,6 +449,13 @@ class GateTests(unittest.TestCase):
                     remote_sha256='l', policy='p', baseline_sha='b'*40, entry='cli', receipts=1,
                     remote_fixed_actions=0, delivery=dict(live=live))
         self.assertEqual(evaluate(data, 0, pin), ('x', 4))
+        dual_node.verify_peer(pin, data, pin['routing'])
+        for change in (dict(baseline_sha='other'), dict(peer_tools=dict(tools, magpie='other')), dict(local_tools={})):
+            with self.assertRaises(RuntimeError):
+                dual_node.verify_peer(pin, dict(data, **change), pin['routing'])
+        with self.assertRaises(AssertionError):
+            evaluate(data, 0, pin, studio=True)
+        self.assertEqual(evaluate(dict(data, entry='studio-bridge'), 0, pin, studio=True), ('x', 4))
         offline = dict(run='x', state='ready', offline_seconds=120, delivery_hash='d'*64,
                        runtime=dict(sha256='l', instance='i', policy=pin['routing'], tools=tools),
                        clock_stable=True, first_reconnect_ready=True, workers_started_offline=True,
@@ -354,6 +465,14 @@ class GateTests(unittest.TestCase):
                        attempts=[dict(a, node='local') for a in attempts], worker_write_calls=[1,1],
                        evidence=dict(live['evidence'], calls=[dict(c, node='local') for c in calls]))
         self.assertEqual(evaluate(offline, 120, pin), ('x', 4))
+        restarted = dict(offline, delivered_offline=False, first_reconnect_ready=False, requests_after=8,
+                         runtime=dict(offline['runtime'],coordinator=dict(boot_id='new')),
+                         restart=dict(prior_boot='old', requests_before=6, calls_before=3, attempt_ids=['1','2','3']))
+        self.assertEqual(evaluate(restarted, 120, pin, restart=True), ('x',4))
+        with self.assertRaises(AssertionError):
+            evaluate(restarted, 120, pin)
+        with self.assertRaises(AssertionError):
+            evaluate(dict(restarted, delivered_offline=True), 120, pin, restart=True)
         duplicate = deepcopy(offline)
         duplicate['evidence']['calls'].append(duplicate['evidence']['calls'][-1])
         with self.assertRaises(AssertionError):

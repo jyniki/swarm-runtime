@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **远端验收入口变更**：真实模型混合、断线和审批前重启统一从 `stability_gate.py --execute` 启动。`dual_node.py` 和 `managed_live.py` 独立运行只做无推理检查。原直接执行参数已移除。单次诊断与完整批次分别留证，见[单次远端验收](docs/stability-gate.md#单次远端验收)。
+
 - **单端真实模型验收变更**：CLI、Studio、Orca、T3、Multica 和返工专项每次都先执行隔离网关正常对照和七项故障检查。失败时保留 `gateway/`，不会启动面向真实模型的 Demo 服务。通过后仍须核对程序、工具版本和本次报告。见[复验步骤](docs/model-chain.md#显式使用真实上游的隔离测试)。
 
 - **路由预检收紧**：两个目标组及其模型的推理档位不可重复、为空字符串或带首尾空白。发现 `invalid_levels` 即拒绝派工。公开诊断 Schema 同步校验探测顺序、工具清单、模型绑定和判定结果。见[预检诊断](docs/model-chain.md#预检诊断与冷启动复验)。
