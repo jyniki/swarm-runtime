@@ -10,7 +10,9 @@
 
 HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.completed`、完成状态、同一响应标识和非空文本。Worker 的 Chat Completions 须有响应标识，且 `stop` 对应有效文本，`tool_calls` 对应具名工具调用。正常工具轮次可继续；只有 `[DONE]`、空结果、截断、显式失败、模型或标识冲突都不能证明成功。单个 SSE 帧与普通 JSON 的上限均为 16 MiB。
 
-同一回合已有未确认或失败的请求时，中继拒绝重复生成（409），不重复计数。`quota_exhausted` 表示上游明确报告额度耗尽，`rate_limited` 表示限流；单独的 429、零用量或进程退出码不能区分二者。`response_truncated` 表示未收到可验证的终态，先核销原请求，不自动重放。`response_empty`、`response_incomplete`、`response_invalid`、`response_failed` 分别表示空输出、未完成、回执无效和明确失败。
+同一回合已有未确认或失败的请求时，中继拒绝重复生成（409），不重复计数。`quota_exhausted` 表示网关明确报告额度耗尽，`rate_limited` 表示明确限流。仅有 HTTP 429、通用 `rate_limit_error` 或额度与限流信号相互矛盾时记为 `limit_unspecified`，先核对账户额度和请求频率。诊断不依赖错误文案、零用量或进程退出码。
+
+`response_truncated` 表示未收到可验证的终态，先核销原请求，不自动重放。`response_empty`、`response_incomplete`、`response_invalid`、`response_failed` 分别表示空输出、未完成、回执无效和明确失败。
 
 工作台按快照 `blocking_attempt` 关联当前修订、当前代次的失败尝试；不从历史尝试推断阻塞原因。`result.routes[]` 的 `status` 为上游 HTTP 状态（0 表示未收到），`failure` 为失败分类，不提供原始请求或响应标识。`swarmctl evidence` 中对应字段为 `http_status` 和 `failure`。真实模型验收要求每次 HTTP 200、无失败分类，另核对模型、策略指纹、交付哈希与检查结果。
 
@@ -40,6 +42,12 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 ## 其他入口
 
 `python3 -B integrations/test_model_chain.py --orca` 实测项目授权、MCP、重投及交付，Bot 与聊天为合成身份。`python3 -B integrations/multica/lab.py /path/to/multica --goal` 通过专用 Multica 授权和临时原生 Profile 验证交付与重派。二者均使用同一隔离模型夹具。
+
+### 总控额度与限流对照
+
+在专用 Magpie 配置中用 `magpie provider openai` 核对 `errors pass`。仅在独立实例中，由该实例的管理员执行 `magpie provider set openai errors=pass`。这是提供商级设置，会影响同一实例中使用该提供商的其他客户端。Runtime 不写网关配置。收到请求前无法确认这一声明时，`controller_errors` 报 `controller_errors_unverified`，不生成策略指纹、不创建模型 Run。该设置不能证明网关一定保留上游错误码，也不能证明分类故障已被阻断。
+
+运行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`，分别在两个隔离的 Demo 中返回 `insufficient_quota` 和 `rate_limit_exceeded`。两次均使用 HTTP 429 与相同文案。只请求一次分类、一次规划生成，规划失败后不派工、不验证、不交付，才记录 `stopped_once=true`。网关保留了足以正确区分两种原因的结构化信号时，对应行才有 `cause_confirmed=true`。任何一行未确认都会返回非零退出码；两项单列，不抵扣下面七项检查。
 
 ### 正式模型验收前的故障检查
 
@@ -99,7 +107,7 @@ Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试
 
 `classifier_missing` 表示在 `magpie provider jevgo` 的已公开模型列表中无法唯一核实 `jevgo/jev-latest`。检查模型条目数与 `models N exposed` 是否一致，仅在说明文字中出现不算。`magpie group` 的模型行应只列一个固定模型，允许 CLI 的显示名称和标准判档说明；组名、路由、持续范围、强度和分类器均不允许附加策略或第二个值。无法解析的格式按绑定不匹配处理。该检查不证明提供商内部没有回退策略。
 
-`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时只返回 `catalog` 一项，不发起 CLI 查询；目录通过后，五项探测结果全部返回。任何一项失败都不生成策略指纹、不会降级派工。
+`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器、总控错误策略与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时只返回 `catalog` 一项，不发起 CLI 查询；目录通过后，六项探测结果全部返回。任何一项失败都不生成策略指纹、不会降级派工。
 
 `invalid_levels` 表示目标模型或组的 `reasoning_levels` 中存在重复项、空字符串或首尾空白。即使组与模型都列出同一组错误档位，也会拒绝。请修正目录声明，再运行 `swarmctl route-check`。档位顺序无关；缺少模型档位报 `missing_model_levels`，组和模型的档位集合不同报 `inconsistent_levels`。预检通过只说明配置一致，不能证明某次请求已成功分类。
 

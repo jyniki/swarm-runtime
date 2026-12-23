@@ -73,6 +73,8 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
+The controller requires `errors=pass` on the dedicated Magpie `openai` provider. Inspect it with `magpie provider openai`. Runtime rejects model tasks if the setting cannot be verified and never changes your provider. A generic HTTP 429 does not establish whether quota or rate limits were reached. See the [isolated comparison](docs/model-chain.md#总控额度与限流对照).
+
 **Known limitation:** `route-check` verifies configuration only. In [isolated fault tests](docs/model-chain.md#正式模型验收前的故障检查), Magpie continued generating after classifier failures. Requested effort does not prove effective effort. Live acceptance requires a fresh control and all seven fault checks to pass. Run the [local gateway check](docs/stability-gate.md#本机网关检查) with `--series gateway` without SSH or model quota. A successful demo does not clear the [distributed stability gate](docs/stability-gate.md).
 
 ## Choose one client

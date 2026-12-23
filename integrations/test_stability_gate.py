@@ -206,6 +206,21 @@ esac
         self.assertFalse(fault_passed('worker_down', dict(worker, upstream=worker['upstream'] + ['alternate'])))
         self.assertFalse(fault_passed('worker_down', dict(worker, attempts=worker['attempts'] + [('worker','failed')])))
 
+    def test_limit_check_separates_safe_stop_from_specific_diagnosis(self):
+        from test_model_chain import limit_result
+        for code, expected in [('insufficient_quota', 'quota_exhausted'), ('rate_limit_exceeded', 'rate_limited')]:
+            row = dict(fault=code, models='synthetic', state='blocked', verified=False, delivered=False,
+                       attempts=[['plan', 'failed']], injected=[code], upstream=['jev-latest', 'gpt-6.3-astra'],
+                       failed=['controller'], calls=[dict(kind='controller', http_status=429, failure=expected)])
+            self.assertEqual(limit_result(code, row), (True, True))
+            call = row['calls'][0]
+            for reason in ('limit_unspecified', 'gateway rejected', 'rate_limited' if code == 'insufficient_quota' else 'quota_exhausted'):
+                self.assertEqual(limit_result(code, dict(row, calls=[dict(call, failure=reason)])), (True, False))
+            for changes in [dict(state='ready'), dict(verified=True), dict(delivered=True), dict(injected=[]),
+                            dict(attempts=row['attempts'] + [['worker', 'failed']]), dict(calls=[call, call]),
+                            dict(upstream=row['upstream'] + ['gpt-6.3-astra']), dict(calls=[dict(call, http_status=503)])]:
+                self.assertEqual(limit_result(code, dict(row, **changes)), (False, False))
+
     def test_gateway_precedes_remote_and_live_calls(self):
         def synthetic(exe, *, fault):
             self.assertEqual(exe.name, 'swarmctl-darwin-arm64')

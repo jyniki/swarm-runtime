@@ -246,7 +246,7 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			return
 		}
 		if res.StatusCode != http.StatusOK {
-			row.Failure = rejectedFailure(res.Body)
+			row.Failure = rejectedFailure(res.StatusCode, res.Body)
 			publish()
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(res.StatusCode)

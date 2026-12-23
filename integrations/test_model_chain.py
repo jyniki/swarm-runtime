@@ -19,6 +19,7 @@ from interval_demo import VERIFY, verify_evidence
 
 GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
                   'controller_down', 'worker_down', 'gateway_down')
+LIMIT_FAILURES = {'insufficient_quota': 'quota_exhausted', 'rate_limit_exceeded': 'rate_limited'}
 
 WORK = {
     "intervals": """def normalize(data):
@@ -53,6 +54,13 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         )
         self.server.records.append(call)
         fault = getattr(self.server, 'fault', None)
+        if model == 'gpt-6.3-astra' and fault in LIMIT_FAILURES:
+            call['injected'] = fault
+            self.send_response(429)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'error': dict(message='fixture limit', code=fault, type=fault)}).encode())
+            return
         if model == 'jev-latest' and fault in ('worker_classifier_503', 'review_classifier_503'):
             if 'Review the actual integrated patch' in text:
                 phase, task = 'review', 'review'
@@ -355,10 +363,22 @@ def configure_gateway(cmd, root, upstream_port):
             "list=off",
             "models=" + model,
         )
+    mag('provider', 'set', 'openai', 'errors=pass')
     for group, model in MODELS.items():
         name = group.split("/")[1]
         mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
         mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
+
+
+def limit_result(code, row):
+    calls = row['calls']
+    stopped = (row['fault'] == code and row['models'] == 'synthetic' and row['state'] == 'blocked'
+               and row['verified'] is False and row['delivered'] is False
+               and [tuple(a) for a in row['attempts']] == [('plan', 'failed')]
+               and row['upstream'] == ['jev-latest', 'gpt-6.3-astra'] and row['injected'] == [code]
+               and row['failed'] == ['controller'] and len(calls) == 1
+               and calls[0]['kind'] == 'controller' and calls[0]['http_status'] == 429)
+    return stopped, stopped and calls[0].get('failure') == LIMIT_FAILURES[code]
 
 
 def fault_passed(fault, row):
@@ -535,6 +555,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
+    entry.add_argument('--limit-faults', action='store_true', help='Check controller quota and rate limits separately')
     entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
@@ -545,6 +566,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
+    if args.limit_faults:
+        passed = True
+        for code in LIMIT_FAILURES:
+            row = exercise(args.binary.resolve(strict=True), fault=code)
+            row['stopped_once'], row['cause_confirmed'] = limit_result(code, row)
+            print(json.dumps(row), flush=True)
+            passed &= row['cause_confirmed']
+        sys.exit(0 if passed else 1)
     if args.gateway_faults:
         passed = True
         for row in gateway_results(args.binary.resolve(strict=True)):

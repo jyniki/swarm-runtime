@@ -28,7 +28,12 @@ def install(root, env):
     shim.write_text("""#!/bin/sh
 case "$1" in
  --version) echo 'magpie synthetic';;
- provider) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
+ provider)
+  case "$2" in
+   openai) echo 'errors pass';;
+   jevgo) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
+   *) exit 3;;
+  esac;;
  agent) echo '{"model":"group/swarm-controller","files":[{"path":".codex/magpie-models.json","content":"{\\"models\\":[{\\"slug\\":\\"group/swarm-controller\\",\\"default_reasoning_level\\":\\"low\\"}]}"}]}';;
  group)
   case "$2" in

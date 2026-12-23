@@ -194,6 +194,7 @@ func TestGatewayJSON(t *testing.T) {
 		{`{"id":"a","choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "response_empty"},
 		{`{"id":"a","choices":[{"message":{"tool_calls":[{"function":{"name":"write"}}]},"finish_reason":"tool_calls"}]}`, ""},
 		{`{"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}`, "rate_limited"},
+		{`{"error":{"type":"rate_limit_error","code":null}}`, "limit_unspecified"},
 		{`{"id":"a","model":"unknown-model"}`, "unexpected upstream model"},
 	} {
 		row := Route{Kind: "worker", Failure: "response_truncated"}
@@ -205,12 +206,30 @@ func TestGatewayJSON(t *testing.T) {
 	}
 }
 
+func TestGatewayLimitEvidence(t *testing.T) {
+	for _, tc := range []struct{ raw, failure string }{
+		{`{"error":{"type":"rate_limit_error","code":null,"message":"insufficient_quota"}}`, "limit_unspecified"},
+		{`{"error":{"type":"rate_limit_error","code":"insufficient_quota"}}`, "quota_exhausted"},
+		{`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`, "rate_limited"},
+		{`{"error":{"type":"insufficient_quota","code":"rate_limit_exceeded"}}`, "limit_unspecified"},
+		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
+		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
+	} {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw)); got != tc.failure {
+			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
+		}
+	}
+}
+
 func TestGatewayRejection(t *testing.T) {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`)); got != "gateway rejected" {
+		t.Fatal(got)
+	}
 	for _, tc := range []struct{ code, failure string }{
-		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "gateway rejected"},
+		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(strings.NewReader(raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw)); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

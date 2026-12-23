@@ -34,6 +34,24 @@ func ValidateGateway(endpoint, controller, worker string) error {
 type Binding = adapter.Binding
 type Status = adapter.Status
 
+func PassesErrors(text string) bool {
+	found := false
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "errors" {
+			continue
+		}
+		if found || len(fields) < 2 || fields[1] != "pass" {
+			return false
+		}
+		if len(fields) > 2 && strings.Join(fields[2:], " ") != "sent to the agent as the vendor sent them, asked once" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 func ClassifierListed(text string) bool {
 	count, exposed := -1, 0
 	found := false

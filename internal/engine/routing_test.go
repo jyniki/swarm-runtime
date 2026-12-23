@@ -22,7 +22,12 @@ func simulatedGateway(t *testing.T, bin string) string {
 	must(t, os.WriteFile(filepath.Join(bin, "magpie"), []byte(`#!/bin/sh
 case "$1" in
  --version) echo 'magpie fixture';;
- provider) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
+ provider)
+  case "$2" in
+   openai) echo 'errors pass';;
+   jevgo) echo 'models 1 exposed of 0 from models.dev'; echo '   jevgo/jev-latest';;
+   *) exit 3;;
+  esac;;
  group)
   case "$2" in
    swarm-controller) model=openai/gpt-6.3-astra;;
@@ -161,6 +166,7 @@ func TestUnambiguousUsageOnly(t *testing.T) {
 func TestRouteAdmissionDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ fault, code string }{
 		{"extra member", "binding_mismatch"}, {"classifier in description", "classifier_missing"},
+		{"provider retries", "controller_errors_unverified"},
 		{"wrong", "binding_mismatch"}, {"missing", "missing_group"}, {"cli", "cli_failed"}, {"down", "http_503"}, {"invalid", "invalid_catalog"},
 		{"duplicate levels", "invalid_levels"}, {"empty level", "invalid_levels"}, {"padded level", "invalid_levels"},
 	} {
@@ -169,13 +175,15 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 			bin := t.TempDir()
 			c.Magpie = simulatedGateway(t, bin)
 			switch tc.fault {
-			case "extra member", "classifier in description":
+			case "extra member", "classifier in description", "provider retries":
 				path := filepath.Join(bin, "magpie")
 				raw, err := os.ReadFile(path)
 				must(t, err)
 				from, to := "models 1 %s", "models 1 %s openai/other"
 				if tc.fault == "classifier in description" {
 					from, to = "   jevgo/jev-latest", "   jevgo/other  jevgo/jev-latest"
+				} else if tc.fault == "provider retries" {
+					from, to = "errors pass", "errors magpie PRIVATE_OUTPUT"
 				}
 				must(t, os.WriteFile(path, []byte(strings.Replace(string(raw), from, to, 1)), 0700))
 			case "cli", "wrong":
@@ -244,20 +252,20 @@ func TestProbeIsolationAndDeadline(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	must(t, err)
 	// Require the worker probe to start before the provider can finish.
-	script := strings.Replace(string(raw), "provider) echo", `provider) while [ ! -e worker_started ]; do sleep 0.02; done; echo`, 1)
+	script := strings.Replace(string(raw), "jevgo) echo", `jevgo) while [ ! -e worker_started ]; do sleep 0.02; done; echo`, 1)
 	script = strings.Replace(script, "swarm-worker) model=", "swarm-worker) touch worker_started; model=", 1)
 	must(t, os.WriteFile(path, []byte(script), 0700))
 	status, checks, err := probeRoutes(t.Context(), c)
 	must(t, err)
-	if len(checks) != 5 || status.Fingerprint != base.Fingerprint {
+	if len(checks) != 6 || checks[3].Stage != "controller_errors" || status.Fingerprint != base.Fingerprint {
 		t.Fatal("diagnostics changed policy", status, checks)
 	}
-	script = strings.Replace(string(raw), "provider) echo", "provider) sleep 10; echo", 1)
+	script = strings.Replace(string(raw), "jevgo) echo", "jevgo) sleep 10; echo", 1)
 	must(t, os.WriteFile(path, []byte(script), 0700))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	status, checks, err = probeRoutes(ctx, c)
-	if err == nil || status.Fingerprint != "" || len(checks) != 5 || checks[2].Code != "timeout" || status.Worker.Status != "configured" || status.Controller.Status != "configured" {
+	if err == nil || status.Fingerprint != "" || len(checks) != 6 || checks[2].Code != "timeout" || status.Worker.Status != "configured" || status.Controller.Status != "configured" {
 		t.Fatal("bad partial timeout", status, checks, err)
 	}
 }

@@ -41,6 +41,17 @@ func TestClassifierMustBeAnExposedModel(t *testing.T) {
 	}
 }
 
+func TestControllerErrorPolicy(t *testing.T) {
+	for _, value := range []string{"", "errors magpie", "notes errors pass", "errors pass\nerrors pass", "errors pass\nerrors magpie", "errors pass extra"} {
+		if PassesErrors(value) {
+			t.Errorf("accepted unverified policy %q", value)
+		}
+	}
+	if !PassesErrors("  errors     pass  sent to the agent as the vendor sent them, asked once\n  models 1 exposed") {
+		t.Fatal("rejected Magpie controller error policy")
+	}
+}
+
 func TestPinnedGateway(t *testing.T) {
 	const local = "http://127.0.0.1:3425/v1"
 	if err := ValidateGateway(local, ControllerGroup, WorkerGroup); err != nil {

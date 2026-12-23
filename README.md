@@ -94,6 +94,8 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 新建受控实例
 
+总控的 `openai` 提供商必须显式声明 `errors=pass`。在专用 Magpie 实例中核对 `magpie provider openai`，避免网关在额度耗尽后重复请求。Runtime 只读检查，无法确认时拒绝模型任务。见[配置与额度对照](docs/model-chain.md#总控额度与限流对照)。
+
 只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。下面的 `sample` 与快速试用是两个不同样例。可用新建的独立 Git 仓库，只提交 [verify.py](docs/sample-output/verify.py) 作为基线，保留 `double.py`、`square.py` 供 Worker 创建。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和 Magpie，会消耗推理额度。
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
