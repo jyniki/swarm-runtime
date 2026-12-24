@@ -36,6 +36,14 @@ swarmctl version
 
 `BIN` defaults to `~/.local/bin`. The destination directory itself must not be a symlink. If any of the four names is taken, even by a dangling symlink, choose a fresh directory. Installation does not create an instance or start a service. `go install ./cmd/swarmctl` installs only `swarmctl`; use a separate `GOBIN` to avoid replacing an existing command. For local candidate archives, use the [matching runtime and demo packages](docs/release.md#在独立目录试运行).
 
+To uninstall, stop services using these commands, return to the same source revision and explicitly name the original directory:
+
+```sh
+make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
+```
+
+`make install` reserves `.swarm-install.json` beside the four commands. Uninstall removes only those commands and their matching receipt. It preserves the directory, other tools, instance state and delivery worktrees. Even for a default install, pass `BIN="$HOME/.local/bin"`. A missing receipt, a replaced command or a symlinked directory stops removal. Avoid concurrent edits. If the command reports `preserved files`, inspect the listed recovery directory. To reinstall, repeat the install command. This does not manage `go install`, extracted archives or older installations without a receipt.
+
 ## Architecture
 
 ![Independent clients connect to one Go coordinator with SQLite, worktrees and two model groups](docs/diagrams/rendered/swarm-architecture.en.svg)

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **源码卸载**：`make install` 新增同目录 `.swarm-install.json`，名称已占用时拒绝安装。`make uninstall BIN=原目录` 仅移除本次安装且仍匹配的四个入口和记录，保留其他文件与实例数据。无记录的安装不自动接管。
+
 - **工作台阻塞诊断**：`inspect`、授权快照、Orca 和 T3 返回本次阻塞尝试的 `model_failure`。Multica 通过原生错误事件报告原因，不写成功评论。合成模型链在阻塞时输出 `BLOCKED` 并以非零码退出。见[错误码和复验](docs/model-chain.md#工作台阻塞诊断)。
 
 - **Magpie 独立回放**：`benchmark.py --replay-only` 分别检查总控 Responses 和 Worker Chat Completions。缺少分类回执、判档无变化或分类失败后仍生成均返回非零。`--skip-replay` 只用于独立容量测试，不能与 `--replay-only` 同用。见[诊断说明](docs/model-chain.md#单独检查-magpie)。
