@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **工作台阻塞诊断**：`inspect`、授权快照、Orca 和 T3 返回本次阻塞尝试的 `model_failure`。Multica 通过原生错误事件报告原因，不写成功评论。合成模型链在阻塞时输出 `BLOCKED` 并以非零码退出。见[错误码和复验](docs/model-chain.md#工作台阻塞诊断)。
+
 - **Magpie 独立回放**：`benchmark.py --replay-only` 分别检查总控 Responses 和 Worker Chat Completions。缺少分类回执、判档无变化或分类失败后仍生成均返回非零。`--skip-replay` 只用于独立容量测试，不能与 `--replay-only` 同用。见[诊断说明](docs/model-chain.md#单独检查-magpie)。
 
 - **分类状态证据收紧**：HTTP 200 缺少 `X-Magpie-Classifier-Status` 时阻断本回合，原因 `classification_unverified`。拒绝响应保留额度、限流等原因。正常对照阻塞时保留脱敏的 `control.json`。

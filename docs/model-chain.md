@@ -47,6 +47,21 @@ python3 -B integrations/benchmark.py --replay-only
 
 两个故障样本分别观察到五次分类请求，随后仍向指定模型发出一次生成请求，客户端收到 HTTP 200。`passed=false`。此结果只对应所测的隔离实例与模拟上游；它不能用来判断个人额度或 Jev 对真实任务的判档质量。
 
+## 工作台阻塞诊断
+
+`swarmctl inspect RUN_ID` 和授权范围内的 Run 快照只在当前修订、当前执行代次的失败尝试与阻塞原因匹配时返回 `blocking_attempt`。同一任务已有更新的有效尝试时，不再引用旧失败。只有该尝试最后一条模型调用记录明确失败时才返回 `model_failure`。这些字段不创建尝试、不恢复任务，也不代表交付。
+
+| 原入口 | 在哪里核对 |
+|---|---|
+| T3 Code | 首次结果及原线程 `/status` 的 `state=blocked` 和 `model_failure=…`。 |
+| Orca Bot | 原聊天的 `goal_status`，返回 `verified=false` 和 `model_failure`，没有交付位置、检查或摘要。 |
+| Multica | 受控 Goal 的 Profile 发出 OpenCode `error` 事件，任务失败信息包含 `SWARM_BLOCKED model_failure=…`，不写成功评论。 |
+| Studio | 读取原提交回执及同一尝试的路由记录，展示对应的中文诊断。 |
+
+`classification_unverified` 先查网关回执支持，`classification_failed` 查分类器；`quota_exhausted` 待额度恢复，`rate_limited` 待限流解除，`limit_unspecified` 不推断是哪一种。`gateway_rejected` 和 `gateway_unavailable` 分别检查访问设置和连通性。`response_*` 先核对原请求，避免重发。无法归类的失败只返回 `unresolved`，不把原始错误或模型输出拼入错误码。未出现该字段时不要从历史调用猜测当前阻塞原因。
+
+合成验收命令在模型阻塞时输出 `status=BLOCKED` 的 JSON 并非零退出。工作台返回正确的诊断不计为模型交付成功。真实模型的交付标准保持不变。
+
 ## 复验
 
 在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.11+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。

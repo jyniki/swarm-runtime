@@ -138,7 +138,15 @@ func (en *Engine) api(token string) http.Handler {
 			return
 		}
 		r.Requests = countRequests(r.ID)
-		reply(w, 200, r)
+		view := struct {
+			runSnapshot
+			BlockingAttempt string `json:"blocking_attempt,omitempty"`
+			ModelFailure    string `json:"model_failure,omitempty"`
+		}{runSnapshot: r}
+		if a := r.blockingAttempt(); a != nil {
+			view.BlockingAttempt, view.ModelFailure = a.ID, a.modelFailure()
+		}
+		reply(w, 200, view)
 	})
 	m.HandleFunc("GET /v1/runs/{id}/artifacts", func(w http.ResponseWriter, q *http.Request) {
 		r, e := en.store.get(q.PathValue("id"))

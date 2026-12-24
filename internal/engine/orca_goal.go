@@ -238,6 +238,9 @@ func (o orcaGoal) tool(ctx context.Context, name string, args map[string]string)
 		return nil, errors.New("chat binding mismatch")
 	}
 	view := object{"id": r.ID, "state": r.State, "phase": r.Phase, "revision": r.Revision, "attempts": len(r.Attempts), "verified": r.Goal.Verified, "repairs": r.Goal.Repairs}
+	if code := r.blockingAttempt().modelFailure(); code != "" {
+		view["model_failure"] = code
+	}
 	if r.State == "ready" && r.Goal.Verified {
 		if !r.checksMatch(c) || r.validateAcceptance() != nil || verifyDelivery(ctx, &r) != nil {
 			return nil, errors.New("delivery changed; review required")

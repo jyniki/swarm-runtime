@@ -46,7 +46,7 @@ def host(t3, base, env, repo, tcp):
                 child.wait(timeout=5)
 
 
-def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
+def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化", allow_blocked=False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples/swarm-demo"))
     from t3_controls import connect, until
 
@@ -250,7 +250,6 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
                 for m in projection["messages"]
                 if m["role"] == "assistant" and m["threadId"] == tid
             )
-            assert first.count("attempt.started") >= 2
             (run,) = ctl("list")
             row = ctl("inspect", run["id"])
             assert row["request"]["source"] == "t3" and row["request"][
@@ -258,7 +257,14 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化"):
             ].startswith("t3fixture:")
             assert row["request"]["goal"] == goal
             reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
+            blocked = allow_blocked and row['state'] == 'blocked'
+            assert first.count('attempt.started') >= (1 if blocked else 2)
             for text in (first, reply):
+                if blocked:
+                    assert run['id'] in text and 'state=blocked' in text
+                    assert 'model_failure=' + row['model_failure'] in text.splitlines()
+                    assert 'delivery_hash=' not in text and 'worktree=' not in text
+                    continue
                 assert run["id"] in text and "state=ready" in text
                 assert "delivery_hash=" + row["goal"]["delivery_hash"] in text
                 assert "worktree=" + row["delivery"] in text

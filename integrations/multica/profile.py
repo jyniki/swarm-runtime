@@ -17,6 +17,16 @@ import sys
 import time
 
 
+def blocked_event(sid, run):
+    code = run.get('model_failure')
+    if code not in ('classification_unverified', 'classification_failed', 'gateway_rejected',
+                    'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
+                    'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
+        code = 'unresolved'
+    return dict(type='error', sessionID=sid, timestamp=int(time.time() * 1000),
+                error=dict(name='SwarmBlocked', data=dict(message='SWARM_BLOCKED model_failure=' + code)))
+
+
 def scoped_goal(cfg, approval, sid, check_binding, stopped):
     """Use the project-scoped protocol; never read api.token or execute host text."""
     grant = Path(cfg["runtime_grant"])
@@ -83,6 +93,8 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
             raise SystemExit("detached or binding changed")
         if run["state"] == "ready":
             break
+        if run["state"] == "blocked" and run.get("blocking_attempt") and run.get("model_failure"):
+            return dict(state="blocked", model_failure=run["model_failure"])
         if run["state"] not in ("running", "queued", "revising") or time.monotonic() >= deadline:
             raise SystemExit("goal incomplete; detached from runtime")
         time.sleep(.35)
@@ -347,6 +359,11 @@ def main():
         raise SystemExit("cancelled before submission")
     if approval:
         r = scoped_goal(cfg, approval, sid, check_binding, lambda: stopped)
+        if r["state"] == "blocked":
+            if check_binding().get("trigger_comment_id") or stopped:
+                raise SystemExit("task no longer eligible for diagnosis")
+            print(json.dumps(blocked_event(sid, r)), flush=True)
+            raise SystemExit(1)
         target = r["run_id"]
         receipt = (f"[swarm-goal:v2] run={target} revision={r['revision']} "
                    f"verified=true state=ready sha256={r['delivery_hash']} worktree={r['location']}")

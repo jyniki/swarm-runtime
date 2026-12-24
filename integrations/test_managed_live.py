@@ -119,6 +119,19 @@ class OfflineTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 orca.observe_delivery(inspect, "one")
 
+    def test_orca_rechecks_only_an_identified_synthetic_block(self):
+        row = dict(id='one', state='blocked', model_failure='rate_limited')
+        def inspect(*args):
+            return row
+        with self.assertRaises(RuntimeError):
+            orca.observe_delivery(inspect, 'one')
+        self.assertEqual(orca.observe_delivery(inspect, 'one', allow_blocked=True), row)
+        with self.assertRaises(RuntimeError):
+            orca.observe_delivery(inspect, 'other', allow_blocked=True)
+        del row['model_failure']
+        with self.assertRaises(RuntimeError):
+            orca.observe_delivery(inspect, 'one', allow_blocked=True)
+
     def test_generated_harness_watchdog(self):
         # Run the actual script sent to the transient service with a fake Runtime.
         argv = ["managed_live.py", "--host", "demo", "--release", "abcdef1",

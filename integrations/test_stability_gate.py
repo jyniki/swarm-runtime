@@ -137,8 +137,9 @@ class GateTests(unittest.TestCase):
 
     def test_blocked_control_records_failure_without_running_faults_or_live(self):
         import test_model_chain as chain
-        run = dict(id='run', state='blocked', reason='PRIVATE', attempts=[dict(kind='plan', status='failed')])
-        evidence = dict(run_id='run', state='blocked', calls=[dict(kind='controller', http_status=200,
+        run = dict(id='run', state='blocked', reason='PRIVATE', revision=2, model_failure='classification_unverified',
+                   blocking_attempt='a', attempts=[dict(kind='plan', status='failed', id='a')])
+        evidence = dict(run_id='run', state='blocked', calls=[dict(kind='controller', http_status=200, revision=2, attempt_index=1,
                                     failure='classification_unverified', request='PRIVATE')])
         def ctl(op, *args):
             return {'inspect': run, 'evidence': evidence}[op]
@@ -160,6 +161,12 @@ class GateTests(unittest.TestCase):
             self.assertNotIn('PRIVATE', data)
             self.assertEqual(json.loads(data)['status'], 'BLOCKED')
             self.assertEqual(json.loads(data)['failure'], 'classification_unverified')
+        evidence['calls'].append(dict(revision=1, failure='quota_exhausted'))
+        evidence['calls'].append(dict(revision=2, attempt_index=2, failure='quota_exhausted'))
+        self.assertEqual(exercise(None, control=True)['failure'], 'classification_unverified')
+        for bad in ('quota_exhausted', None, 'PRIVATE'):
+            run['model_failure'] = bad
+            self.assertEqual(exercise(None, control=True)['failure'], 'unresolved')
 
     def test_gateway_control_must_match_before_faults(self):
         for change in [dict(gateway='other'), dict(models='live'), dict(run=''), dict(turns=3),

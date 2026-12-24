@@ -11,6 +11,37 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
+func (r *Run) blockingAttempt() *Attempt {
+	if r.State == "blocked" {
+		for _, a := range r.Attempts {
+			if a.Status == "failed" && a.Epoch == r.Epoch && a.Revision == r.Revision && r.Reason == a.Task+": "+a.Error && r.latest(a.Task) == a {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Attempt) modelFailure() string {
+	if a == nil || len(a.Result.Routes) == 0 {
+		return ""
+	}
+	failure := a.Result.Routes[len(a.Result.Routes)-1].Failure
+	switch failure {
+	case "", "classification_unverified", "quota_exhausted", "rate_limited", "limit_unspecified",
+		"response_truncated", "response_invalid", "response_incomplete", "response_failed", "response_empty":
+		return failure
+	case "classification failed":
+		return "classification_failed"
+	case "gateway rejected":
+		return "gateway_rejected"
+	case "gateway unavailable":
+		return "gateway_unavailable"
+	default:
+		return "unresolved"
+	}
+}
+
 func scopedSnapshot(s *Grant, snap runSnapshot) object {
 	r := snap.Run
 	attempts := []object{}
@@ -28,12 +59,10 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 		attempts = append(attempts, object{"id": a.ID, "task": a.Task, "failure_class": a.FailureClass, "reused_from": a.ReusedFrom, "kind": a.Kind, "node": a.Node, "status": a.Status, "revision": a.Revision, "epoch": a.Epoch, "started": a.Started, "ended": a.Ended, "result": result})
 	}
 	view := object{"id": r.ID, "request": object{"goal": r.Request.Goal, "project": r.Request.Project, "base": r.Request.Base, "source": r.Request.Source, "mode": r.Request.Mode, "acceptance": r.Request.Acceptance, "commander": r.Request.Commander, "policy": r.Request.Policy}, "state": r.State, "phase": r.Phase, "reason": trim(r.Reason, 400), "summary": trim(r.Summary, 4000), "created": r.Created, "updated": r.Updated, "epoch": r.Epoch, "revision": r.Revision, "tasks": r.Tasks, "attempts": attempts, "inference_requests": max(r.Requests, countRequests(r.ID)), "event_cursor": snap.EventCursor, "goal": r.Goal, "allowed_actions": s.actions(r)}
-	if r.State == "blocked" {
-		for _, a := range r.Attempts {
-			if a.Status == "failed" && a.Epoch == r.Epoch && a.Revision == r.Revision && r.Reason == a.Task+": "+a.Error && r.latest(a.Task) == a {
-				view["blocking_attempt"] = a.ID
-				break
-			}
+	if a := r.blockingAttempt(); a != nil {
+		view["blocking_attempt"] = a.ID
+		if code := a.modelFailure(); code != "" {
+			view["model_failure"] = code
 		}
 	}
 	return view

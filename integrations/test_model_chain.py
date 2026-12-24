@@ -271,10 +271,15 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     if run['state'] == 'blocked':
         evidence = ctl('evidence', rid)
         assert evidence['run_id'] == run['id'] == rid and evidence['state'] == 'blocked'
-        failures = {row.get('failure') for row in evidence['calls'] if row.get('failure')}
         known = {'classification_unverified', 'classification failed', 'gateway rejected',
-                 'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified'}
-        failure = next(iter(failures)) if len(failures) == 1 and failures <= known else 'unresolved'
+                 'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
+                 'response_truncated', 'response_invalid', 'response_empty', 'response_incomplete', 'response_failed'}
+        indices = [i for i, a in enumerate(run['attempts'], 1)
+                   if a['status'] == 'failed' and a['id'] == run.get('blocking_attempt')]
+        routes = [row for row in evidence['calls'] if row['revision'] == run['revision']
+                  and indices == [row.get('attempt_index')]]
+        raw = routes[-1].get('failure') if routes else None
+        failure = raw.replace(' ', '_') if raw in known and raw.replace(' ', '_') == run.get('model_failure') else 'unresolved'
         return dict(status='BLOCKED', models='synthetic', entry=entry, run=rid,
                     gateway=check['routing']['magpie_cli_version'], failure=failure,
                     workers=sum(a['kind'] == 'worker' for a in run['attempts']),
@@ -521,12 +526,12 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                     elif orca:
                         from model_chain_orca import submit_orca
                         entry = "Orca MCP (simulated identity)"
-                        rid = submit_orca(exe, ctl, env, root)
+                        rid = submit_orca(exe, ctl, env, root, allow_blocked=True)
                     elif t3:
                         from model_chain_t3 import submit_t3
 
                         entry = "T3 ACP"
-                        rid = submit_t3(exe, ctl, env, root)
+                        rid = submit_t3(exe, ctl, env, root, allow_blocked=True)
                     else:
                         entry = "Studio bridge" if studio_dir else "CLI"
                         rid = submit(ctl, env, root, studio_dir)
@@ -538,9 +543,9 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                         result = verify(ctl, cmd, root, rid, check, entry, server.records)
                         if control:
                             return result
-                        print(json.dumps(result))
+                        print(json.dumps(result), flush=True)
                         if result['status'] != 'PASS':
-                            raise RuntimeError('model chain blocked: ' + result['failure'])
+                            raise SystemExit(1)
         finally:
             server.cancel_gate.set()
             server.shutdown()

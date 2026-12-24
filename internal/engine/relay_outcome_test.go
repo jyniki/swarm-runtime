@@ -62,6 +62,37 @@ func TestScopedBlockingAttempt(t *testing.T) {
 	}
 }
 
+func TestNativeModelFailureBoundToCurrentAttempt(t *testing.T) {
+	a := &Attempt{ID: "plan", Task: "@plan", Epoch: 2, Revision: 3, Status: "failed", Error: "PRIVATE"}
+	r := &Run{ID: uid(), State: "blocked", Epoch: 2, Revision: 3, Reason: "@plan: PRIVATE", Attempts: []*Attempt{a}}
+	check := func(want string) {
+		t.Helper()
+		view := scopedSnapshot(&Grant{Client: "multica"}, runSnapshot{Run: r})
+		got, present := view["model_failure"].(string)
+		if got != want || present != (want != "") {
+			t.Fatalf("model_failure = %q, want %q", got, want)
+		}
+	}
+	check("")
+	for _, code := range []string{"classification_unverified", "quota_exhausted", "rate_limited", "limit_unspecified", "response_truncated"} {
+		a.Result.Routes = []Route{{Failure: "gateway rejected"}, {Failure: code}}
+		check(code)
+	}
+	a.Result.Routes = append(a.Result.Routes, Route{Failure: "PRIVATE"})
+	check("unresolved")
+	a.Result.Routes = append(a.Result.Routes, Route{Status: 200})
+	check("")
+	a.Result.Routes = []Route{{Failure: "quota_exhausted"}}
+	r.State = "ready"
+	check("")
+	r.State = "blocked"
+	r.Revision++
+	check("")
+	r.Revision--
+	r.Attempts = append(r.Attempts, &Attempt{ID: "new", Task: a.Task, Revision: 3, Epoch: 2, Status: "done"})
+	check("")
+}
+
 func TestScopedRoutesOmitGatewayIdentifiers(t *testing.T) {
 	r := &Run{Attempts: []*Attempt{{Result: Result{Routes: []Route{{Request: "PRIVATE-request", Response: "PRIVATE-response", Failure: "quota_exhausted"}}}}}}
 	body := string(jsonBytes(scopedSnapshot(&Grant{Client: "studio"}, runSnapshot{Run: r})))

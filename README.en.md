@@ -79,6 +79,8 @@ Check `magpie provider fallback <id>` for `openai`, `deepseek` and `jevgo` witho
 
 **Check your gateway before submitting a model task.** `route-check` verifies configuration only. Run `python3 -B integrations/benchmark.py --replay-only` from the source root with Python and Magpie. It uses temporary settings and loopback providers, with no model account or SSH. It tests both the controller's Responses endpoint and the worker's Chat Completions endpoint. See the [observations and error codes](docs/model-chain.md#单独检查-magpie).
 
+For a blocked model call, check `model_failure` in `swarmctl inspect RUN_ID` or in the originating T3, Orca or Multica session. `classification_unverified` means the classifier receipt is missing. `quota_exhausted` requires restored quota; `rate_limited` means wait for the rate limit to clear. Check the existing Run before retrying.
+
 Magpie `0.1.7325` varied outgoing effort but omitted `X-Magpie-Classifier-Status` on both routes and generated after classifier failures. Runtime stops with `classification_unverified`, so model delivery remains blocked on this build. Outgoing effort does not prove effective effort. Live acceptance requires a fresh [gateway check](docs/stability-gate.md#本机网关检查), including a normal control, [all seven fault checks](docs/model-chain.md#正式模型验收前的故障检查) and two distinct HTTP 429 tests. Each quota or rate limit must stop after one controller request and report the correct cause.
 
 ## Choose one client
