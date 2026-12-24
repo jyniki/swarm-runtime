@@ -68,7 +68,7 @@ jobs:
       - name: Hybrid gate, offline windows and accelerated soak (no SSH or inference)
         run: |
           python3 -B integrations/test_stability_gate.py
-          python3 -B integrations/test_classifier_replay.py
+          python3 -B integrations/test_native_routes.py bin/swarmctl
           python3 -B integrations/test_managed_live.py
           python3 -B integrations/test_managed_soak.py bin/swarmctl
       - name: CLI, MCP, event stream and restart

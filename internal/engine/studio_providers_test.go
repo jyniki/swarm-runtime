@@ -1,0 +1,100 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
+)
+
+func TestStudioSetupProviderPreview(t *testing.T) {
+	_, repo := fixture(t)
+	dir := filepath.Dir(repo)
+	t.Setenv("SWARM_HOME", filepath.Join(dir, "studio"))
+	t.Setenv("SWARM_ADDR", "127.0.0.1:0")
+	t.Setenv("SWARM_CONTROLLER_KEY", "PRIVATE_SECRET")
+	args := []string{"--name", "demo", "--project", repo}
+	file := filepath.Join(dir, "PRIVATE_FILE.json")
+	endpoints := adapter.Endpoints{Controller: "https://primary.example.org/v1", Worker: "http://127.0.0.1:7123/v1", Classifier: "https://classify.example.org/v1"}
+	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
+	preview := func(flags ...string) object {
+		t.Helper()
+		var b bytes.Buffer
+		must(t, studioSetupOutput(t.Context(), append(args, flags...), &b))
+		if strings.Contains(b.String(), "PRIVATE_") {
+			t.Fatal("preview disclosed private data")
+		}
+		var out object
+		must(t, json.Unmarshal(b.Bytes(), &out))
+		return out
+	}
+	bare := preview()
+	if _, ok := bare["providers"]; ok {
+		t.Fatal("unconfigured preview included providers")
+	}
+	fromFile := preview("--providers", file)
+	manual := preview("--controller-url", endpoints.Controller, "--worker-url", endpoints.Worker, "--classifier-url", endpoints.Classifier)
+	var got adapter.Endpoints
+	must(t, decode(jsonBytes(fromFile["providers"]), &got))
+	pin, ok := fromFile["fingerprint"].(string)
+	if !ok || pin == "" || pin == bare["fingerprint"] || got != endpoints || !bytes.Equal(jsonBytes(fromFile), jsonBytes(manual)) {
+		t.Fatal("preview did not bind exactly the reviewed endpoints")
+	}
+	endpoints.Worker = "https://changed.example.org/v1"
+	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := studioSetup(ctx, append(args, "--providers", file, "--confirm", pin)); err == nil || !strings.Contains(err.Error(), "review a new preview") {
+		t.Fatal("accepted changed file or failed to request review", err)
+	}
+	if _, err := os.Lstat(home()); !os.IsNotExist(err) {
+		t.Fatal("preview or failed confirmation initialized a home")
+	}
+}
+
+func TestStudioSetupRejectsUnsafeProviders(t *testing.T) {
+	_, repo := fixture(t)
+	dir := filepath.Dir(repo)
+	t.Setenv("SWARM_HOME", filepath.Join(dir, "studio"))
+	t.Setenv("SWARM_ADDR", "127.0.0.1:0")
+	file := filepath.Join(dir, "PRIVATE_PROVIDERS.json")
+	nested := filepath.Join(repo, "providers.json")
+	link := filepath.Join(dir, "link.json")
+	const u = "https://example.org/v1"
+	valid := jsonBytes(adapter.Endpoints{Controller: u, Worker: u, Classifier: u})
+	for _, path := range []string{file, nested} {
+		must(t, os.WriteFile(path, valid, 0600))
+	}
+	must(t, os.Symlink(nested, link))
+	reject := func(flags ...string) {
+		t.Helper()
+		var b bytes.Buffer
+		err := studioSetupOutput(t.Context(), append([]string{"--name", "demo", "--project", repo}, flags...), &b)
+		if err == nil || strings.Contains(err.Error(), "PRIVATE_") || b.Len() != 0 {
+			t.Fatal("accepted invalid input or disclosed private data")
+		}
+		if _, e := os.Lstat(home()); !os.IsNotExist(e) {
+			t.Fatal("invalid setup created home")
+		}
+	}
+	for _, path := range []string{"", "relative.json", dir, nested, link, filepath.Join(dir, "PRIVATE_MISSING")} {
+		reject("--providers", path)
+	}
+	reject("--providers", file, "--providers", file)
+	reject("--controller-url", u, "--worker-url", u)
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u, "--providers", file)
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u, "--worker-url", u)
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", "")
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", "https://PRIVATE_USER:PRIVATE_PASSWORD@example.org/v1")
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u+"?token=PRIVATE_SECRET")
+	for _, bad := range []string{`{}`, string(valid) + `{}`, strings.Replace(string(valid), `{`, `{"api_key":"PRIVATE_KEY",`, 1), strings.Replace(string(valid), `{`, `{"worker":"https://example.org/v1",`, 1), strings.Replace(string(valid), u, "", 1), strings.Replace(string(valid), u, "http://example.org/v1", 1), string(valid) + strings.Repeat(" ", 1<<20)} {
+		must(t, os.WriteFile(file, []byte(bad), 0600))
+		reject("--providers", file)
+	}
+}

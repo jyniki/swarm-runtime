@@ -4,9 +4,9 @@
 
 简体中文 · [English](README.en.md) · [架构](#架构) · [接入工作台](#新建受控实例) · [验收范围](docs/release-4.md) · [路线图](ROADMAP.md)
 
-给出目标、允许修改的文件和验收检查，拿回一个带暂存变更、检查结果和补丁摘要的 Git Worktree。Runtime 是独立的 Go 服务与 CLI，默认 L3 + Strict。Codex 规划，Jcode 并行，Magpie 按任务逐轮选择推理强度。人工验收、合并和发布是独立操作。
+给出目标、允许修改的文件和验收检查，拿回一个带暂存变更、检查结果和补丁摘要的 Git Worktree。Runtime 是独立的 Go 服务与 CLI，默认 L3 + Strict。Codex 规划，Jcode 并行，Runtime 调用分类器 按任务逐轮选择推理强度。人工验收、合并和发布是独立操作。
 
-**当前可试用范围**：下面的 Demo 不需要模型账号。真实模型交付依赖 Magpie 的分类回执；实测 `0.1.7325` 未通过[独立回放](docs/model-chain.md#单独检查-magpie)。
+**当前范围**：下面的 Demo 无需模型账号。原生路由支持本机模拟回放；真实交付另需验证供应商的模型、协议和可用额度。
 
 ## 五分钟试用
 
@@ -35,7 +35,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 |目标驱动执行|Project → Goal → Run → Revision → Task → Attempt|每个目标有明确范围、基线、权限和终点|
 |Codex 总控|调查、规划、集成、评审和重规划|一个 Run 只有一个有效总控|
 |Jcode 并行|按文件和任务范围并行开发、测试和修复|独立 Worktree 隔离，结果带回执|
-|Magpie 路由|固定总控/Worker 模型组，Jev 按当前轮次选择推理强度|请求档位、建议档位、出口和生效档位分开记录|
+|原生路由|固定总控/Worker 模型组，Jev 按当前轮次选择推理强度|请求档位、建议档位、出口和生效档位分开记录|
 |自主修复|集成失败、检查失败或评审拒绝时有限重规划|普通失败不会直接丢失整个 Run，预算或无进展时停止|
 |证据交付|检查结果、交付哈希、回执、事件和审查意见绑定到目标修订|可以复核“改了什么、为什么完成、依据是什么”|
 |恢复与幂等|断线、重启、响应丢失和重复键按原操作核销|不因重连自动重复派工或重复收费|
@@ -63,7 +63,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 - **执行核心**：Go 单协调器和 SQLite。目标、任务、尝试、事件、回执和证据在同一状态域中持久化。
 - **隔离方式**：先用 Git Worktree 建立可靠基线，LayerFS 只在通过独立验收后作为并行隔离层，最终仍回到 Git Worktree 集成交付。
-- **模型分工**：Codex 负责规划、集成和评审，Jcode 负责并行文件任务。Magpie 只负责固定模型组和每轮推理强度，不按意图换模，不跨模型静默回退。
+- **模型分工**：Codex 负责规划、集成和评审，Jcode 负责并行文件任务。Runtime 管理固定模型组和每轮推理强度，不按意图换模，不跨模型静默回退。
 - **授权模型**：项目、真实根、来源、基线、客户端类型和动作权限共同决定可见范围。只读、控制、侧问和交付权限分开授予。
 - **恢复模型**：事件游标、原操作回执、尝试租约和策略指纹用于断线、重启、迟到回执和重复请求核销。
 - **协议边界**：HTTP/SSE 面向 Studio 和脚本，ACP 面向 T3，MCP 面向 Orca，Multica 使用独立 Profile。所有入口最终调用同一 Runtime Engine。
@@ -113,17 +113,29 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 新建受控实例
 
-`openai`、`deepseek`、`jevgo` 三个提供商都不能设置备用模型。用 `magpie provider fallback <提供商>` 逐一核对，不追加目标模型。总控的 `openai` 提供商必须显式声明 `errors=pass`。在专用 Magpie 实例中核对 `magpie provider openai`，避免网关在额度耗尽后重复请求。Runtime 只读检查，无法确认时拒绝模型任务。见[配置与额度对照](docs/model-chain.md#总控额度与限流对照)。
+原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。把示例地址替换为实际支持相应模型的服务地址。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
+
+```json
+{
+  "providers": {
+    "controller": "https://controller.example/v1",
+    "worker": "https://worker.example/v1",
+    "classifier": "https://classifier.example/v1"
+  }
+}
+```
 
 下面的 `sample` 与快速试用是两个不同样例。先在独立 Git 仓库的根目录提交 [verify.py](docs/sample-output/verify.py)，保留 `double.py`、`square.py` 供 Worker 创建。为 `SWARM_HOME` 选择仓库外的新目录或空目录，跨版数据不转换、不覆盖。多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`，同一实例的各进程使用相同的值。
 
 ```sh
 swarmctl init --project /absolute/path/to/demo --name sample
 swarmctl project resolve sample
+# 此时配置上面的 providers、服务密钥及下方项目检查
+swarmctl doctor
 swarmctl route-check
 ```
 
-`init --project` 和 `project add` 在写入前核对项目名、Git 根目录、当前提交和实例位置。项目校验被拒时可以直接纠正后重试。已有实例用 `swarmctl project add sample /absolute/path/to/demo`，不要重新初始化。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和 Magpie，会消耗推理额度。
+`init --project` 和 `project add` 在写入前核对项目名、Git 根目录、当前提交和实例位置。项目校验被拒时可以直接纠正后重试。已有实例用 `swarmctl project add sample /absolute/path/to/demo`，不要重新初始化。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和三个模型端点，会消耗推理额度。
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
 - Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/4` 服务，不依赖其他工作台。
@@ -154,16 +166,11 @@ swarmctl route-check
 
 ## 验证和发布
 
-**先检查网关，再提交模型任务。** `route-check` 只核对配置。安装后可在任意目录执行 `swarmctl gateway-check`，无需初始化实例。它运行隔离回放，不会为正在运行的服务签发派工许可。解压平台包后执行 `python3 -I -B gateway_check.py`；在源码根目录则执行 `python3 -I -B integrations/gateway_check.py`。仅需 Python 3.11+ 和 Magpie。两组共 24 例：每组四档正常分类，以及普通、流式请求下的 503、空值、无效文本和越界值。失败时先停止派工，详见[回放结果与诊断](docs/model-chain.md#单独检查-magpie)。
+`swarmctl route-check` 只检查端点和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 16 个模拟场景。
 
-运行 `swarmctl gateway-check --configured` 会阻止该实例发起新的模型请求，包括已有会话的下一次请求。检查失败、中断或服务重启后拦截仍然有效。请修复网关，再用同一实例重跑此命令。只有完整回放通过且服务身份保持一致才能解除拦截。只想观察时，使用不带参数的 `swarmctl gateway-check`。
-
-任务已停止时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。缺少判档回执、额度耗尽和临时限流需要分别处理。T3、Orca 和 Multica 也会在原入口返回[本次模型阻塞原因](docs/model-chain.md#工作台阻塞诊断)，无需向另一个工作台重新提交。
-
-实测 Magpie `0.1.7365` 能改变出口档位，但两个组均未返回成功的 `X-Magpie-Classifier-Status`，分类失败后仍会生成。Runtime 因 `classification_unverified` 停止，当前不能完成模型交付。正式验收另需通过[本机网关检查](docs/stability-gate.md#本机网关检查)，包括正常对照、[24 例分类回放](docs/model-chain.md#单独检查-magpie)、[七种故障](docs/model-chain.md#正式模型验收前的故障检查)和[两种 429](docs/model-chain.md#总控额度与限流对照)。真实生效档位未知时保持未知。
-
-[目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
+任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`classification_failed` 表示分类失败、未发起生成；`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。
+[目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
 
 [安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口实测范围](docs/release-4.md) · [T3 会话恢复](docs/acp.md)
 
-[Magpie 双组与模拟上游](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 只接收当前提交和未使用目录。只有单独验收真实模型时才运行 `python3 -B integrations/live.py --execute --output /new/dir`，该命令先执行隔离网关检查，全部通过后才会使用已配置的真实模型资源。策略优化留给稳定后的 [SW-017](docs/evolution.md)。
+[原生路由](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 要求使用干净提交和新目录。

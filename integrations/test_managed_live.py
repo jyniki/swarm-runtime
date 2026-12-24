@@ -1,6 +1,9 @@
 """Exercise the offline gate with simulated clocks; no SSH, systemd or inference."""
 
 import ast
+import json
+import fixture
+import os
 from copy import deepcopy
 from contextlib import contextmanager, redirect_stdout
 import hashlib
@@ -20,6 +23,28 @@ SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_provider_keys_stay_on_their_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            path = home/'.config/swarm/providers.json'
+            path.parent.mkdir(parents=True)
+            providers = dict.fromkeys(('worker', 'controller', 'classifier'), 'https://example.invalid/v1')
+            keys = {f'SWARM_{role.upper()}_KEY': 'PRIVATE_SENTINEL' for role in providers}
+            path.write_text(json.dumps(providers))
+            with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
+                with self.assertRaises(ValueError):
+                    fixture.demo_providers(home)
+                os.environ.update(keys)
+                endpoints, local = fixture.demo_providers(home)
+                self.assertEqual(providers, endpoints)
+                self.assertEqual(keys, local)
+                for env in (fixture.git_env(live=True), fixture.without_provider_keys()):
+                    self.assertFalse(set(keys) & set(env))
+                self.assertNotIn('PRIVATE_SENTINEL', path.read_text())
+                path.write_text(json.dumps(dict(providers, keys={})))
+                with self.assertRaises(ValueError):
+                    fixture.demo_providers(home)
+
     def test_restart_does_not_count_as_uninterrupted_delivery(self):
         first = dict(run='r', instance='i', ready_ns=SECOND)
         row = dict(run='r', runtime=dict(instance='i', coordinator=dict(boot_id='second')),

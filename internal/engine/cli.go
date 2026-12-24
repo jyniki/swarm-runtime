@@ -28,11 +28,11 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--confirm FINGERPRINT]
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL] [--confirm FINGERPRINT]
   swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
-  swarmctl doctor | route-check | gateway-check [--configured] | nodes | serve | health | version
+  swarmctl doctor | route-check | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
@@ -183,9 +183,9 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	}
 	data["home"], data["adapters"] = home(), c.bindings()
 	data["controller_group"], data["worker_group"] = c.ControllerGroup, c.WorkerGroup
-	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
+	required := map[string]bool{"git": true, "codex": true, "jcode": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
 	checks := []map[string]any{}
-	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"}
+	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "ssh", "orca", "t3", "multica"}
 	var missing []string
 	for _, bin := range allBinaries {
 		path, err := exec.LookPath(bin)
@@ -210,7 +210,7 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	data["checks"] = checks
 	if err != nil {
 		data["route_error"] = err.Error()
-		return fail(protocol.CodeUnavailable, "Magpie dual-group preflight failed: "+err.Error())
+		return fail(protocol.CodeUnavailable, "Native provider configuration failed: "+err.Error())
 	}
 	if op == "doctor" && len(missing) > 0 {
 		return fail(protocol.CodeUnavailable, "required tools unavailable: "+strings.Join(missing, ", "))
@@ -288,9 +288,7 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "mcp" {
 		return mcp(ctx)
 	}
-	if op == "gateway-check" {
-		return gatewayCheckCLI(ctx, args)
-	}
+
 	if one(op, "doctor", "route-check") {
 		return diagnosticCLI(ctx, op)
 	}

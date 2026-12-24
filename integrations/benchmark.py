@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Jcode execution and Magpie replay. Never uses the operator's model endpoint."""
+"""Offline Jcode execution and native replay. Never uses the operator's model endpoint."""
 import argparse
 import route_fixture
 import collections
@@ -17,13 +17,16 @@ import subprocess
 import tempfile
 import threading
 import time
-from gateway_check import Loopback, Provider, command, env_for, replay, service
+from route_fixture import Loopback, Provider, command, env_for, replay, service
 
 
 class Fixture(Provider):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path!='/v1/chat/completions' or body['model'] != 'group/swarm-worker':
+        if body.get('model') == 'jev-latest' and self.path == '/v1/chat/completions':
+            self.reply(dict(model='jev-latest', choices=[dict(message=dict(role='assistant', content='2'))]))
+            return
+        if self.path!='/v1/chat/completions' or body['model'] != 'deepseek-flash':
             self.send_error(400);return
         texts=str(body['messages'])
         ids=set(re.findall(r'WORKER_(\d+)_ONLY',texts))
@@ -43,13 +46,12 @@ class Fixture(Provider):
                 self.server.errors.append('unexpected tool loop');self.send_error(400);return
             if {t['function']['name'] for t in body['tools']}!={'write'}:
                 self.server.errors.append('tool allowlist mismatch');self.send_error(400);return
-            if body.get('reasoning_effort') not in ('low','medium','high','xhigh'):
+            if body.get('reasoning_effort') != 'high':
                 self.server.errors.append('wrong effort');self.send_error(400);return
             time.sleep(.12)
             args=json.dumps(dict(file_path=key,content=f'{n}:synthetic\n',intent='Add demo marker'))
             delta={'role':'assistant','content':f'done-{n}'} if done else {'role':'assistant','tool_calls':[{'index':0,'id':f'call_{n}','type':'function','function':{'name':'write','arguments':args}}]}
             self.send_response(200)
-            self.send_header('X-Magpie-Classifier-Status', 'ok')
             self.send_header('Content-Type','text/event-stream')
             self.end_headers()
             for d,reason in [(delta,None),({},'stop' if done else 'tool_calls')]:
@@ -162,9 +164,8 @@ def load(exe,mode,workspace,size):
                 env['PATH']=str(Path(layer).resolve().parent)+os.pathsep+env['PATH']
         cmd('git','init','-q');(repo/'seed').write_text('offline fixture\n');cmd('git','add','seed')
         cmd('git','-c','core.hooksPath=/dev/null','-c','commit.gpgsign=false','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','demo')
-        route_fixture.install(root,env)
         cmd(exe,'init','--project',repo)
-        cf=root/'state/config.json';cfg=json.loads(cf.read_text());cfg.update(workspace=workspace,parallel=size,write_slots=size,worktrees=str(root/'trees'),magpie=upstream.url,jcode_tools='write',timeout_seconds=90,max_run_seconds=120,max_inference_requests=size*4)
+        cf=root/'state/config.json';cfg=json.loads(cf.read_text());cfg.update(workspace=workspace,parallel=size,write_slots=size,worktrees=str(root/'trees'),providers=route_fixture.endpoints(upstream.url),jcode_tools='write',timeout_seconds=90,max_run_seconds=120,max_inference_requests=size*4)
         cf.write_text(json.dumps(cfg));tasks=[dict(id=f'w{i}',write=[f'out-{i}.txt'],goal=f'WORKER_{i}_ONLY') for i in range(size)]
         with service([exe,'serve'],env,root,env['SWARM_ADDR']) as proc:
             base = disk_bytes(root)
@@ -264,7 +265,7 @@ def main():
     p.add_argument('--workspaces',nargs='+',choices=['git','layerfs'],default=['git'])
     p.add_argument('--sizes',type=int,nargs='+',choices=[2,4,8,16,32],default=[2,4]);p.add_argument('--rounds',type=int,choices=range(1,11),default=3)
     flags = p.add_mutually_exclusive_group()
-    flags.add_argument('--replay-only', action='store_true', help='Test both isolated Magpie routes, including classifier outages')
+    flags.add_argument('--replay-only', action='store_true', help='Test both isolated native routes, including classifier outages')
     flags.add_argument('--skip-replay', action='store_true', help='Only measure local Jcode capacity')
     p.add_argument('--stop-on-plateau', action='store_true', help='Stop a backend/mode when median throughput no longer increases')
     a=p.parse_args()
@@ -274,7 +275,7 @@ def main():
     if 32 in a.sizes and 'layerfs' in a.workspaces:
         p.error('LayerFS host default capacity is 16. Do not exceed it in this suite.')
     if not a.skip_replay:
-        report = replay()
+        report = replay(a.bin.resolve(strict=True))
         print(json.dumps(report), flush=True)
         if not report['passed']:
             raise SystemExit(1)

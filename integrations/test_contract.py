@@ -14,10 +14,8 @@ import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
 import route_fixture
-import gateway_check
 from fixture import binary, fixture_env, git_env
 from quickstart import request as demo_request
 from studio_demo import TITLE, demo
@@ -163,9 +161,11 @@ def check_diagnostics(exe, *, validate=None):
         subprocess.run([exe, "init"], cwd=root, env=env, check=True, capture_output=True)
         path = state / "config.json"
         cfg = json.loads(path.read_text())
-        cfg["magpie"] = route_fixture.controller(stack)
-        route_fixture.install(root, env)
-        tools = root / "mock-magpie"
+        upstream = stack.enter_context(route_fixture.Loopback(route_fixture.Provider))
+        cfg["providers"] = route_fixture.endpoints(upstream.url)
+        env.update(route_fixture.KEYS)
+        tools = root / "tools"
+        tools.mkdir()
         env["PATH"] = str(tools)
         for name in ["git", "codex", "jcode"]:
             (tools / name).symlink_to("/usr/bin/false")
@@ -186,20 +186,15 @@ def check_diagnostics(exe, *, validate=None):
             return report
 
         baseline = check()["routing"]["policy_fingerprint"]
-        reordered = gateway_check.catalog()
-        reordered["data"][0]["reasoning_levels"].reverse()
-        reordered["data"].append({"id": "unrelated", "reasoning_levels": ["", "low", "low"]})
-        with patch.object(route_fixture, "catalog", return_value=reordered):
-            assert check("route-check")["routing"]["policy_fingerprint"] == baseline
-        malformed = gateway_check.catalog()
-        for entry in malformed["data"]:
-            if entry["id"] in ("group/swarm-worker", gateway_check.MODELS["group/swarm-worker"]):
-                entry["reasoning_levels"] = ["low", "high", "low"]
-        with patch.object(route_fixture, "catalog", return_value=malformed):
+        assert check("route-check")["routing"]["policy_fingerprint"] == baseline
+        for role, key in route_fixture.KEYS.items():
+            del env[role]
             for command in ("doctor", "route-check"):
                 denied = check(command, "unavailable")
-                assert not denied["route_available"] and "policy_fingerprint" not in denied["routing"]
-                assert [(p["stage"], p["code"]) for p in denied["route_checks"]] == [("catalog", "invalid_levels")]
+                assert not denied["route_available"] and not denied["routing"].get("policy_fingerprint")
+                assert [(p["stage"], p["code"]) for p in denied["route_checks"] if p["code"] != "ok"] == [
+                    (role.split("_")[1].lower(), "missing_key")]
+            env[role] = key
         (tools / "jcode").unlink()
         (root / "jcode").symlink_to("/usr/bin/false")
         env["PATH"] += os.pathsep + "."
@@ -215,15 +210,10 @@ def check_diagnostics(exe, *, validate=None):
         assert remote["route_available"] and next(c for c in remote["checks"] if c["name"] == "ssh")["required"]
         assert check("route-check")["route_available"]
         cfg["nodes"] = {}
-        shim = tools / "magpie"
-        shim.write_text(shim.read_text().replace("effort auto", "effort high"))
-        for command in ("doctor", "route-check"):
-            drift = check(command, "unavailable")
-            assert not drift["route_available"] and not drift["routing"].get("policy_fingerprint")
-            assert drift["route_checks"][-1]["code"] == "binding_mismatch"
+        assert not upstream.records
         cfg["PRIVATE_SENTINEL"] = True
         check("route-check", "contract_mismatch")
-        print("PASS: CLI diagnostics, strict install, tool discovery and dual-group drift without dispatch")
+        print("PASS: CLI diagnostics, strict install, tool discovery and native credentials without dispatch")
 
 
 def check_coordinator(exe):
@@ -354,7 +344,7 @@ def check_client(exe, control):
         coordinator = health["coordinator"]
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
-        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="magpie")
+        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="native")
         assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
             controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
             stays="turn", effort="auto", routing="order")
@@ -590,7 +580,7 @@ def check_wait_failures(exe, state, health):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for failure in ('classification_unverified', 'quota_exhausted', 'rate_limited', None):
+            for failure in ('classification_failed', 'quota_exhausted', 'rate_limited', None):
                 requests.clear()
                 snapshot = dict(id='demo', event_cursor=17, state='cancelled', reason='cancelled')
                 if failure:

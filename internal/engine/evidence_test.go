@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,27 +42,14 @@ func TestRoutingEvidence(t *testing.T) {
 	}
 }
 
-func TestDelayedUsageNeverReassignsAmbiguousReceipts(t *testing.T) {
-	c, _ := fixture(t)
-	bin := t.TempDir()
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	must(t, os.WriteFile(filepath.Join(bin, "magpie"), []byte(`#!/bin/sh
-[ "$*" = "usage --csv --last 2h" ] || exit 1
-echo read >> queries
-echo requested_model,response_id,served_model,effort
-if [ -e previous ]; then
- echo group/swarm-worker,late,deepseek-flash,high
-else
- touch previous
- echo group/swarm-worker,duplicate,deepseek-flash,low
-fi
-echo group/swarm-worker,duplicate,deepseek-flash,low
-`), 0700))
-	rows := []Route{{Model: routing.WorkerGroup, Response: "duplicate", Status: 200}, {Model: routing.WorkerGroup, Response: "late", Status: 200}, {Model: routing.WorkerGroup, Response: "missing", Status: 200}}
-	enrich(t.Context(), c, rows)
-	attempts, err := os.ReadFile(filepath.Join(home(), "queries"))
-	must(t, err)
-	if string(attempts) != "read\nread\n" || rows[0].Served != "" || rows[1].Served != "deepseek-flash" || rows[1].Sent != "high" || rows[2].Served != "" {
-		t.Fatal(rows, string(attempts))
+func TestIndividualModelEvidenceRequired(t *testing.T) {
+	row := Route{Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Sent: "high", Routed: routing.WorkerModel, Served: "deepseek-flash"}
+	must(t, verifyRoutes([]Route{row}, routing.WorkerModel))
+	for _, model := range []string{"", "unknown", routing.WorkerGroup, "foreign/deepseek-flash", "other"} {
+		unsupported := row
+		unsupported.Served = model
+		if verifyRoutes([]Route{row, unsupported}, routing.WorkerModel) == nil {
+			t.Errorf("accepted missing or foreign served model %q", model)
+		}
 	}
 }

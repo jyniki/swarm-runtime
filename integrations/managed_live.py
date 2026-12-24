@@ -56,9 +56,9 @@ def host_service(root, exe, expected, prepare, watchdog, restart=False):
         if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
             raise ValueError("wrong release")
         tools = {}
-        for name in ("codex", "node", "magpie", "jcode", "git"):
+        for name in ("codex", "node", "jcode", "git"):
             tools[name] = (
-                subprocess.check_output([name, "--version"], text=True, timeout=8)
+                subprocess.check_output([name, "--version"], env=without_provider_keys(), text=True, timeout=8)
                 .strip()
                 .splitlines()[0][:96]
             )
@@ -343,9 +343,6 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
         root.mkdir(mode=0o700)
         try:
             harness = root / "harness.py"
-            harness.write_text(
-                script + f"\nhost_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r})\n"
-            )
             env = dict(
                 HOME=str(home),
                 PATH=f"{home}/.local/bin:{home}/.nvm/versions/node/{node}/bin:/usr/bin:/bin",
@@ -354,6 +351,13 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
                 GIT_TERMINAL_PROMPT="0",
                 NO_PROXY="127.0.0.1,localhost",
                 LANG="C.UTF-8",
+            )
+            harness.write_text(
+                script + f"\nservice_env = {env!r}\n"
+                + "for key in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY', 'SWARM_CLASSIFIER_KEY'):\n"
+                + "    if key in os.environ: service_env[key] = os.environ[key]\n"
+                + "os.environ.clear()\nos.environ.update(service_env)\n"
+                + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r})\n"
             )
             subprocess.run(
                 [
@@ -371,9 +375,6 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
                     "TimeoutStopSec=35",
                     "-p",
                     "WorkingDirectory=" + str(root),
-                    "/usr/bin/env",
-                    "-i",
-                    *(k + "=" + v for k, v in env.items()),
                     "/usr/bin/python3",
                     "-I",
                     "-B",
@@ -566,7 +567,7 @@ def main(argv=None, *, candidate=None):
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.git_env, fixture.fixture_env, prepare, coordinator,
+            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_providers, prepare, coordinator,
             wait_for, publish, clock_offset, host_service
         ]
     )
@@ -585,7 +586,7 @@ def main(argv=None, *, candidate=None):
             args.offline_seconds,
         )
         code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source
-        return json.loads(subprocess.check_output(ssh(args.host), input=code, text=True, timeout=90))
+        return json.loads(subprocess.check_output(ssh(args.host), env=fixture.without_provider_keys(), input=code, text=True, timeout=90))
 
     if candidate is None:
         print(json.dumps(visit("preflight"), indent=2))

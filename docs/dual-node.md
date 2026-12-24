@@ -30,7 +30,7 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256" --node-version v26.15.0
 ```
 
-依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、用户目录下的 Magpie、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、双组策略、服务身份与空列表，不请求生成。若具备真实调用授权，使用[单次远端验收](stability-gate.md#单次远端验收)的 `offline-once`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
+依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、节点独立配置的模型端点与密钥、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、双组策略、服务身份与空列表，不请求生成。若具备真实调用授权，使用[单次远端验收](stability-gate.md#单次远端验收)的 `offline-once`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
 
 在 `offline-once` 中用 `--offline-seconds 54`（默认）、`120` 或 `300` 指定断线窗口。首条 SSH 会话提交并记录远端游标后退出，客户端断开期间无轮询。窗口不延长任务预算；300 秒还检查完成后的状态保留。服务看门狗为 `90 + max(210, 窗口秒数) + 90` 秒，预留首连和取证时间，systemd 硬上限再加 75 秒。仅调整该次临时服务，不改变常驻 Demo。`python3 -B integrations/test_managed_live.py` 使用合成时钟验证时限和异常，不产生真实调用。
 

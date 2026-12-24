@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from fixture import binary, fixture_env
+from fixture import binary, demo_providers, fixture_env
 from interval_demo import (
     ACCEPTANCE, GOAL, REPAIR_CHECK, VERIFY, check_failure, verify_demo_writes, verify_evidence, verify_routes,
 )
@@ -26,11 +26,12 @@ def prepare(exe, root, client, *, repair=False, question=False):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     state = root / "state"
+    providers, keys = demo_providers(Path.home())
     env = fixture_env(root, state, port, live=True)
 
     def run(*args, data=None, timeout=35):
         return subprocess.check_output(
-            args, cwd=repo, env=env, input=data, text=True, timeout=timeout
+            args, cwd=repo, env=env | keys if args[:2] == (exe, "route-check") else env, input=data, text=True, timeout=timeout
         ).strip()
 
     def ctl(*args, data=None):
@@ -59,7 +60,7 @@ def prepare(exe, root, client, *, repair=False, question=False):
     cf = state / "config.json"
     cfg = json.loads(cf.read_text())
     cfg.update(
-        roots=[],
+        providers=providers, roots=[],
         worktrees=str(root / "trees"),
         workspace="git",
         checks={
@@ -87,7 +88,7 @@ def prepare(exe, root, client, *, repair=False, question=False):
         run(exe, client, "grant", "demo", "--control", *(["--questions"] if question else []))
     status = ctl("route-check")
     assert status["route_available"]
-    return ctl, run, env, status["routing"]
+    return ctl, run, env | keys, status["routing"]
 
 
 @contextmanager
@@ -118,7 +119,8 @@ def coordinator(exe, root, env):
 def service(exe, root, client, *, repair=False, question=False):
     prepared = prepare(exe, root, client, repair=repair, question=question)
     with coordinator(exe, root, prepared[2]):
-        yield prepared
+        ctl, run, env, policy = prepared
+        yield ctl, run, {k:v for k,v in env.items() if not (k.startswith('SWARM_') and k.endswith('_KEY'))}, policy
 
 
 def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
@@ -192,7 +194,6 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 local = {k: env[k] for k in ["PATH", "SWARM_HOME", "SWARM_ADDR"]}
                 local.update(
                     HOME=str(root),
-                    MAGPIE_ADDR="127.0.0.1:3425",
                     XDG_CONFIG_HOME=str(root / "cfg"),
                     GIT_CONFIG_GLOBAL="/dev/null",
                     GIT_CONFIG_NOSYSTEM="1",

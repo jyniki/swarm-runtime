@@ -84,7 +84,7 @@
         {"required": ["client", "demo"], "properties": {"client": {"enum": ["orca", "studio", "multica"]}, "demo": {"type": "boolean"}, "capabilities": {"not": {"contains": {"const": "admin"}}}}}
       ]
     },
-    "adapters": {"const": {"commander": "codex", "worker": "jcode", "provider": "magpie"}},
+    "adapters": {"const": {"commander": "codex", "worker": "jcode", "provider": "native"}},
     "routingPolicy": {"const": {"controller_group": "group/swarm-controller", "worker_group": "group/swarm-worker", "controller_model": "openai/gpt-6.3-astra", "worker_model": "deepseek/deepseek-flash", "classifier": "jevgo/jev-latest", "effort": "auto", "routing": "order", "stays": "turn"}},
     "error": {
       "type": "object",
@@ -106,13 +106,12 @@
       "then": {"required": ["path"]}, "else": {"not": {"required": ["path"]}}
     },
     "tools": {
-      "type": "array", "minItems": 10, "maxItems": 10,
+      "type": "array", "minItems": 9, "maxItems": 9,
       "items": {"$ref": "#/$defs/tool"},
       "allOf": [
         {"contains": {"properties": {"name": {"const": "git"}, "required": {"const": true}}}},
         {"contains": {"properties": {"name": {"const": "codex"}, "required": {"const": true}}}},
         {"contains": {"properties": {"name": {"const": "jcode"}, "required": {"const": true}}}},
-        {"contains": {"properties": {"name": {"const": "magpie"}, "required": {"const": true}}}},
         {"contains": {"properties": {"name": {"const": "layerfs"}}}},
         {"contains": {"properties": {"name": {"const": "ssh"}}}},
         {"contains": {"properties": {"name": {"const": "claude"}, "required": {"const": false}}}},
@@ -123,29 +122,22 @@
     },
     "missingTool": {"contains": {"properties": {"required": {"const": true}, "available": {"const": false}}}},
     "routeProbes": {
-      "type": "array", "minItems": 1, "maxItems": 9,
+      "type": "array", "minItems": 3, "maxItems": 3,
       "items": {
         "type": "object", "additionalProperties": false, "required": ["stage", "code", "elapsed_ms"],
         "properties": {
-          "stage": {"$ref": "#/$defs/text"}, "code": {"$ref": "#/$defs/text"},
+          "stage": {"$ref": "#/$defs/text"},
+          "code": {"enum": ["ok", "missing_endpoint", "invalid_endpoint", "missing_key"]},
           "elapsed_ms": {"type": "integer", "minimum": 0}
         }
       },
       "allOf": [{
         "prefixItems": [
-          {"properties": {"stage": {"const": "catalog"}}},
-          {"properties": {"stage": {"const": "version"}}},
           {"properties": {"stage": {"const": "classifier"}}},
-          {"properties": {"stage": {"const": "controller_errors"}}},
-          {"properties": {"stage": {"const": "fallback/openai"}}},
-          {"properties": {"stage": {"const": "fallback/deepseek"}}},
-          {"properties": {"stage": {"const": "fallback/jevgo"}}},
-          {"properties": {"stage": {"const": "group/swarm-controller"}}},
-          {"properties": {"stage": {"const": "group/swarm-worker"}}}
+          {"properties": {"stage": {"const": "controller"}}},
+          {"properties": {"stage": {"const": "worker"}}}
         ]
-      }],
-      "if": {"prefixItems": [{"properties": {"code": {"const": "ok"}}}]},
-      "then": {"minItems": 9}, "else": {"maxItems": 1}
+      }]
     },
     "routeBinding": {
       "type": "object", "additionalProperties": false,
@@ -163,7 +155,7 @@
     },
     "routeStatus": {
       "type": "object", "additionalProperties": false,
-      "required": ["controller", "worker", "classifier", "classifier_configured", "magpie_cli_version", "effort", "stays", "routing"],
+      "required": ["controller", "worker", "classifier", "classifier_configured", "provider_version", "effort", "stays", "routing"],
       "properties": {
         "controller": {
           "$ref": "#/$defs/routeBinding",
@@ -174,14 +166,14 @@
           "properties": {"group": {"const": "group/swarm-worker"}, "expected_model": {"const": "deepseek/deepseek-flash"}}
         },
         "classifier": {"const": "jevgo/jev-latest"}, "classifier_configured": {"type": "boolean"},
-        "magpie_cli_version": {"type": "string"}, "effort": {"const": "auto"},
+        "provider_version": {"const": "native/1"}, "effort": {"const": "auto"},
         "stays": {"const": "turn"}, "routing": {"const": "order"},
         "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
       },
       "if": {"required": ["policy_fingerprint"]},
       "then": {
         "properties": {
-          "magpie_cli_version": {"pattern": "^magpie \\s*\\S"}, "classifier_configured": {"const": true},
+          "classifier_configured": {"const": true},
           "controller": {"properties": {"status": {"const": "configured"}}},
           "worker": {"properties": {"status": {"const": "configured"}}}
         }
@@ -208,7 +200,7 @@
         {
           "required": [
             "home", "controller_group", "worker_group", "nodes", "checks", "adapters", "routing", "route_checks", "route_available",
-            "git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"
+            "git", "layerfs", "codex", "claude", "jcode", "ssh", "orca", "t3", "multica"
           ],
           "properties": {
             "home": {"$ref": "#/$defs/text"},
@@ -232,7 +224,7 @@
             "route_error": {"$ref": "#/$defs/text"},
             "route_available": {"type": "boolean"}
           },
-          "patternProperties": {"^(git|layerfs|codex|claude|jcode|magpie|ssh|orca|t3|multica)$": {"type": "string"}},
+          "patternProperties": {"^(git|layerfs|codex|claude|jcode|ssh|orca|t3|multica)$": {"type": "string"}},
           "allOf": [
             {
               "if": {"properties": {"nodes": {"type": "object", "minProperties": 1}}},

@@ -21,7 +21,7 @@ func TestNodeProbeMatchesProjectBaseline(t *testing.T) {
 	base, err := verifyBase(ctx, repo, "")
 	must(t, err)
 	originHash := origin(ctx, repo)
-	q := probeRequest{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", Version: Version, Nonce: uid(), Project: "sample", Base: base, Origin: originHash}
+	q := probeRequest{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", Version: Version, Nonce: uid(), Project: "sample", Base: base, Origin: originHash}
 	out, err := probeNode(ctx, c, jsonBytes(q))
 	must(t, err)
 	if out.Error != "" || out.Protocol != Protocol || out.Version != Version || out.Base != base || out.Origin != originHash || out.Engine != "go" || out.Challenge != digest(jsonBytes(q)) {
@@ -42,7 +42,7 @@ func TestNodeProbeMatchesProjectBaseline(t *testing.T) {
 func TestNodeStdioRejectsUnboundInstance(t *testing.T) {
 	c, _ := fixture(t)
 	c.Instance = auth.Instance("probe")
-	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", Version: Version, Instance: auth.Instance("other"), ID: uid(), Run: uid(), Project: "sample"}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", Version: Version, Instance: auth.Instance("other"), ID: uid(), Run: uid(), Project: "sample"}
 	if err := nodeStdio(context.Background(), c, "node-exec", jsonBytes(job)); err == nil {
 		t.Fatal("foreign node instance accepted")
 	}
@@ -56,8 +56,8 @@ func TestNodeAdapterContractRefused(t *testing.T) {
 	must(t, err)
 	base, err := verifyBase(ctx, repo, "")
 	must(t, err)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: c.Instance, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Run: uid(), Project: "sample", Base: base, Origin: origin(ctx, repo), Task: Task{ID: "read", Goal: "inspect", Action: "noop"}, Timeout: 10, Requests: 1}
-	probe := probeRequest{Protocol: Protocol, Version: Version, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", Nonce: uid(), Project: job.Project, Base: job.Base, Origin: job.Origin, Action: job.Task.Action}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: c.Instance, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Base: base, Origin: origin(ctx, repo), Task: Task{ID: "read", Goal: "inspect", Action: "noop"}, Timeout: 10, Requests: 1}
+	probe := probeRequest{Protocol: Protocol, Version: Version, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", Nonce: uid(), Project: job.Project, Base: job.Base, Origin: job.Origin, Action: job.Task.Action}
 	report, err := probeNode(ctx, c, jsonBytes(probe))
 	must(t, err)
 	if report.Error != "" {

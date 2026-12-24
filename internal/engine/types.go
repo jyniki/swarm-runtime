@@ -115,7 +115,7 @@ type Config struct {
 	MaxAttempts      int                 `json:"max_attempts"`
 	MaxSeconds       int                 `json:"max_run_seconds"`
 	MaxRequests      int                 `json:"max_inference_requests"`
-	Magpie           string              `json:"magpie"`
+	Providers        adapter.Endpoints   `json:"providers"`
 	CommanderAdapter string              `json:"commander_adapter"`
 	WorkerAdapter    string              `json:"worker_adapter"`
 	ProviderProfile  string              `json:"provider_profile"`
@@ -133,11 +133,11 @@ type Node struct {
 }
 
 func defaults() Config {
-	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Magpie, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, Magpie: "http://127.0.0.1:3425/v1", ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
+	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Native, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
 }
 func config() (Config, error) {
 	c := defaults()
-	c.Magpie, c.ControllerGroup, c.WorkerGroup = "", "", "" // Never fill missing bindings from defaults on disk.
+	c.ControllerGroup, c.WorkerGroup = "", "" // Never fill missing bindings from defaults on disk.
 	c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile = "", "", ""
 	b, e := os.ReadFile(filepath.Join(home(), "config.json"))
 	if e != nil {
@@ -145,6 +145,10 @@ func config() (Config, error) {
 	}
 	if e = decode(b, &c); e != nil {
 		return c, e
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) {
+		return c, errors.New("providers must specify controller, worker and classifier")
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
 		return c, errors.New("configuration requires swarm/4 format and instance; use an empty directory")

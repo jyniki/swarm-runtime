@@ -102,7 +102,7 @@ func executeWorkerTurn(ctx context.Context, c Config, r *Run, t Task, a *Attempt
 	session := workerSession{runID: r.ID, poolTools: c.JcodeTools, relay: proxy, trace: trace, diagnostic: diag}
 	response, e := registry.worker(session).Execute(ctx, adapter.WorkerRequest{Directory: wd, Home: h, Tools: tools, Goal: t.Goal, Acceptance: t.Acceptance, Instructions: slices.Clone(r.Instructions), Evidence: slices.Clone(evidence), Write: slices.Clone(t.Write)})
 	rows := proxy.snapshot()
-	enrich(ctx, c, rows)
+
 	if e != nil {
 		return "", "", rows, e
 	}
@@ -134,12 +134,12 @@ func (w jcodeWorkerAdapter) Execute(ctx context.Context, req adapter.WorkerReque
 	if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
 		return result, errors.New("unknown SWARM_JCODE_MODE")
 	}
-	toml := fmt.Sprintf("[providers.magpie]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, routing.WorkerGroup)
+	toml := fmt.Sprintf("[providers.swarm_native]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, routing.WorkerGroup)
 	if e := atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
 		return result, e
 	}
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "XDG_CONFIG_HOME=" + h + "/config", "JCODE_HOME=" + h, "JCODE_NO_TELEMETRY=1", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + proxy.token, "LANG=en_US.UTF-8"}
-	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "magpie", "--model", routing.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
+	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "swarm_native", "--model", routing.WorkerGroup, "--tools", tools, "run", "--ndjson", prompt)
 	result.Text, result.Session = w.diagnostic.Observe(b, e)
 	if e != nil {
 		return result, e

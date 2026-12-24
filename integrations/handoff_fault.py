@@ -43,7 +43,7 @@ assert sys.argv[sys.argv.index('--model')+1]=='group/swarm-controller'
 toml=(pathlib.Path(os.environ['CODEX_HOME'])/'config.toml').read_text()
 addr=toml.split('base_url = "http://')[1].split('/v1')[0]
 conn=http.client.HTTPConnection(addr,timeout=5)
-conn.request('POST','/v1/responses',json.dumps({'model':'group/swarm-controller','reasoning':{'effort':'low'}}),{'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
+conn.request('POST','/v1/responses',json.dumps({'model':'group/swarm-controller','input':'Check fixture','reasoning':{'effort':'low'}}),{'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
 assert conn.getresponse().status==200
 conn.close()
 pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(decision)
@@ -99,7 +99,7 @@ def main():
         env = dict(HOME=str(root), SWARM_HOME=str(state), SWARM_ADDR=f'127.0.0.1:{port}',
                    PATH=str(commands), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
 
-        route_fixture.install(root, env)
+        env.update(route_fixture.KEYS)
 
         def execute(*args, data=None):
             return subprocess.check_output(args, env=env, cwd=src, input=data, text=True, timeout=15)
@@ -146,7 +146,7 @@ def main():
             tasks.append(dict(id=step, goal='complete '+step, action=step, write=[step],
                               depends=['step'+str(i-1)] if i>1 else []))
         check = "from pathlib import Path; assert all(Path('step'+str(i)).read_text().strip()=='step'+str(i) for i in range(1,4))"
-        conf.update(magpie=route_fixture.controller(stack),workspace='git', worktrees=str(root/'trees'), require_checks=True,
+        conf.update(providers=route_fixture.endpoints(stack.enter_context(route_fixture.Loopback(route_fixture.Provider, 2)).url),workspace='git', worktrees=str(root/'trees'), require_checks=True,
                     checks={'verify':[sys.executable,'-I','-B','-c',check]}, max_inference_requests=8)
         setting.write_text(json.dumps(conf))
         p = start()

@@ -61,7 +61,7 @@ def snapshot(src, repo=ROOT):
 def copy_preflight_inputs(repo, src):
     """A dirty checkout or unpacked source can run the same checks, not claim a release."""
     for pattern in ('cmd/swarmctl/**/*.go', 'go.mod', 'go.sum', 'Makefile', 'internal/**/*.go',
-                    'pkg/**/*.go', 'deploy/swarm-node.py', 'integrations/*.py', 'integrations/diagnostic.go', 'docs/INSTALL.md',
+                    'pkg/**/*.go', 'deploy/swarm-node.py', 'integrations/*.py', 'docs/INSTALL.md',
                     'integrations/orca/*.py', 'integrations/orca/swarm-demo-mcp', 'integrations/multica/**/*.py',
                     *DEMO):
         for path in repo.glob(pattern):
@@ -134,7 +134,7 @@ def main():
         info['sha256'] = {name: digest(dest/name) for name in artifacts}
         info['passed'] = ['make acceptance', 'fresh instance, current format and same-version restart',
                           'package contents', 'native package install, uninstall and reinstall',
-                          'packaged diagnostic detects missing Magpie', 'unpacked native CLI and Demo smoke']
+                          'packaged native diagnostic detects missing endpoints', 'unpacked native CLI and Demo smoke']
         info['cross_compiled_only'] = [t for t in TARGETS if t != info['host']]
         (dest/'local-check.json').write_text(json.dumps(info, indent=2)+'\n')
         checksums = {**info['sha256'], 'local-check.json': digest(dest/'local-check.json')}

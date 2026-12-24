@@ -28,7 +28,7 @@ func (a *Attempt) modelFailure() string {
 	}
 	failure := a.Result.Routes[len(a.Result.Routes)-1].Failure
 	switch failure {
-	case "", "responses_required", "classification_unverified", "quota_exhausted", "rate_limited", "limit_unspecified",
+	case "", "responses_required", "quota_exhausted", "rate_limited", "limit_unspecified",
 		"response_truncated", "response_invalid", "response_incomplete", "response_failed", "response_empty":
 		return failure
 	case "classification failed":

@@ -23,7 +23,7 @@ func TestCandidateChannelIsolation(t *testing.T) {
 	gitAt(t, repo, "config", "push.followTags", "true")
 	gitAt(t, repo, "-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "tag", "-a", "private", "-m", "local tag")
 	c.Publish = map[string]string{"sample": "hub"}
-	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: gitAt(t, repo, "rev-parse", "HEAD"), Task: task("write", "one", "a"), Timeout: 30, Requests: 1}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: gitAt(t, repo, "rev-parse", "HEAD"), Task: task("write", "one", "a"), Timeout: 30, Requests: 1}
 	out, err := node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	if out.Error != "" {
@@ -51,7 +51,7 @@ func TestCandidateChannelIsolation(t *testing.T) {
 		gitAt(t, repo, "remote", "set-url", "--add", "--push", "hub", hub)
 		defer gitAt(t, repo, "config", "--unset-all", "remote.hub.pushurl")
 		gitAt(t, repo, "remote", "set-url", "--add", "--push", "hub", other)
-		q := probeRequest{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", Version: Version, Nonce: uid(), Project: job.Project, Base: job.Base, Origin: job.Origin, Write: true}
+		q := probeRequest{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", Version: Version, Nonce: uid(), Project: job.Project, Base: job.Base, Origin: job.Origin, Write: true}
 		report, err := probeNode(ctx, c, jsonBytes(q))
 		must(t, err)
 		if report.Error == "" || report.Write {

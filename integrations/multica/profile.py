@@ -19,7 +19,7 @@ import time
 
 def blocked_event(sid, run):
     code = run.get('model_failure')
-    if code not in ('responses_required', 'classification_unverified', 'classification_failed', 'gateway_rejected',
+    if code not in ('responses_required', 'classification_failed', 'gateway_rejected',
                     'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                     'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
         code = 'unresolved'
@@ -60,7 +60,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
     health = call("health")
     caps = set(health.get("capabilities", []))
     if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
-            or health.get("adapters") != dict(commander="codex", worker="jcode", provider="magpie")
+            or health.get("adapters") != dict(commander="codex", worker="jcode", provider="native")
             or health.get("routing_policy") != dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
                 controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
                 stays="turn", effort="auto", routing="order")

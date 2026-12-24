@@ -117,22 +117,15 @@ def installed_commands(root, package, version, env):
 
 
 def check_packaged_diagnostic(root, package, installed):
-    probe = subprocess.run([sys.executable, '-I', '-B', package/'gateway_check.py'], cwd=root,
-                           env={'PATH': str(root/'no-build-tools')}, capture_output=True, timeout=15)
-    if probe.returncode != 1 or probe.stderr:
-        raise ValueError('Expected an isolated gateway diagnostic without Magpie')
-    report = json.loads(probe.stdout)
-    if (report['passed'] is not False or report['offline_routing'] != [] or
-            report['failures'] != ['probe_unavailable'] or report['error'] != 'FileNotFoundError'):
-        raise ValueError('Packaged diagnostic did not identify missing Magpie')
-    tools = root/'diagnostic-tools'
-    tools.mkdir()
-    (tools/'python3').symlink_to(sys.executable)
-    result = subprocess.run([installed/'swarmctl', 'gateway-check'], cwd=root,
-                            env={'PATH': str(tools), 'HOME': str(root)}, capture_output=True, timeout=15)
-    if result.returncode != 1 or json.loads(result.stdout) != report:
-        raise ValueError('Installed gateway-check differs from the packaged diagnostic')
-    print('PASS: installed and standalone gateway diagnostics detect missing Magpie (no model verification)')
+    env = dict(PATH=str(root/'no-build-tools'), HOME=str(root), SWARM_HOME=str(root/'diagnostic-state'))
+    subprocess.run([installed/'swarmctl', 'init'], cwd=root, env=env, check=True, capture_output=True, timeout=15)
+    for binary in (installed/'swarmctl', package/'bin/swarmctl'):
+        result = subprocess.run([binary, 'route-check'], cwd=root, env=env, capture_output=True, timeout=15)
+        report = json.loads(result.stdout)
+        if (not result.returncode or report['route_available'] or
+                [p['code'] for p in report['route_checks']] != ['missing_endpoint'] * 3):
+            raise ValueError('Expected native diagnostic to reject missing provider endpoints')
+    print('PASS: packaged and installed native diagnostics detect missing endpoints without model access')
 
 
 def smoke(root, host, version):

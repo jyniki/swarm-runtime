@@ -15,7 +15,7 @@
 | `internal/plan` | 任务图、范围和候选规则 | 启动进程 |
 | `internal/scheduler` | 根据负载和上次服务位置排序 | 管理队列、开第二个调度循环 |
 | `internal/store` | SQLite 连接与独占锁、Run 和 Goal 写事务、会话、事件、对话、侧问、授权查询与维护读取 | 决定 Run 的业务状态转换 |
-| `internal/routing` | 双组绑定、回环地址、Jev 策略和组描述校验 | 执行 Magpie 命令或更改用户配置 |
+| `internal/routing` | 模型绑定、端点地址与推理档位映射 | 直接调用外部服务或更改用户配置 |
 | `internal/workers` | 子进程退出状态与 Jcode 诊断计数 | 发起模型请求或保留原始工具内容 |
 | `internal/recovery` | 租约写入时序、心跳、未知结果标识 | 根据过期租约自动重发 |
 | `internal/delivery` | 补丁分段、预览限制和审查行锚点 | 自动验收、合并或发布 |
@@ -25,7 +25,7 @@
 1. `pkg/client` 使用相同的地址和实例标识先查 `health`。服务端 `internal/engine/api.go` 在处理请求体前检查访问令牌、协议和实例。工作台通过 `client_api.go` 再核项目授权。
 2. `internal/engine/commands.go` 校验幂等键，`lifecycle.Run.Allow` 核对当前代次、修订与未决副作用。引擎组织 `store.Tx` 的操作顺序；所有生产 SQL 由 `internal/store` 执行，原始数据库连接和事务句柄只在包内可见。Goal、Run、事件、会话、原始回执和可见对话一次提交，最终事件写入失败则一起回滚。
 3. `internal/engine/engine.go` 保持唯一调度循环。`scheduler.FairOrder` 只计算顺序。`recovery.Supervise` 在执行前取得租约，结果未知时交回引擎核销。
-4. `internal/engine/adapters.go` 在启动时解析显式 Commander、Worker、Provider 绑定；`dispatch.go` 根据任务种类选择 Registry 中的本地或远端 Worker、集成或总控执行器。总控与集成仅在协调端运行，未知类型和未注册节点拒绝执行。`commander.go` 负责构造快照和审核计划，`codex.go` 负责 Codex 请求，`relay.go` 负责 Magpie Relay。`worker_workspace.go` 按 Git 基线创建隔离目录、应用依赖、检查实际输出并回收；LayerFS 先卸载，随后回收临时 Worktree。
+4. `internal/engine/adapters.go` 在启动时解析显式 Commander、Worker、Provider 绑定；`dispatch.go` 根据任务种类选择 Registry 中的本地或远端 Worker、集成或总控执行器。总控与集成仅在协调端运行，未知类型和未注册节点拒绝执行。`commander.go` 负责构造快照和审核计划，`codex.go` 负责 Codex 请求，`relay.go` 负责 请求转发与证据收集，`native_provider.go` 负责分类与生成。`worker_workspace.go` 按 Git 基线创建隔离目录、应用依赖、检查实际输出并回收；LayerFS 先卸载，随后回收临时 Worktree。
 5. `internal/engine/receipts.go` 让实时执行、重启恢复和远端核销使用同一回执规则。结果未知时保留原尝试，取消或旧代次结果不能触发新的交付；同一目标修订重复出现相同缺口则停止自动返工。
 6. `internal/engine/delivery_feedback.go` 先绑定交付哈希，再调用 `delivery.Matches` 核对不可变补丁中的文件、行及方向。验收与合并独立。
 

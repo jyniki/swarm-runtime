@@ -18,7 +18,8 @@ func TestJcodeDiagnosticRemoteFailure(t *testing.T) {
 	c, repo := fixture(t)
 	ctx := t.Context()
 	bin := t.TempDir()
-	c.Magpie = simulatedGateway(t, bin)
+	c.Providers = idleProviders(t)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv("SWARM_JCODE_MODE", "independent")
 	m, err := checkRoutes(ctx, c)
 	must(t, err)
@@ -39,7 +40,7 @@ END
 echo private-mark >&2
 exit 1
 `), 0700))
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: task("read", "jcode"), Timeout: 15, Requests: 1, ModelPolicy: m.Fingerprint}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: task("read", "jcode"), Timeout: 15, Requests: 1, ModelPolicy: m.Fingerprint}
 	raw := jsonBytes(job)
 	out, err := node(ctx, c, raw, false)
 	must(t, err)

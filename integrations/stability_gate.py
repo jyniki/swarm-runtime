@@ -11,9 +11,10 @@ import tempfile
 import time
 
 from interval_demo import verify_routes
+from fixture import without_provider_keys
 from release_check import digest, snapshot
 from release_verify import check_files
-import gateway_check
+import route_fixture
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
 
@@ -39,8 +40,8 @@ def frozen(release):
 
 
 def local_tools():
-    return {k: subprocess.check_output([k, '--version'], text=True, timeout=8).strip().splitlines()[0][:96]
-            for k in ('codex', 'jcode', 'magpie', 'git')}
+    return {k: subprocess.check_output([k, '--version'], env=without_provider_keys(), text=True, timeout=8).strip().splitlines()[0][:96]
+            for k in ('codex', 'jcode', 'git')}
 
 
 def gateway_failures(rows, version, control_id):
@@ -118,15 +119,15 @@ def check_gateway(exe, out, summary, save, current):
     if control.get('status') == 'BLOCKED':
         summary['gateway']['failed'] = ['control']
         raise RuntimeError('gateway control failed: ' + control['failure'])
-    if (not control.get('run') or control.get('gateway') != pin['local_tools']['magpie']
+    if (not control.get('run') or control.get('gateway') != 'native/1'
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
         raise RuntimeError('gateway control failed')
-    version = pin['local_tools']['magpie']
+    version = 'native/1'
     summary['active'] = 'replay.json'
     save()
-    replay = gateway_check.replay(expected_version=version)
+    replay = route_fixture.replay(exe)
     path = out / summary['active']
     data = (json.dumps(replay, indent=2) + '\n').encode()
     with path.open('xb') as stream:
@@ -181,7 +182,7 @@ def verify_local_gateway(exe, out, receipt, policy):
     if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
-    if (policy.get('magpie_cli_version') != pin['local_tools']['magpie']
+    if (policy.get('provider_version') != 'native/1'
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
         raise RuntimeError('gateway tools or candidate changed after synthetic checks')
     for name, expected in receipt['files'].items():
@@ -214,7 +215,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
         assert all(record[k] is True for k in ('passed', 'local_cleanup', 'remote_cleanup'))
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
-        assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'magpie', 'git'))
+        assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'git'))
         assert pin['local_tools'] == record['local_tools']
         assert record['entry'] == ('studio-bridge' if studio else 'cli')
         assert record['receipts'] == 1 and record['remote_fixed_actions'] == 0
@@ -349,7 +350,7 @@ def main():
         pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
         pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['tools']['magpie'] == pin['routing']['magpie_cli_version'] == pin['local_tools']['magpie']
+        assert pin['routing']['provider_version'] == 'native/1'
         if hybrid:
             summary['active'] = 'fixed.json'
             save()

@@ -21,7 +21,7 @@ if job.get('protocol')!='swarm/4': raise SystemExit('node protocol mismatch')
 config_bytes = (base/'node.json').read_bytes()
 cfg = json.loads(config_bytes)
 if cfg.get('format')!='swarm/4': raise SystemExit('node configuration mismatch')
-bindings = dict(commander_adapter='codex', worker_adapter='jcode', provider_profile='magpie')
+bindings = dict(commander_adapter='codex', worker_adapter='jcode', provider_profile='native')
 if any(cfg.get(k) != v for k, v in bindings.items()): raise SystemExit('node adapter contract mismatch')
 if any(job.get(k) != v for k, v in bindings.items()): raise SystemExit('job adapter contract mismatch')
 path=str(Path.home()/'.local/bin')+':'+os.environ['PATH']

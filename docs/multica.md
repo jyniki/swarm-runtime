@@ -17,7 +17,7 @@ make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1
 |参数|用途|额外依赖|
 |---|---|---|
 |无|仅 Multica 固定验证、重投和评论去重|无|
-|`--goal`|仅 Multica 目标交付，核对双 Worker、交付哈希和同标题未授权 Issue 拒绝|Codex、Jcode、Magpie，回环合成上游|
+|`--goal`|仅 Multica 目标交付，核对双 Worker、交付哈希和同标题未授权 Issue 拒绝|Codex、Jcode，回环合成上游|
 |`--cancel-goal`|仅 Multica 成员取消，确认规划期间停止且零 Worker|同上|
 |`--interop`|固定验证后轮换三个发起端、显式关联、脱离和跨来源取消检查|T3 Code CLI；Orca 使用 MCP 启动器和模拟身份|
 |`--live-goal NEW_DIR`|真实模型专项，见源码 `docs/model-chain.md`。需要新输出目录和通过网关检查|已授权的真实模型环境|

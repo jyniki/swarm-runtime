@@ -77,5 +77,4 @@ def runtime_files(src, binary, build, platform, go, env):
     with manifest.open('x') as stream, binary.open('rb') as program:
         print(json.dumps(dict(platform=platform, sha256=hashlib.file_digest(program, 'sha256').hexdigest())), file=stream)
     return {'bin/swarmctl': binary, 'LICENSE': src/'LICENSE', NOTICE: notices,
-            'gateway_check.py': src/'integrations/gateway_check.py',
             'install.py': src/'integrations/install.py', 'package.json': manifest, 'INSTALL.md': src/'docs/INSTALL.md'}

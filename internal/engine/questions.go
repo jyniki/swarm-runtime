@@ -114,7 +114,7 @@ func (en *Engine) registerQuestions(m *http.ServeMux, principal *Grant) {
 	}
 	deny := func(w http.ResponseWriter) { problem(w, protocol.CodeAuthorizationDenied) }
 	respond := func(w http.ResponseWriter, out questionReceipt, err error) {
-		if errors.Is(err, errGatewayBlocked) {
+		if errors.Is(err, errProviders) {
 			problem(w, protocol.CodeUnavailable)
 			return
 		}
@@ -190,7 +190,7 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 			return out, errQuestionConflict
 		}
 	}
-	if err := gatewayDispatchAllowed(); err != nil {
+	if _, err := checkRoutes(ctx, en.c); err != nil {
 		return out, err
 	}
 	prompt, err := buildQuestion(r, key, in.Text)

@@ -12,7 +12,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from gateway_check import port
+from route_fixture import port
 
 
 @contextmanager
@@ -62,7 +62,8 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化", allow_
         and not cfg.get("demo_sessions")
         and not cfg.get("studio_demo")
         and env["SWARM_ADDR"].startswith("127.0.0.1:")
-        and cfg["magpie"] == "http://" + env["MAGPIE_ADDR"] + "/v1"
+        and cfg["provider_profile"] == "native"
+        and set(cfg["providers"]) == {"classifier", "controller", "worker"}
     ):
         raise RuntimeError("Expected isolated demo only")
     t3 = shutil.which("t3", path=env["PATH"])

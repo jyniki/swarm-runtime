@@ -13,28 +13,34 @@ python3 -I -B install.py install --bin "$swarm_bin"
 export PATH="$swarm_bin:$PATH"
 ```
 
-安装器需要 Python 3.11+，不需要 Go 或 Make。`package.json` 用来核对平台和程序摘要，不能替代来源核验。安装器创建 `swarmctl`、三个相对链接 `swarm`、`swarmd`、`swarm-mcp` 及 `.swarm-install.json`。任何同名文件已存在时请选择新目录。不会创建实例、修改 shell 启动文件或启动服务。使用项目仍需 Git；模型任务另需配置 Codex、Jcode 和 Magpie。
+安装器需要 Python 3.11+，不需要 Go 或 Make。`package.json` 用来核对平台和程序摘要，不能替代来源核验。安装器创建 `swarmctl`、三个相对链接 `swarm`、`swarmd`、`swarm-mcp` 及 `.swarm-install.json`。任何同名文件已存在时请选择新目录。不会创建实例、修改 shell 启动文件或启动服务。使用项目仍需 Git；模型任务另需配置 Codex、Jcode 和三个原生端点。
 
-Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and Magpie.
+Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and three native endpoints.
 
 ## 模型任务前检查 / Before model tasks
 
-安装后从任意目录执行 `swarmctl gateway-check`。也可以在解压目录直接运行下面的脚本。只需要 Python 3.11+ 和 PATH 中的 Magpie。使用临时配置和本地模拟上游，无需下载源码或登录模型账号。不会启动负载测试或创建 Run。
+原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。把示例地址替换为实际支持相应模型的服务地址。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
 
-After installation run `swarmctl gateway-check` from any directory, or run the script below from the extracted directory. Use Python 3.11+ with Magpie on PATH. This uses temporary settings and synthetic loopback providers. No checkout, model account, load test or Run is involved.
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace the example addresses with endpoints that serve the required models. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
-```sh
-python3 -I -B gateway_check.py
+```json
+{
+  "providers": {
+    "controller": "https://controller.example/v1",
+    "worker": "https://worker.example/v1",
+    "classifier": "https://classifier.example/v1"
+  }
+}
 ```
 
-`passed=true` 且退出码为 0，表示两组共 24 个分类样本通过，不代表真实模型或额度可用。失败时先停止派工，查看 `failures`。`probe_unavailable` 表示检查无法完成，先核对 `magpie --version`；`classification_unverified` 表示缺少分类回执；`generation_after_classifier_failure` 表示分类异常后网关仍调用了生成端。
+```sh
+swarmctl doctor
+swarmctl route-check
+```
 
-Exit 0 with `passed=true` means all 24 samples passed across both groups. It does not verify live models or quota. On failure, hold model tasks and read `failures`: `probe_unavailable` means the check could not finish (check `magpie --version` first), `classification_unverified` means missing classifier receipts, and `generation_after_classifier_failure` means generation continued after classifier failure.
+两项检查均不调用模型。`route_available=true` 只说明配置完整。请在准备好项目验证命令后再提交目标。
 
-运行 `swarmctl gateway-check --configured` 会阻止该实例发起新的模型请求，包括已有会话的下一次请求。检查失败、中断或服务重启后拦截仍然有效。请修复网关，再用同一实例重跑此命令。只有完整回放通过且服务身份保持一致才能解除拦截。只想观察时，使用不带参数的 `swarmctl gateway-check`。
-
-Running `swarmctl gateway-check --configured` blocks new model requests for this instance, including the next request in an existing session. The block survives failure, interruption and restart. Fix the gateway and rerun the command on the same instance. Only a complete successful replay with unchanged service identity clears the block. For a diagnostic without state changes, use `swarmctl gateway-check` without flags.
-
+Neither check calls a model. `route_available=true` confirms configuration only. Register project checks before submitting a goal.
 ## 卸载和同版重装 / Remove and reinstall the same build
 
 先停止使用这些命令的服务。保留原包，明确指定原安装目录。程序、链接或记录改变时请先核对现场；不要并发修改该目录。

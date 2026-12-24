@@ -56,7 +56,7 @@ func TestRemoteReservationIsAtomic(t *testing.T) {
 func TestRemoteMissingPass(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: uid(), Task: Task{ID: "read"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Task: Task{ID: "read"}}
 	raw := jsonBytes(job)
 	out := receipt{Protocol: Protocol, ID: job.ID, Fingerprint: digest(raw)}
 	must(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf '%s' '"+string(jsonBytes(out))+"'\n"), 0700))
@@ -79,10 +79,10 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(probe, "jcode"), []byte("#!/bin/sh\nfor arg do :; done\nprintf '%s' \"$arg\" > \"${0%/*}/prompt\"\nexit 2\n"), 0700))
 	t.Setenv("PATH", probe+":/usr/bin:/bin")
 	t.Setenv("SWARM_JCODE_MODE", "independent")
-	c.Magpie = simulatedGateway(t, probe)
+	c.Providers = idleProviders(t)
 	routes, err := checkRoutes(ctx, c)
 	must(t, err)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))
@@ -94,13 +94,14 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 
 func TestRelayDelayedEOF(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
-	t.Setenv("SWARM_MAGPIE_KEY", "")
-	r := &Run{ID: uid()}
+	r := &Run{ID: uid(), Request: Request{Goal: "demo goal"}}
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if answerClassifier(t, w, q, "1") {
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("X-Magpie-Classifier-Status", "ok")
 		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 		select {
@@ -111,7 +112,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	defer upstream.Close()
 	defer cancel()
 	c := defaults()
-	c.Magpie = upstream.URL + "/v1"
+	c.Providers = nativeEndpoints(t, upstream.URL)
 	p, err := serveRelay(ctx, c, r, &Attempt{ID: uid()})
 	must(t, err)
 	defer p.close()
