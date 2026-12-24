@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 总控账户明确拒绝 Responses 工具调用时返回 `responses_required`，与一般网关拒绝、额度耗尽和限流分开。
+
 - **CLI 等待结果**：`swarmctl wait` 保留与 `inspect` 相同的事件游标和当前阻塞诊断。阻塞和取消仍返回非零退出码，客户端可直接读取标准输出中的快照。
 
 - **源码卸载**：`make install` 新增同目录 `.swarm-install.json`，名称已占用时拒绝安装。`make uninstall BIN=原目录` 仅移除本次安装且仍匹配的四个入口和记录，保留其他文件与实例数据。无记录的安装不自动接管。

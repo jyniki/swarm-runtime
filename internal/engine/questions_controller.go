@@ -142,7 +142,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 			row.Served = "unknown"
 		}
 	}()
-	row.Failure = gatewayFailure(res)
+	row.Failure = gatewayFailure(res, row.Model)
 	if verifyRoutes([]Route{row}, routing.ControllerModel) != nil {
 		return result, errQuestionUnknown
 	}

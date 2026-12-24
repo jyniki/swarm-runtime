@@ -74,7 +74,7 @@ func TestNativeModelFailureBoundToCurrentAttempt(t *testing.T) {
 		}
 	}
 	check("")
-	for _, code := range []string{"classification_unverified", "quota_exhausted", "rate_limited", "limit_unspecified", "response_truncated"} {
+	for _, code := range []string{"responses_required", "classification_unverified", "quota_exhausted", "rate_limited", "limit_unspecified", "response_truncated"} {
 		a.Result.Routes = []Route{{Failure: "gateway rejected"}, {Failure: code}}
 		check(code)
 	}
@@ -296,21 +296,45 @@ func TestGatewayLimitEvidence(t *testing.T) {
 		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
 		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
 	} {
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup); got != tc.failure {
 			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
 		}
 	}
 }
 
+func TestControllerRequiresResponses(t *testing.T) {
+	const raw = `{"error":{"type":"invalid_request_error","code":null,"message":"OpenAI: gpt-6.3-astra requires Responses for tool calls; this account only supports Chat Completions"}}`
+	for _, tc := range []struct {
+		status            int
+		group, body, want string
+	}{
+		{400, routing.ControllerGroup, raw, "responses_required"},
+		{400, routing.WorkerGroup, raw, "gateway rejected"},
+		{400, routing.ControllerGroup, raw + `{}`, "gateway rejected"},
+		{400, routing.ControllerGroup, raw + strings.Repeat(" ", 64<<10), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "Completions", "Completions PRIVATE", 1), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "null", `"other"`, 1), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "null", `"insufficient_quota"`, 1), "quota_exhausted"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "invalid_request_error", "other", 1), "gateway rejected"},
+		{403, routing.ControllerGroup, raw, "gateway rejected"},
+		{429, routing.ControllerGroup, raw, "limit_unspecified"},
+	} {
+		res := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
+		if got := gatewayFailure(res, tc.group); got != tc.want {
+			t.Errorf("%s %d: want %s, got %s", tc.group, tc.status, tc.want, got)
+		}
+	}
+}
+
 func TestGatewayRejection(t *testing.T) {
-	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`)); got != "gateway rejected" {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup); got != "gateway rejected" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct{ code, failure string }{
 		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

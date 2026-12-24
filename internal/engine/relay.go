@@ -144,9 +144,9 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 	return jsonBytes(body), known(effort), nil
 }
 
-func gatewayFailure(res *http.Response) string {
+func gatewayFailure(res *http.Response, group string) string {
 	if res.StatusCode != http.StatusOK {
-		return rejectedFailure(res.StatusCode, res.Body)
+		return rejectedFailure(res.StatusCode, res.Body, group)
 	}
 	values := res.Header.Values("X-Magpie-Classifier-Status")
 	if len(values) == 0 {
@@ -245,7 +245,7 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
 		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
 		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
-		if row.Failure = gatewayFailure(res); row.Failure != "" {
+		if row.Failure = gatewayFailure(res, row.Model); row.Failure != "" {
 			publish()
 			if res.StatusCode == http.StatusOK {
 				http.Error(w, row.Failure, http.StatusBadGateway)

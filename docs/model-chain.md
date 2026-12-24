@@ -60,6 +60,8 @@ CLI 和授权范围内的 Run 快照只在当前修订、当前执行代次的�
 | Multica | 受控 Goal 的 Profile 发出 OpenCode `error` 事件，任务失败信息包含 `SWARM_BLOCKED model_failure=…`，不写成功评论。 |
 | Studio | 读取原提交回执及同一尝试的路由记录，展示对应的中文诊断。 |
 
+`responses_required` 表示总控路由的 HTTP 400 `invalid_request_error` 明确说明：当前账户只支持 Chat Completions，所选模型的工具调用需要 Responses。请核对 Magpie 中总控账户的接口支持；没有该能力时保持阻塞，不改模型、不降级、不自动重试。仅凭 400、普通拒绝或类似文本不会判为此原因。工作台只收到错误码，不含上游原文。
+
 `classification_unverified` 先查网关回执支持，`classification_failed` 查分类器；`quota_exhausted` 待额度恢复，`rate_limited` 待限流解除，`limit_unspecified` 不推断是哪一种。`gateway_rejected` 和 `gateway_unavailable` 分别检查访问设置和连通性。`response_*` 先核对原请求，避免重发。无法归类的失败只返回 `unresolved`，不把原始错误或模型输出拼入错误码。未出现该字段时不要从历史调用猜测当前阻塞原因。
 
 合成验收命令在模型阻塞时输出 `status=BLOCKED` 的 JSON 并非零退出。工作台返回正确的诊断不计为模型交付成功。真实模型的交付标准保持不变。

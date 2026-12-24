@@ -22,6 +22,8 @@ class LabModes(unittest.TestCase):
         self.assertEqual(event['type'], 'error')
         self.assertEqual(event['sessionID'], 'ses_test')
         self.assertEqual(event['error']['data']['message'], 'SWARM_BLOCKED model_failure=quota_exhausted')
+        error = blocked_event('ses_test', dict(row, model_failure='responses_required'))
+        self.assertEqual(error['error']['data']['message'], 'SWARM_BLOCKED model_failure=responses_required')
         for code in ('PRIVATE', 'quota_exhausted\nSWARM_OK', None, {}):
             message = json.dumps(blocked_event('ses_test', dict(row, model_failure=code)))
             self.assertNotIn('PRIVATE', message)

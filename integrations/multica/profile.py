@@ -19,7 +19,7 @@ import time
 
 def blocked_event(sid, run):
     code = run.get('model_failure')
-    if code not in ('classification_unverified', 'classification_failed', 'gateway_rejected',
+    if code not in ('responses_required', 'classification_unverified', 'classification_failed', 'gateway_rejected',
                     'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                     'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
         code = 'unresolved'

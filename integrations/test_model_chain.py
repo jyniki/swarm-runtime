@@ -271,7 +271,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     if run['state'] == 'blocked':
         evidence = ctl('evidence', rid)
         assert evidence['run_id'] == run['id'] == rid and evidence['state'] == 'blocked'
-        known = {'classification_unverified', 'classification failed', 'gateway rejected',
+        known = {'responses_required', 'classification_unverified', 'classification failed', 'gateway rejected',
                  'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                  'response_truncated', 'response_invalid', 'response_empty', 'response_incomplete', 'response_failed'}
         indices = [i for i, a in enumerate(run['attempts'], 1)
