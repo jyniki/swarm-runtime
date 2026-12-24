@@ -4,7 +4,10 @@
 
 ## Unreleased
 
-- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/1` 和三个独立的 Controller、Worker、Classifier 端点。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
+- **证据格式变化**：分类服务返回非 200 响应时，`inspect` 路由和 `evidence` 调用新增 `classifier_status`，生成 HTTP 状态保持 `0`。额度耗尽、限流和原因不明的 429 分别记录。严格解析回执的客户端须使用[当前 Schema](docs/swarm-4-schema.json)。
+- **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
+- **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。
+- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/1` 和 Controller、Worker、Classifier 三个显式服务地址（可共用同一网关）。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
 - **固定职责**：Codex 负责 `group/swarm-controller`，Jcode 负责 `group/swarm-worker`；分类器只决定当前任务的推理强度。请求模型、分类建议、实际模型、有效档位和费用分别记录，未知值不推断。
 - **Fail-closed 路由**：分类超时、空值、非法响应、服务失败或端点检查失败时，不发送生成请求，也不跨模型重试。
 - **原生诊断**：`swarmctl route-check` 只检查端点和密钥配置，不发送模型请求；`swarmctl doctor` 额外检查本机工具、项目基线和公开路由证据。
