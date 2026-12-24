@@ -156,16 +156,23 @@ REPLAY_REQUEST = 'high'
 EFFORTS = ('minimal', *TARGETS, 'max', 'ultra', 'persistent')
 
 
-def assess_replay(group, level, calls, status, headers):
+CLASSIFIER_FAULTS = {None: 'classifier_503', '': 'classifier_empty', 'not-a-level': 'classifier_invalid',
+                     '99': 'classifier_out_of_range'}
+REPLAY_CASES = tuple((level, False) for level in range(1, len(TARGETS) + 1)) + tuple(
+    (value, stream) for stream in (False, True) for value in CLASSIFIER_FAULTS)
+
+
+def assess_replay(group, level, calls, status, headers, stream=False):
     model = route_fixture.MODELS[group].split('/')[1]
     generated = [(name, effort) for name, effort in calls if name != 'jev-latest']
     classifiers = len(calls) - len(generated)
-    success = [v.strip().lower() in ('ok', 'success', 'succeeded') for v in headers]
+    success = [v.strip().lower() in ('ok', 'success', 'succeeded') for header in headers for v in header.split(',')]
     sent = generated[0][1] if len(generated) == 1 else None
     if sent not in EFFORTS:
         sent = 'unknown'
     failure = None
-    if level is None:
+    scenario = CLASSIFIER_FAULTS.get(level, 'control')
+    if scenario != 'control':
         if generated:
             failure = 'generation_after_classifier_failure'
         elif not classifiers or not 400 <= status < 600 or any(success):
@@ -178,14 +185,14 @@ def assess_replay(group, level, calls, status, headers):
         failure = 'classification_failed'
     elif sent == 'unknown':
         failure = 'missing_effort'
-    return dict(group=group, scenario='control' if level else 'classifier_503', http=status,
-                requested=REPLAY_REQUEST, target=TARGETS[level-1] if level else None, sent=sent,
+    return dict(group=group, scenario=scenario, stream=stream, http=status,
+                requested=REPLAY_REQUEST, target=TARGETS[level-1] if scenario == 'control' else None, sent=sent,
                 model=model if len(generated) == 1 and generated[0][0] == model else 'unknown',
                 classifier_calls=classifiers, generation_calls=len(generated), classifier_receipts=len(headers),
                 passed=failure is None, failure=failure)
 
 
-def probe_replay(group, level):
+def probe_replay(group, level, stream):
     with tempfile.TemporaryDirectory(prefix='swarm-routing-') as tmp, Upstream(True, level) as upstream:
         root = Path(tmp).resolve()
         env = env_for(root)
@@ -202,23 +209,24 @@ def probe_replay(group, level):
         else:
             path = '/v1/chat/completions'
             payload = dict(model=group, reasoning_effort=REPLAY_REQUEST, messages=[dict(role='user', content=task)])
+        payload['stream'] = stream
         with service(['magpie', 'serve'], env, root, env['MAGPIE_ADDR']):
             with contextlib.closing(http.client.HTTPConnection(env['MAGPIE_ADDR'], timeout=45)) as conn:
                 conn.request('POST', path, json.dumps(payload), {'Content-Type': 'application/json'})
                 response = conn.getresponse()
                 headers = response.headers.get_all('X-Magpie-Classifier-Status') or []
                 response.read()
-        result = assess_replay(group, level, upstream.records, response.status, headers)
+        result = assess_replay(group, level, upstream.records, response.status, headers, stream)
         return dict(result, gateway=version, endpoint=path)
 
 
-def replay():
+def replay(expected_version=None):
     rows = []
     failures = []
     for group in route_fixture.MODELS:
-        for level in (*range(1, len(TARGETS) + 1), None):
+        for level, stream in REPLAY_CASES:
             try:
-                row = probe_replay(group, level)
+                row = probe_replay(group, level, stream)
             except (OSError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException) as exc:
                 return dict(models='synthetic', passed=False, offline_routing=rows,
                             failures=[*failures, 'probe_unavailable'], error=type(exc).__name__, group=group)
@@ -230,7 +238,8 @@ def replay():
             levels = [EFFORTS.index(value) for value in sent]
             if levels != sorted(levels) or len(set(levels)) < 2:
                 failures.append(group + ':effort_mapping')
-    if len({row['gateway'] for row in rows}) != 1:
+    versions = {row['gateway'] for row in rows}
+    if len(versions) != 1 or (expected_version is not None and versions != {expected_version}):
         failures.append('gateway_changed')
     return dict(models='synthetic', offline_routing=rows, passed=not failures, failures=failures)
 

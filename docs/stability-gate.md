@@ -10,7 +10,11 @@
 python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"
 ```
 
-先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮分类、六次生成及补丁。成功时 `control.json` 保留实际观察到的分类与出口。正常对照被阻塞时只保留 Run、网关、脱敏失败分类、Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时没有 `gateway.jsonl` 或 `limits.jsonl`。接着执行[七项故障检查](model-chain.md#正式模型验收前的故障检查)，将每个独立 Run 的结果写入 `gateway.jsonl`。最后执行[额度耗尽和限流对照](model-chain.md#总控额度与限流对照)，写入 `limits.jsonl`。十个 Run 必须互不重复，使用同一版本的网关。`summary.json` 分别在 `gateway`、`limits` 下记录两组检查的完成数、失败项及文件摘要，`gateway.passed` 表示整个网关检查通过。`request_limit=0` 指无真实模型样本，合成上游仍会收到请求。异常时查看 `active` 指向的步骤，已写入的行保留。故障输出中的 `injected` 记录在 Worker 或评审阶段收到 503 的分类请求，重复条目是网关重试，不能据此推算派工次数。
+先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮分类、六次生成及补丁。成功时 `control.json` 保留实际观察到的分类与出口。正常对照被阻塞时只保留 Run、网关、脱敏失败分类、Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
+
+正常对照通过后，用同版网关执行 [24 例独立回放](model-chain.md#单独检查-magpie)。`replay.json` 记录两组的出口映射、普通及流式请求的分类故障结果。`summary.json` 的 `replay` 记录完成数、失败原因和文件摘要；失败时 `gateway.failed=["replay"]`，不再运行故障链或真实服务。回放不创建 Run。
+
+接着执行[七项故障检查](model-chain.md#正式模型验收前的故障检查)，将每个独立 Run 的结果写入 `gateway.jsonl`。最后执行[额度耗尽和限流对照](model-chain.md#总控额度与限流对照)，写入 `limits.jsonl`。十个 Run 必须互不重复，使用同一版本的网关。`summary.json` 分别在 `gateway`、`limits` 下记录两组检查的完成数、失败项及文件摘要，`gateway.passed` 表示整个网关检查通过。`request_limit=0` 指无真实模型样本，合成上游仍会收到请求。异常时查看 `active` 指向的步骤，已写入的行保留。故障输出中的 `injected` 记录在 Worker 或评审阶段收到 503 的分类请求，重复条目是网关重试，不能据此推算派工次数。
 
 两种 429 都必须在唯一一次规划请求后停止，且结构化回执与注入的错误相符。`limits.failed` 中的 `stop` 表示未证实只请求一次且停止，`cause` 表示已停止但无法准确区分原因，`identity` 表示网关版本或 Run 身份不匹配。原七项故障与这两项独立计数，任一失败都不能进入真实验收。
 
@@ -20,7 +24,7 @@ python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDA
 
 ## 单次远端验收
 
-真实模型测试统一从 `stability_gate.py` 启动。只有在隔离节点已经安装同版 Runtime，且有真实模型调用授权时，才从以下命令中选择一条。每条命令都要指定本机干净提交的发布检查目录 `CANDIDATE` 和全新输出目录。首次 SSH 前会自动重新执行正常对照、七项故障检查及两项 429 对照。不读取上次的通过结论。
+真实模型测试统一从 `stability_gate.py` 启动。只有在隔离节点已经安装同版 Runtime，且有真实模型调用授权时，才从以下命令中选择一条。每条命令都要指定本机干净提交的发布检查目录 `CANDIDATE` 和全新输出目录。首次 SSH 前会自动重新执行正常对照、24 例分类回放、七项故障检查及两项 429 对照。不读取上次的通过结论。
 
 ```sh
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series hybrid-once --output "$REPORT/cli"

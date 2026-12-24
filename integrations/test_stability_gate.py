@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import benchmark
 import live
 import dual_node
 import managed_live
@@ -22,6 +23,43 @@ from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
+    def setUp(self):
+        def probe(group, level, stream):
+            calls = [('jev-latest', None)]
+            normal = isinstance(level, int)
+            if normal:
+                calls.append((benchmark.route_fixture.MODELS[group].split('/')[1], benchmark.TARGETS[level-1]))
+            row = benchmark.assess_replay(group, level, calls, 200 if normal else 502, ['ok'] if normal else [], stream)
+            return dict(row, gateway='m')
+        self.probe = self.enterContext(patch.object(benchmark, 'probe_replay', side_effect=probe))
+
+    def test_replay_blocks_before_streaming_fault_runs_and_live_submission(self):
+        probe = self.probe.side_effect
+        for issue in ('generated', 'version'):
+            def faulty(group, level, stream):
+                row = probe(group, level, stream)
+                if level == '99' and stream and group.endswith('worker'):
+                    if issue == 'generated':
+                        row.update(passed=False, failure='generation_after_classifier_failure', generation_calls=1)
+                    else:
+                        row['gateway'] = 'other'
+                return row
+            self.probe.side_effect = faulty
+            with self.subTest(issue=issue), tempfile.TemporaryDirectory() as folder, \
+                 patch.object(gate, 'local_tools', return_value={'magpie':'m'}), \
+                 patch.object(gate, 'gateway_control', return_value=self.control()), \
+                 patch.object(gate, 'gateway_results', side_effect=AssertionError('faults started')), \
+                 patch.object(live, 'service', side_effect=AssertionError('live service started')):
+                out = Path(folder)/'result'
+                with self.assertRaisesRegex(RuntimeError, 'replay'):
+                    live.exercise(Path(__file__), out)
+                summary = json.loads((out/'gateway/summary.json').read_text())
+                self.assertFalse(summary['passed'])
+                self.assertEqual(summary['active'], 'replay.json')
+                self.assertEqual(summary['replay']['completed'], 24)
+                self.assertEqual(summary['replay']['sha256'], gate.digest(out/'gateway/replay.json'))
+                self.assertFalse((out/'gateway/gateway.jsonl').exists())
+
     def candidate_dir(self, root):
         release = Path(root) / 'release'
         release.mkdir()
@@ -413,7 +451,7 @@ esac
                 gate.verify_local_gateway(exe, out, receipt, dict(magpie_cli_version='m'))
 
     def test_single_entry_requires_same_binary_and_gateway(self):
-        for drift in ('binary', 'version', 'control.json', 'gateway.jsonl', 'limits.jsonl', 'summary.json', 'none'):
+        for drift in ('binary', 'version', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl', 'summary.json', 'none'):
             with self.subTest(drift=drift), tempfile.TemporaryDirectory() as root:
                 out = Path(root) / 'result'
                 exe = Path(root) / 'swarmctl'

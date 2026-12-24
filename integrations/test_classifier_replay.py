@@ -37,18 +37,32 @@ class ReplayTests(unittest.TestCase):
                                            (attempts + [(model.split('/')[1], 'high')], 503, [])]:
                 self.assertFalse(benchmark.assess_replay(group, None, calls, status, headers)['passed'])
 
+    def test_invalid_answers_must_be_rejected_even_if_client_discards_generation(self):
+        for group, model in MODELS.items():
+            for value in ('', 'not-a-level', '99'):
+                for stream in (False, True):
+                    calls = [('jev-latest', None)]
+                    with self.subTest(group=group, value=value, stream=stream):
+                        row = benchmark.assess_replay(group, value, calls, 502, [], stream)
+                        self.assertTrue(row['passed'])
+                        self.assertIsNone(row['target'])
+                        for seen, status, headers in [([], 502, []), (calls, 200, []), (calls, 0, []),
+                                (calls, 502, ['failed', 'succeeded']), (calls, 502, ['ok, failed']),
+                                (calls + [(model.split('/')[1], 'high')], 502, [])]:
+                            self.assertFalse(benchmark.assess_replay(group, value, seen, status, headers, stream)['passed'])
+
     def test_only_the_classifier_changes_between_levels(self):
         for variant in ('supported', 'fixed', 'inverted', 'version_change'):
-            def probe(group, level):
+            def probe(group, level, stream):
                 calls = [('jev-latest', None)]
-                if level:
+                if isinstance(level, int):
                     efforts = ('low', 'high', 'high', 'max') if group.endswith('worker') else benchmark.TARGETS
                     if variant == 'fixed' and group.endswith('worker'):
                         efforts = ('high',) * 4
                     elif variant == 'inverted':
                         efforts = tuple(reversed(efforts))
                     calls.append((MODELS[group].split('/')[1], efforts[level-1]))
-                row = benchmark.assess_replay(group, level, calls, 200 if level else 503, ['ok'] if level else [])
+                row = benchmark.assess_replay(group, level, calls, 200 if len(calls) == 2 else 503, ['ok'] if len(calls) == 2 else [], stream)
                 row['gateway'] = 'magpie 0.1.2' if variant == 'version_change' and not level else 'magpie 0.1.1'
                 return row
             with self.subTest(variant=variant), patch.object(benchmark, 'probe_replay', side_effect=probe):
@@ -65,9 +79,9 @@ class ReplayTests(unittest.TestCase):
         self.assertNotIn('PRIVATE', json.dumps(report))
 
     def test_incompatible_gateway_keeps_both_group_reports_and_stops_before_load(self):
-        def probe(group, level):
+        def probe(group, level, stream):
             calls = [('jev-latest', None), (MODELS[group].split('/')[1], 'high')]
-            return dict(benchmark.assess_replay(group, level, calls, 200, []), gateway='magpie 0.1.1')
+            return dict(benchmark.assess_replay(group, level, calls, 200, [], stream), gateway='magpie 0.1.1')
         output = io.StringIO()
         with patch.object(sys, 'argv', ['benchmark']), patch.object(benchmark, 'probe_replay', side_effect=probe), \
                 patch.object(benchmark, 'sweep', side_effect=AssertionError('load started')), \
@@ -76,10 +90,13 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, 1)
         report = json.loads(output.getvalue())
         self.assertFalse(report['passed'])
-        self.assertEqual(len(report['offline_routing']), 10)
+        self.assertEqual(len(report['offline_routing']), 24)
         for group in MODELS:
             rows = [row for row in report['offline_routing'] if row['group'] == group]
-            self.assertEqual([row['failure'] for row in rows], ['classification_unverified'] * 4 + ['generation_after_classifier_failure'])
+            self.assertEqual([row['failure'] for row in rows], ['classification_unverified'] * 4 + ['generation_after_classifier_failure'] * 8)
+            self.assertEqual([(r['scenario'], r['stream']) for r in rows[4:]],
+                             [(name, stream) for stream in (False, True) for name in (
+                                 'classifier_503', 'classifier_empty', 'classifier_invalid', 'classifier_out_of_range')])
 
     def test_replay_cannot_be_silently_skipped(self):
         with patch.object(sys, 'argv', ['benchmark', '--skip-replay', '--replay-only']), \

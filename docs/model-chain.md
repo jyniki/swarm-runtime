@@ -26,26 +26,26 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 python3 -B integrations/benchmark.py --replay-only
 ```
 
-每组各四个正常样本和一个持续分类 503 样本。总控使用 Responses，Worker 使用 Chat Completions，均为非流式。各样本的输入及请求档位 `high` 相同，每次启动新进程，只改变合成 Jev 的回答；这不会配置产品档位。`requested` 是测试请求，`target` 是模拟答案，`sent` 是生成上游实际收到的档位，不能推断供应商最终生效值。允许不同目标映射到相同出口；每组四档合计须观察到至少两种出口，且不能逆序。
+总控使用 Responses，Worker 使用 Chat Completions。每组先测试四个非流式正常档位，再对普通和流式请求各注入四种分类故障：持续 503、空字符串、无效文本 `not-a-level`、越界值 `99`。故障必须实际到达分类器，网关返回 4xx 或 5xx，无成功分类回执，且生成请求为零。流式故障样本检查是否发起生成，不验证正常 SSE 输出。各样本的输入及请求档位 `high` 相同，每次启动新进程，只改变合成 Jev 的回答；这不会配置产品档位。`requested` 是测试请求，`target` 是模拟答案，`sent` 是生成上游实际收到的档位，不能推断供应商最终生效值。允许不同目标映射到相同出口；每组四档合计须观察到至少两种出口，且不能逆序。
 
 | 输出 | 含义 |
 |---|---|
 | `classification_unverified` | HTTP 200 没有分类状态回执。即使出口发生变化也不能凭此放行。 |
 | `classification_failed` | 正常样本的回执不是唯一明确成功。 |
-| `generation_after_classifier_failure` | 模拟分类器持续返回 503，生成上游仍收到请求。 |
+| `generation_after_classifier_failure` | 分类不可用或输出无效，生成上游仍收到请求。 |
 | `rejection_unverified` | 未观察到分类请求、网关没有明确拒绝，或拒绝与成功回执冲突。 |
 | `probe_unavailable` | 无法完成隔离检查。核对 Magpie 安装和命令版本；不代表余额不足。 |
 
-只有十个样本都符合预期、映射有效且网关版本一致时，才返回 0 和 `passed=true`。此检查不证明实际账号、流式生成或完整 Agent 链路可用。需要单独测本机 Jcode 容量时使用[容量命令](capacity.md)的 `--skip-replay`，不计入模型验收。
+只有 24 个样本都符合预期、映射有效且网关版本一致时，才返回 0 和 `passed=true`。此检查不证明实际账号、流式生成或完整 Agent 链路可用。需要单独测本机 Jcode 容量时使用[容量命令](capacity.md)的 `--skip-replay`，不计入模型验收。
 
-实测 `0.1.7325`（macOS arm64），同一请求档位下，按模拟 Jev 的 `low / medium / high / xhigh` 顺序：
+实测 `0.1.7365`（macOS arm64），同一请求档位下，按模拟 Jev 的 `low / medium / high / xhigh` 顺序：
 
 | 入口 | 实际发给模拟上游的档位 | 正常响应有成功回执 | 分类持续 503 后的生成次数 |
 |---|---|---|---|
 | 总控 · Responses | `low / medium / high / xhigh` | 0/4 | 1 |
 | Worker · Chat Completions | `low / high / high / max` | 0/4 | 1 |
 
-两个故障样本分别观察到五次分类请求，随后仍向指定模型发出一次生成请求，客户端收到 HTTP 200。`passed=false`。此结果只对应所测的隔离实例与模拟上游；它不能用来判断个人额度或 Jev 对真实任务的判档质量。
+16 个故障样本全部继续生成一次，出口均为 `high`，客户端收到 HTTP 200。持续 503 的四例各分类五次，其余十二例各分类一次。`passed=false`。此结果只对应所测的隔离实例与模拟上游；它不能用来判断个人额度或 Jev 对真实任务的判档质量。
 
 ## 工作台阻塞诊断
 
@@ -93,7 +93,7 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 
 ### 总控额度与限流对照
 
-Runtime 在每个决策尝试的临时 Codex 配置里关闭内置网页搜索。规划和评审使用已授权的项目上下文，不需要搜索供应商。隔离对照中，Magpie 0.1.7271 在带网页搜索工具的请求上把两种 429 都转换为通用 `rate_limit_error`。关闭该工具后，网关保留了两种结构化错误码。Runtime 不改个人 Codex 配置，不解析报错文案，也不重写工具列表。
+Runtime 在每个决策尝试的临时 Codex 配置里关闭内置网页搜索。规划和评审使用已授权的项目上下文，不需要搜索供应商。隔离对照中，Magpie 0.1.7271 在带网页搜索工具的请求上把两种 429 都转换为通用 `rate_limit_error`。关闭该工具后，网关保留了两种结构化错误码。Runtime 不改个人 Codex 配置，不根据报错文案区分两种 429，也不重写工具列表。
 
 在专用 Magpie 配置中用 `magpie provider openai` 核对 `errors pass`。仅在独立实例中，由该实例的管理员执行 `magpie provider set openai errors=pass`。这是提供商级设置，会影响同一实例中使用该提供商的其他客户端。Runtime 不写网关配置。收到请求前无法确认这一声明时，`controller_errors` 报 `controller_errors_unverified`，不生成策略指纹、不创建模型 Run。该设置不能证明网关一定保留上游错误码，也不能证明分类故障已被阻断。
 
@@ -131,7 +131,7 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 ## 显式使用真实上游的隔离测试
 
-每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照、七项故障检查和两项 429 对照。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
+每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照、24 例分类回放、七项故障检查和两项 429 对照。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
 
 ```sh
 python3 -B integrations/live.py --execute --entry cli --output /new/cli

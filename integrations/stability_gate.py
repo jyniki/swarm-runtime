@@ -13,6 +13,7 @@ import time
 from interval_demo import verify_routes
 from release_check import digest, snapshot
 from release_verify import check_files
+import benchmark
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
 
@@ -62,7 +63,7 @@ def save_summary(out, summary):
 
 
 def gateway_files(summary):
-    return {'control.json': summary['gateway']['control_sha256'],
+    return {'control.json': summary['gateway']['control_sha256'], 'replay.json': summary['replay']['sha256'],
             'gateway.jsonl': summary['gateway']['sha256'], 'limits.jsonl': summary['limits']['sha256']}
 
 
@@ -123,6 +124,18 @@ def check_gateway(exe, out, summary, save, current):
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
         raise RuntimeError('gateway control failed')
     version = pin['local_tools']['magpie']
+    summary['active'] = 'replay.json'
+    save()
+    replay = benchmark.replay(expected_version=version)
+    path = out / summary['active']
+    data = (json.dumps(replay, indent=2) + '\n').encode()
+    with path.open('xb') as stream:
+        stream.write(data)
+    summary['replay'] = dict(passed=replay['passed'], completed=len(replay['offline_routing']),
+                             failed=replay['failures'], sha256=hashlib.sha256(data).hexdigest())
+    if replay['passed'] is not True:
+        summary['gateway']['failed'] = ['replay']
+        raise RuntimeError('gateway replay failed: ' + ', '.join(replay['failures']))
     rows = record_cases(out, summary, save, 'gateway', gateway_results(exe))
     failed = gateway_failures(rows, version, control['run'])
     summary['gateway']['failed'] = failed
@@ -165,7 +178,7 @@ def local_gateway(exe, out, entry):
 
 
 def verify_local_gateway(exe, out, receipt, policy):
-    if set(receipt['files']) != {'summary.json', 'control.json', 'gateway.jsonl', 'limits.jsonl'}:
+    if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
     if (policy.get('magpie_cli_version') != pin['local_tools']['magpie']

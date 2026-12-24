@@ -149,7 +149,7 @@ swarmctl route-check
 
 任务已停止时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。缺少判档回执、额度耗尽和临时限流需要分别处理。T3、Orca 和 Multica 也会在原入口返回[本次模型阻塞原因](docs/model-chain.md#工作台阻塞诊断)，无需向另一个工作台重新提交。
 
-实测 Magpie `0.1.7325` 能改变出口档位，但两个组均未返回成功的 `X-Magpie-Classifier-Status`，分类失败后仍会生成。Runtime 因 `classification_unverified` 停止，当前不能完成模型交付。正式验收另需通过[本机网关检查](docs/stability-gate.md#本机网关检查)，包括正常对照、[七种故障](docs/model-chain.md#正式模型验收前的故障检查)和[两种 429](docs/model-chain.md#总控额度与限流对照)。真实生效档位未知时保持未知。
+实测 Magpie `0.1.7365` 能改变出口档位，但两个组均未返回成功的 `X-Magpie-Classifier-Status`，分类失败后仍会生成。Runtime 因 `classification_unverified` 停止，当前不能完成模型交付。正式验收另需通过[本机网关检查](docs/stability-gate.md#本机网关检查)，包括正常对照、[24 例分类回放](docs/model-chain.md#单独检查-magpie)、[七种故障](docs/model-chain.md#正式模型验收前的故障检查)和[两种 429](docs/model-chain.md#总控额度与限流对照)。真实生效档位未知时保持未知。
 
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-4-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
 
