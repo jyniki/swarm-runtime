@@ -1,12 +1,13 @@
 GO ?= go
 BIN ?= $(HOME)/.local/bin
+SWARM_BUILD_DIR := bin
 SWARM_BUILD = GOWORK=off CGO_ENABLED=0 $(GO) build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w'
 .PHONY: build test verify install uninstall smoke linux darwin
 build:
-	$(SWARM_BUILD) -o bin/swarmctl ./cmd/swarmctl
-	ln -sf swarmctl bin/swarm
-	ln -sf swarmctl bin/swarmd
-	ln -sf swarmctl bin/swarm-mcp
+	$(SWARM_BUILD) -o "$(SWARM_BUILD_DIR)/swarmctl" ./cmd/swarmctl
+	ln -sf swarmctl "$(SWARM_BUILD_DIR)/swarm"
+	ln -sf swarmctl "$(SWARM_BUILD_DIR)/swarmd"
+	ln -sf swarmctl "$(SWARM_BUILD_DIR)/swarm-mcp"
 test:
 	$(GO) test -race ./...
 verify: test

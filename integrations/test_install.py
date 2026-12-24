@@ -15,9 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InstallTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(prefix='swarm-reference-')
+        cls.addClassCleanup(tmp.cleanup)
+        cls.reference = Path(tmp.name).resolve()/'swarmctl'
+        subprocess.run(['make', 'build', f'SWARM_BUILD_DIR={cls.reference.parent}'], cwd=ROOT,
+                       check=True, timeout=120, stdout=subprocess.DEVNULL)
+
     def setUp(self):
-        subprocess.run(['make', 'build'], cwd=ROOT, check=True, timeout=120,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         tmp = tempfile.TemporaryDirectory(prefix='swarm-install-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -62,8 +68,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual({p.name for p in self.bin.iterdir()}, {'swarmctl', *ALIASES, '.swarm-install.json'})
         command = self.bin/'swarmctl'
         self.assertFalse(command.is_symlink())
-        self.assertTrue(filecmp.cmp(ROOT/'bin/swarmctl', command, shallow=False))
-        version = subprocess.check_output([ROOT/'bin/swarmctl', 'version'])
+        self.assertTrue(filecmp.cmp(self.reference, command, shallow=False))
+        version = subprocess.check_output([self.reference, 'version'])
         for name in ('swarmctl', *ALIASES):
             if name != 'swarmctl':
                 self.assertEqual((self.bin/name).readlink(), Path('swarmctl'))
@@ -163,9 +169,9 @@ class InstallTest(unittest.TestCase):
     def test_competing_entry_during_build_is_preserved(self):
         builder = self.root/'builder'
         builder.write_text('#!/bin/sh\nset -eu\nwhile [ "$1" != -o ]; do shift; done\n'
-                           'cp bin/swarmctl "$2"\necho other > "$BIN/swarmd"\n')
+                           'cp "$REFERENCE" "$2"\necho other > "$BIN/swarmd"\n')
         builder.chmod(0o700)
-        result = self.install(f'GO={builder}')
+        result = self.install(f'GO={builder}', f'REFERENCE={self.reference}')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([p.name for p in self.bin.iterdir()], ['swarmd'])
         self.assertEqual((self.bin/'swarmd').read_text(), 'other\n')
