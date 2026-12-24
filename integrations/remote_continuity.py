@@ -239,6 +239,53 @@ class UserService:
         )
 
 
+def delivery_record(root, env, cli, snapshot):
+    rid = snapshot["id"]
+    tree = Path(snapshot["delivery"]).resolve(strict=True)
+    assert tree.is_relative_to(root / "trees")
+    evidence, events = cli("evidence", rid), cli("events", rid)
+    assert evidence["configured_checks_passed"] and evidence["calls"] == []
+    assert events[-1]["seq"] == snapshot["event_cursor"]
+    patch = subprocess.check_output(["git", "diff", "--cached", "--binary"], env=env, cwd=tree, timeout=4)
+    assert patch and not subprocess.check_output(
+        ["git", "status", "--porcelain"], env=env, cwd=root / "demo", timeout=4
+    )
+    return dict(snapshot=snapshot, evidence=evidence, events=events, patch=hashlib.sha256(patch).hexdigest())
+
+
+def observe_delivery(root, binary, env):
+    def read(*args):
+        return json.loads(subprocess.check_output([binary, *args], cwd=root / "demo", env=env, timeout=4))
+
+    rid = json.loads((root / "session.json").read_text())["id"]
+    snapshot = read("inspect", rid)
+    if snapshot["state"] != "awaiting_review":
+        return
+    assert snapshot["id"] == rid
+    record = delivery_record(root, env, read, snapshot)
+    with (root / "observed.json").open("x") as stream:
+        json.dump(dict(record, at=time.monotonic_ns()), stream)
+
+
+def confirm_delivery(before, current, timeline):
+    at = before["at"]
+    assert timeline["verified"] < at < timeline["reconnected"]
+    assert before == dict(current, at=at)
+    snapshot = current["snapshot"]
+    assert snapshot["state"] == "awaiting_review"
+    return dict(at=at, run=snapshot["id"], state=snapshot["state"], cursor=snapshot["event_cursor"],
+                attempts=[a["id"] for a in snapshot["attempts"]], patch=current["patch"])
+
+
+def verify_window(report, offline):
+    receipt = report["offline_receipt"]
+    t = report["timeline_ns"]
+    assert receipt and t["verified"] < receipt["at"] < t["reconnected"]
+    assert receipt["at"] - t["ready"] < offline
+    assert receipt["run"] == report["run_id"] and receipt["state"] == "awaiting_review"
+    assert receipt["attempts"] == report["attempts"] and receipt["patch"] == report["delivery_sha256"]
+
+
 def supervise(root, binary, env, managed):
     """Detached watchdog owns only its own process, including on client failure."""
     os.setsid()
@@ -263,6 +310,8 @@ def supervise(root, binary, env, managed):
                     and not (root / "stop").exists()
                     and time.monotonic() < deadline
                 ):
+                    if (root / "verified").is_file() and not (root / "observed.json").exists():
+                        observe_delivery(root, binary, env)
                     time.sleep(0.1)
             finally:
                 service.terminate()
@@ -432,8 +481,11 @@ def remote(tag, phase, managed, expected, release):
         delivery = Path(result["delivery"]).resolve(strict=True)
         assert delivery.is_relative_to(root / "trees")
         assert [(delivery / name).read_text() for name in ("first.txt", "second.txt")] == ["one", "two"]
-        evidence = cli("evidence", rid)
-        assert evidence["configured_checks_passed"] and evidence["calls"] == []
+        current = delivery_record(root, env, cli, result)
+        receipt = None
+        if not managed:
+            before = json.loads((root / "observed.json").read_text())
+            receipt = confirm_delivery(before, current, timeline)
         assert submit() == rid and cli("inspect", rid)["attempts"] == attempts
         assert not run("git", "status", "--porcelain")
         return dict(
@@ -444,9 +496,8 @@ def remote(tag, phase, managed, expected, release):
             protocol=health["protocol"],
             timeline_ns=timeline,
             attempts=[a["id"] for a in attempts],
-            delivery_sha256=hashlib.sha256(
-                subprocess.check_output(["git", "diff", "--cached", "--binary"], env=env, cwd=delivery)
-            ).hexdigest(),
+            delivery_sha256=current["patch"],
+            offline_receipt=receipt,
             same_instance=True,
             original_clean=True,
             duplicate_suppressed=True,
@@ -529,7 +580,9 @@ def main():
     # Compare durations only, not absolute clock values on two different hosts.
     assert closed - start < t["second_started"] - t["ready"] < offline
     if not args.managed:
-        assert t["verified"] - t["ready"] < offline
+        verify_window(report, offline)
+    else:
+        assert report["offline_receipt"] is None and t["verified"] > t["reconnected"]
     report.update(
         first_session_ns=closed - start,
         client_absent_ns=offline,

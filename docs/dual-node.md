@@ -22,7 +22,7 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 
 ## SW-014 · 客户端离线边界
 
-`python3 -B integrations/remote_continuity.py --host rt_dev` 使用临时 Linux 协调器与固定动作。第一条专用 SSH 会话退出后才允许第二个依赖任务启动；第二条会话复核同实例、交付、重复请求与回收。按远端单调时钟比对时间，不切断系统网络或改动电源。样本 `5085aa54312a019d6bf66100` 在客户端离开约 8 秒期间完成后续调度与验证，重连仍为原 3 次尝试。无模型请求。常驻 Demo 见下文；网络分区与跨机迁主另验。
+`python3 -B integrations/remote_continuity.py --host rt_dev` 使用临时 Linux 协调器与固定动作。第一条专用 SSH 会话退出后才允许第二个依赖任务启动；断开期间由远端看门狗只读核对 `awaiting_review` 快照、事件、验收证据和暂存补丁。第二条会话逐项比对，再验证同实例、原键去重与回收。`offline_receipt.at` 必须晚于检查程序的 `verified` 标记且落在客户端离线窗口内；仅有标记不能证明交付。`--managed` 需要重连后批准集成，因此 `offline_receipt` 为 `null`。按远端单调时钟比对时间，不切断系统网络或改动电源。样本 `5085aa54312a019d6bf66100` 在客户端离开约 8 秒期间完成后续调度与验证，重连仍为原 3 次尝试。无模型请求。常驻 Demo 见下文；网络分区与跨机迁主另验。
 
 ### SW-014 · 非登录用户服务与真实模型
 
