@@ -29,6 +29,54 @@ def snapshot(root):
     }
 
 
+def check_project_registration(exe):
+    with tempfile.TemporaryDirectory(prefix='swarm-registration-') as tmp:
+        root = Path(tmp).resolve()
+        state, repo, alias = root/'state', root/'sample', root/'link'
+        repo.mkdir()
+        alias.symlink_to(repo, target_is_directory=True)
+
+        def run(*args, home=state, cwd=root, ok=True):
+            result = subprocess.run([exe, *args], cwd=cwd, env=fixture_env(root, home, 8741),
+                                    capture_output=True, timeout=10)
+            assert (result.returncode == 0) == ok, (args[0], result.stderr)
+            return result.stdout
+
+        def git(path, *args):
+            return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=demo',
+                                            '-c', 'user.email=demo@example.invalid', *args],
+                                           env=git_env(), cwd=path, timeout=10).decode().strip()
+
+        for path in (root/'missing', repo):
+            run('init', '--project', path, ok=False)
+            assert not state.exists(), 'Rejected project created instance state'
+        git(repo, 'init', '-q')
+        state.mkdir()
+        for args in [('--name', 'sample'), ('--project', ''), ('--project', repo),
+                     ('--project', repo, '--name', 'bad/name')]:
+            run('init', *args, ok=False)
+            assert not list(state.iterdir()), 'Rejected registration reserved the empty directory'
+        git(repo, 'commit', '--allow-empty', '-qm', 'base')
+        run('init', '--project', repo, home=alias/'nested'/'state', ok=False)
+        assert not (repo/'nested').exists()
+        run('init', '--project', alias, '--name', 'sample')
+        project = json.loads(run('project', 'resolve', 'sample'))
+        assert project['root'] == str(repo) and project['head'] == git(repo, 'rev-parse', 'HEAD')
+        extra = root/'extra'
+        extra.mkdir()
+        git(extra, 'init', '-q')
+        before = snapshot(state)
+        run('project', 'add', 'extra', extra, ok=False)
+        run('project', 'add', 'implicit', '', cwd=repo, ok=False)
+        run('init', '--project', repo, ok=False)
+        assert snapshot(state) == before
+        git(extra, 'commit', '--allow-empty', '-qm', 'base')
+        added = json.loads(run('project', 'add', 'extra', extra))
+        assert added == json.loads(run('project', 'resolve', 'extra'))
+        assert not git(repo, 'status', '--porcelain') and not git(extra, 'status', '--porcelain')
+    print('PASS: invalid project leaves no state, retry with alias succeeds, failed add preserves configuration')
+
+
 def check_install(exe):
     with tempfile.TemporaryDirectory(prefix="swarm-install-") as tmp:
         root = Path(tmp).resolve()
@@ -559,6 +607,7 @@ def check_cli(exe):
 
 if __name__ == "__main__":
     exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
+    check_project_registration(exe)
     check_install(exe)
     check_diagnostics(exe)
     check_coordinator(exe)

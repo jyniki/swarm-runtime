@@ -100,6 +100,9 @@ func project(ctx context.Context, c Config, args []string) error {
 	}
 	name := args[1]
 	if args[0] == "add" && len(args) == 3 {
+		if args[2] == "" {
+			return errors.New("expected a nonempty project path")
+		}
 		unlock, err := lockFile(ctx, filepath.Join(home(), "init.lock"))
 		if err != nil {
 			return err
@@ -122,7 +125,8 @@ func project(ctx context.Context, c Config, args []string) error {
 			return errors.New("refusing to replace registered checkout")
 		}
 		c.Projects[name] = p
-		if _, e = resolve(ctx, c, name); e != nil {
+		path, sha, e := validateRegistration(ctx, c, name)
+		if e != nil {
 			return e
 		}
 		b, _ := json.MarshalIndent(c, "", "  ")
@@ -130,7 +134,10 @@ func project(ctx context.Context, c Config, args []string) error {
 			return e
 		}
 		fmt.Fprintln(os.Stderr, "restart swarmd to reload config")
-	} else if args[0] != "resolve" || len(args) != 2 {
+		reportProject(ctx, name, path, sha)
+		return nil
+	}
+	if args[0] != "resolve" || len(args) != 2 {
 		return errors.New(usage)
 	}
 	path, e := resolve(ctx, c, name)
@@ -144,8 +151,57 @@ func printProject(ctx context.Context, name, path string) error {
 	if e != nil {
 		return e
 	}
-	printJSON(map[string]string{"project": name, "root": path, "origin": origin(ctx, path), "head": sha})
+	reportProject(ctx, name, path, sha)
 	return nil
+}
+
+func reportProject(ctx context.Context, name, path, sha string) {
+	printJSON(map[string]string{"project": name, "root": path, "origin": origin(ctx, path), "head": sha})
+}
+
+func instanceAncestor(path string) (string, string, error) {
+	for {
+		_, err := os.Lstat(path)
+		if err == nil {
+			real, err := filepath.EvalSymlinks(path)
+			return path, real, err
+		}
+		if !os.IsNotExist(err) || path == filepath.Dir(path) {
+			return "", "", err
+		}
+		path = filepath.Dir(path)
+	}
+}
+
+func outsideProject(path, root string) bool {
+	project, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err != nil || !info.IsDir() || os.SameFile(project, info) {
+			return false
+		}
+		if p == filepath.Dir(p) {
+			return true
+		}
+	}
+}
+
+func validateRegistration(ctx context.Context, c Config, name string) (string, string, error) {
+	root, err := resolve(ctx, c, name)
+	if err != nil {
+		return "", "", err
+	}
+	_, real, err := instanceAncestor(home())
+	if err != nil || !outsideProject(real, root) {
+		return "", "", errors.New("use a SWARM_HOME directory outside the project")
+	}
+	sha, err := verifyBase(ctx, root, "")
+	if err != nil || !hashRE.MatchString(sha) {
+		return "", "", errors.New("project requires a committed HEAD; verify the checkout or create its first commit before registration")
+	}
+	return root, sha, nil
 }
 
 func origin(ctx context.Context, repo string) string {

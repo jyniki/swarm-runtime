@@ -12,6 +12,8 @@
 
 - **总控重试策略变更**：`route-check` 与 `doctor` 新增 `controller_errors`，无法核对 `openai` 的 `errors=pass` 时阻止派工。仅有 429、通用 `rate_limit_error` 或相互矛盾的额度与限流信号时，回执使用 `limit_unspecified`。通过[隔离对照](docs/model-chain.md#总控额度与限流对照)分别核对停止派工和原因识别。
 
+- **项目登记**：`init --project` 和 `project add` 要求 Git 根目录已有提交，实例位于项目外。项目校验失败不再创建实例锁或改写项目列表。空路径和单独的 `init --name` 会被拒绝；无项目时仍可直接 `swarmctl init`。
+
 - **发布预演**：手动运行 `Swarm Runtime release` 仅验证选中提交的 Linux 与 macOS 包，不再接受 `tag` 输入或发布。正式发布仅由版本 tag 推送触发，见[双平台流程](docs/release.md#github-双平台预演和发布)。
 
 - **模型预检与回执**：拒绝有额外路由值的模型组、缺少有效模型条目或声明数量不符的分类器清单。任务与侧问拒绝显式超时、回退或相互矛盾的分类状态。未提供分类状态的网关仍须通过[独立故障检查](docs/model-chain.md#正式模型验收前的故障检查)，仅凭 HTTP 200 不能证明判档成功。

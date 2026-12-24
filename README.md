@@ -96,7 +96,15 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 `openai`、`deepseek`、`jevgo` 三个提供商都不能设置备用模型。用 `magpie provider fallback <提供商>` 逐一核对，不追加目标模型。总控的 `openai` 提供商必须显式声明 `errors=pass`。在专用 Magpie 实例中核对 `magpie provider openai`，避免网关在额度耗尽后重复请求。Runtime 只读检查，无法确认时拒绝模型任务。见[配置与额度对照](docs/model-chain.md#总控额度与限流对照)。
 
-只在空目录初始化，跨版数据不转换、不覆盖。为实例单独设置 `SWARM_HOME`，多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`。在所有相关进程使用相同的值。先执行 `swarmctl init --project /absolute/path/to/demo --name sample`。检查 `swarmctl project resolve sample`、`swarmctl route-check`。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。下面的 `sample` 与快速试用是两个不同样例。可用新建的独立 Git 仓库，只提交 [verify.py](docs/sample-output/verify.py) 作为基线，保留 `double.py`、`square.py` 供 Worker 创建。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和 Magpie，会消耗推理额度。
+下面的 `sample` 与快速试用是两个不同样例。先在独立 Git 仓库的根目录提交 [verify.py](docs/sample-output/verify.py)，保留 `double.py`、`square.py` 供 Worker 创建。为 `SWARM_HOME` 选择仓库外的新目录或空目录，跨版数据不转换、不覆盖。多实例还须单独设置 `SWARM_ADDR=127.0.0.1:端口`，同一实例的各进程使用相同的值。
+
+```sh
+swarmctl init --project /absolute/path/to/demo --name sample
+swarmctl project resolve sample
+swarmctl route-check
+```
+
+`init --project` 和 `project add` 在写入前核对项目名、Git 根目录、当前提交和实例位置。项目校验被拒时可以直接纠正后重试。已有实例用 `swarmctl project add sample /absolute/path/to/demo`，不要重新初始化。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和 Magpie，会消耗推理额度。
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
 - Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/4` 服务，不依赖其他工作台。

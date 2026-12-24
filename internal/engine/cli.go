@@ -30,7 +30,7 @@ const usage = `Swarm Runtime
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--confirm FINGERPRINT]
   swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
-  swarmctl init [--project /absolute/path] [--name NAME]
+  swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
@@ -49,7 +49,7 @@ const usage = `Swarm Runtime
   swarmctl demo-session SOURCE ENVIRONMENT CONVERSATION start|new|status|history|use|attach|cancel [RUN_ID|CURSOR|EVENT_ID] [EVENT_ID]
   SWARM_HOME controls configuration/state. SWARM_ADDR=127.0.0.1:8741`
 
-func initConfig(args []string) error {
+func initConfig(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	p := fs.String("project", "", "Git root")
 	name := fs.String("name", "", "name")
@@ -58,6 +58,23 @@ func initConfig(args []string) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New(usage)
+	}
+	c := defaults()
+	if fs.NFlag() != 0 {
+		if *p == "" {
+			return errors.New("expected a nonempty --project path; omit both flags for an empty instance")
+		}
+		abs, err := filepath.Abs(expand(*p))
+		if err != nil {
+			return err
+		}
+		if *name == "" {
+			*name = filepath.Base(abs)
+		}
+		c.Projects[*name] = abs
+		if _, _, err := validateRegistration(ctx, c, *name); err != nil {
+			return err
+		}
 	}
 	if e := os.MkdirAll(home(), 0700); e != nil {
 		return e
@@ -73,20 +90,6 @@ func initConfig(args []string) error {
 		return e
 	}
 	defer lock.Close()
-	c := defaults()
-	if *p != "" {
-		abs, e := filepath.Abs(expand(*p))
-		if e != nil {
-			return e
-		}
-		if *name == "" {
-			*name = filepath.Base(abs)
-		}
-		c.Projects[*name] = abs
-		if _, e := resolve(context.Background(), c, *name); e != nil {
-			return e
-		}
-	}
 	if e := writeInitialConfig(c); e != nil {
 		return e
 	}
@@ -273,7 +276,7 @@ func RunCLI(ctx context.Context, args []string) error {
 		return grantClient(ctx, op, args)
 	}
 	if op == "init" {
-		return initConfig(args)
+		return initConfig(ctx, args)
 	}
 	if op == "orca-mcp" {
 		return orcaMCP(ctx, args)

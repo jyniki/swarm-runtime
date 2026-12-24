@@ -86,7 +86,7 @@ func TestPreflightAndDrift(t *testing.T) {
 }
 func TestBindingsRequiredOnDisk(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
-	must(t, initConfig(nil))
+	must(t, initConfig(t.Context(), nil))
 	originalConfig, err := config()
 	must(t, err)
 	var cfg map[string]any

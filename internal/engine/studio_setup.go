@@ -23,33 +23,9 @@ func newStudioHome(root string) (string, error) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return "", bad
 	}
-	parent := filepath.Dir(path)
-	for {
-		if info, err := os.Lstat(parent); err == nil {
-			if !info.IsDir() {
-				return "", bad
-			}
-			break
-		} else if !os.IsNotExist(err) || parent == filepath.Dir(parent) {
-			return "", bad
-		}
-		parent = filepath.Dir(parent)
-	}
-	real, err := filepath.EvalSymlinks(parent)
-	if err != nil || real != parent {
+	parent, real, err := instanceAncestor(path)
+	if err != nil || real != parent || !outsideProject(real, root) {
 		return "", bad
-	}
-	project, err := os.Stat(root)
-	if err != nil {
-		return "", bad
-	}
-	for p := parent; ; p = filepath.Dir(p) {
-		if info, err := os.Stat(p); err != nil || os.SameFile(project, info) {
-			return "", bad
-		}
-		if p == filepath.Dir(p) {
-			break
-		}
 	}
 	return path, nil
 }
