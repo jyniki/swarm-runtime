@@ -134,8 +134,14 @@ func gatewayCheckCLI(ctx context.Context, args []string) error {
 		return fmt.Errorf("gateway-check: %s", reason)
 	}
 	var before gatewayIdentity
+	var lock *os.File
 	if configured {
 		var reason string
+		lock, reason = beginGatewayCheck(ctx)
+		if reason != "" {
+			return fail(reason)
+		}
+		defer lock.Close()
 		before, reason = configuredGateway(ctx)
 		if reason != "" {
 			return fail(reason)
@@ -178,6 +184,12 @@ exec(compile(sys.stdin.buffer.read(), 'gateway_check.py', 'exec'))`)
 		after, reason := configuredGateway(ctx)
 		if reason != "" || after != before || !before.matches(report) {
 			return fail("gateway_changed")
+		}
+		if ctx.Err() != nil {
+			return fail("cancelled")
+		}
+		if exit == 0 && os.Remove(gatewayBlockPath()) != nil {
+			return fail("gateway_state_unavailable")
 		}
 	}
 	printJSON(report)

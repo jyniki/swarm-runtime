@@ -24,6 +24,10 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 
 已有实例时，用 `swarmctl gateway-check --configured` 验证回放前后环境一致。每次核对另设 10 秒时限：读取实例、双组路由指纹、PATH 中 Magpie CLI 的 SHA-256 和 `magpie status --json` 返回的运行标志、进程号、启动时间、版本、角色、监听地址。状态命令退出 0 仍须确认 `running=true`。配置网关只用于读取目录和状态，24 例生成请求仅发往独立模拟环境。
 
+运行 `swarmctl gateway-check --configured` 会阻止该实例发起新的模型请求，包括已有会话的下一次请求。检查失败、中断或服务重启后拦截仍然有效。请修复网关，再用同一实例重跑此命令。只有完整回放通过且服务身份保持一致才能解除拦截。只想观察时，使用不带参数的 `swarmctl gateway-check`。
+
+实例通过配置校验、取得独占锁并写入 `gateway.blocked` 后开始拦截。`gateway_check_in_progress` 表示已有检查在运行，请等它结束。`gateway_state_unavailable` 表示无法更新状态，请检查实例目录和磁盘；此时不能假定拦截已生效。`doctor` 和 `route-check` 只读配置检查，不会解除拦截。查询、取消、已有回执和无模型任务仍可用。已发送的请求不会被撤回。各节点按自己的 `SWARM_HOME` 独立检查。未运行过此命令的实例没有自动通过的证明，也不会因缺少记录被拦截。
+
 `configuration_unavailable`：先核对 `SWARM_HOME` 和实例格式。`routing_unavailable`：先运行 `swarmctl route-check`。`gateway_identity_unavailable`：核对本机工具和服务状态、地址、版本。`gateway_changed`：前后检查不一致、后置检查失败或回放版本不符，本次结果已丢弃。此检查比较两次快照，不证明运行进程与 CLI 的二进制相同，也不能检测两次快照之间已还原的改动。不会缓存授权或替代每次推理的回执。
 
 平台包用户在解压出的 `swarm-runtime` 目录执行 `python3 -I -B gateway_check.py`。源码用户在仓库根目录执行下方命令。两种方式只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。

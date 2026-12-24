@@ -27,6 +27,10 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func reject(w http.ResponseWriter, err error) {
+	if errors.Is(err, errGatewayBlocked) {
+		problem(w, protocol.CodeUnavailable)
+		return
+	}
 	if errors.Is(err, lifecycle.ErrUnsupportedGoalCommand) {
 		reply(w, http.StatusBadRequest, protocol.Error{Code: protocol.CodeBadRequest, Message: lifecycle.ErrUnsupportedGoalCommand.Error()})
 		return

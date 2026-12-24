@@ -67,7 +67,7 @@ func configuredGateway(ctx context.Context) (gatewayIdentity, string) {
 	if cli == "" {
 		return gatewayIdentity{}, "gateway_identity_unavailable"
 	}
-	routes, err := checkRoutes(sub, c)
+	routes, _, err := probeRoutes(sub, c)
 	if err != nil || routes.Fingerprint == "" {
 		return gatewayIdentity{}, "routing_unavailable"
 	}

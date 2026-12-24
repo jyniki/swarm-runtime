@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import threading
 import time
 import unittest
 
+import gateway_check
 import route_fixture
 
 
@@ -109,7 +111,77 @@ exit 1
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(json.loads(result.stdout)['failures'], [expected], name)
                 self.assertEqual(marker.exists(), running)
+                self.assertTrue((cfg.parent/'gateway.blocked').is_file())
+            self.check_restart()
+            self.check_recovery(cfg.parent, marker)
             self.assertEqual(posts, [])
+
+    def check_restart(self):
+        repo = self.root/'demo'
+        repo.mkdir()
+        env = dict(self.env, SWARM_ADDR=f'127.0.0.1:{gateway_check.port()}',
+                   GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+        (self.tools/'git').symlink_to(shutil.which('git'))
+
+        def run(*args, check=True):
+            return subprocess.run(args, cwd=repo, env=env, check=check, timeout=10,
+                                  capture_output=True, text=True)
+
+        run('git', 'init', '-q')
+        run('git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+            'commit', '--allow-empty', '-qm', 'baseline')
+        run(BINARY, 'project', 'add', 'demo', str(repo))
+        boots = set()
+        for _ in range(2):
+            with gateway_check.service([BINARY, 'serve'], env, repo, env['SWARM_ADDR']):
+                health = json.loads(run(BINARY, 'health').stdout)
+                boots.add(health['coordinator']['boot_id'])
+                result = run(BINARY, 'run', '--project', 'demo', '--key', 'blocked-demo', 'inspect', check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('unavailable', result.stderr)
+                self.assertFalse(json.loads(run(BINARY, 'list').stdout))
+                self.assertTrue(json.loads(run(BINARY, 'route-check').stdout)['ok'])
+        self.assertEqual(len(boots), 2)
+        self.assertEqual(run('git', 'status', '--porcelain').stdout, '')
+
+    def check_recovery(self, home, marker):
+        blocked = home/'gateway.blocked'
+        configured = [*self.cmd, '--configured']
+        marker.unlink()
+        self.python.write_text(f"#!/bin/sh\n/bin/cat >/dev/null\necho ready > '{marker}'\nexec /bin/sleep 30\n")
+        with subprocess.Popen(configured, env=self.env, cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as first:
+            try:
+                for _ in range(200):
+                    if marker.exists() or first.poll() is not None:
+                        break
+                    time.sleep(.025)
+                self.assertTrue(marker.exists())
+                second = subprocess.run(configured, env=self.env, cwd=self.root, capture_output=True, timeout=5)
+                self.assertEqual(second.returncode, 1)
+                self.assertEqual(json.loads(second.stdout)['failures'], ['gateway_check_in_progress'])
+            finally:
+                first.terminate()
+                stdout, _ = first.communicate(timeout=5)
+            self.assertEqual(json.loads(stdout)['failures'], ['cancelled'])
+        self.assertTrue(blocked.is_file())
+        rows = []
+        for group, model in gateway_check.MODELS.items():
+            for level, stream in gateway_check.REPLAY_CASES:
+                normal = isinstance(level, int)
+                calls = [('jev-latest', None)]
+                if normal:
+                    calls.append((model.split('/')[1], gateway_check.TARGETS[level-1]))
+                row = gateway_check.assess_replay(group, level, calls, 200 if normal else 503,
+                                                  ['ok'] if normal else [], stream)
+                endpoint = '/v1/responses' if group.endswith('controller') else '/v1/chat/completions'
+                rows.append(dict(row, gateway='magpie 0.1.1', endpoint=endpoint))
+        payload = json.dumps(dict(models='synthetic', passed=True, offline_routing=rows, failures=[]))
+        self.python.write_text(f"#!/bin/sh\n/bin/cat >/dev/null\necho '{payload}'\n")
+        for cmd in (self.cmd, configured):
+            result = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout[:300])
+            self.assertEqual(blocked.exists(), cmd == self.cmd)
 
     def test_no_project_or_instance(self):
         self.check_failure('probe_unavailable')

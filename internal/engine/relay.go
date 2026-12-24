@@ -207,6 +207,10 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			return
 		}
 		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
+		if err := gatewayDispatchAllowed(); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		index, status := p.admit(ctx, r.ID, c.MaxRequests, row)
 		if status == http.StatusConflict {
 			http.Error(w, "previous generation unresolved or failed", status)

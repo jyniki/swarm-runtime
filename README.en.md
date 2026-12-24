@@ -98,7 +98,7 @@ Check `magpie provider fallback <id>` for `openai`, `deepseek` and `jevgo` witho
 
 **Check your gateway before submitting a model task.** `route-check` verifies configuration only. After installation run `swarmctl gateway-check` from any directory, even before `init`. It runs an isolated replay, not an authorization for a running service. Run `python3 -I -B gateway_check.py` from the extracted package, or `python3 -I -B integrations/gateway_check.py` from source. Only Python 3.11+ and Magpie are required. The 24 loopback cases cover four normal levels per group plus 503, empty, invalid and out-of-range classifications with streaming on and off. Hold model tasks on failure. See [observations and error codes](docs/model-chain.md#单独检查-magpie).
 
-For an initialized instance, run `swarmctl gateway-check --configured`. It compares the routing policy, Magpie service status and local CLI digest before and after replay. If it reports `gateway_changed`, wait for the service to stabilize and repeat the check.
+Running `swarmctl gateway-check --configured` blocks new model requests for this instance, including the next request in an existing session. The block survives failure, interruption and restart. Fix the gateway and rerun the command on the same instance. Only a complete successful replay with unchanged service identity clears the block. For a diagnostic without state changes, use `swarmctl gateway-check` without flags.
 
 For a blocked model call, check `model_failure` in `swarmctl inspect RUN_ID` or in the originating T3, Orca or Multica session. `classification_unverified` means the classifier receipt is missing. `quota_exhausted` requires restored quota; `rate_limited` means wait for the rate limit to clear. Check the existing Run before retrying.
 

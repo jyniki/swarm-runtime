@@ -63,6 +63,9 @@ func (m magpieProviderAdapter) Generate(ctx context.Context, req adapter.Provide
 	up.Header.Set("User-Agent", "swarm/"+req.Session)
 	up.Header.Set("X-Session-Id", req.Session)
 	up.Header.Set("Accept", req.Accept)
+	if err := gatewayDispatchAllowed(); err != nil {
+		return nil, err
+	}
 	authorizeMagpie(up)
 	return magpieHTTP.Do(up)
 }

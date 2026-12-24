@@ -113,7 +113,13 @@ func routeModels(ctx context.Context, c Config) (map[string][]string, string) {
 }
 
 func checkRoutes(ctx context.Context, c Config) (routing.Status, error) {
+	if err := gatewayDispatchAllowed(); err != nil {
+		return routing.InitialStatus(), err
+	}
 	status, _, err := probeRoutes(ctx, c)
+	if err == nil {
+		err = gatewayDispatchAllowed()
+	}
 	return status, err
 }
 

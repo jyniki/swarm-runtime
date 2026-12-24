@@ -114,6 +114,10 @@ func (en *Engine) registerQuestions(m *http.ServeMux, principal *Grant) {
 	}
 	deny := func(w http.ResponseWriter) { problem(w, protocol.CodeAuthorizationDenied) }
 	respond := func(w http.ResponseWriter, out questionReceipt, err error) {
+		if errors.Is(err, errGatewayBlocked) {
+			problem(w, protocol.CodeUnavailable)
+			return
+		}
 		if err != nil {
 			problem(w, protocol.CodeConflict)
 			return
@@ -185,6 +189,9 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 		if job.goal == r.Goal.ID {
 			return out, errQuestionConflict
 		}
+	}
+	if err := gatewayDispatchAllowed(); err != nil {
+		return out, err
 	}
 	prompt, err := buildQuestion(r, key, in.Text)
 	if err != nil {

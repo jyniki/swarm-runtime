@@ -31,9 +31,9 @@ python3 -I -B gateway_check.py
 
 Exit 0 with `passed=true` means all 24 samples passed across both groups. It does not verify live models or quota. On failure, hold model tasks and read `failures`: `probe_unavailable` means the check could not finish (check `magpie --version` first), `classification_unverified` means missing classifier receipts, and `generation_after_classifier_failure` means generation continued after classifier failure.
 
-已有实例时可运行 `swarmctl gateway-check --configured`。它在隔离回放前后核对实例、路由、网关状态和 CLI 摘要。`gateway_changed` 时请在服务稳定后重试。此命令不授予派工权限。
+运行 `swarmctl gateway-check --configured` 会阻止该实例发起新的模型请求，包括已有会话的下一次请求。检查失败、中断或服务重启后拦截仍然有效。请修复网关，再用同一实例重跑此命令。只有完整回放通过且服务身份保持一致才能解除拦截。只想观察时，使用不带参数的 `swarmctl gateway-check`。
 
-For an initialized instance, `swarmctl gateway-check --configured` compares the instance, routes, gateway status and CLI digest before and after isolated replay. Retry after service stabilization if you see `gateway_changed`. This command does not authorize dispatch.
+Running `swarmctl gateway-check --configured` blocks new model requests for this instance, including the next request in an existing session. The block survives failure, interruption and restart. Fix the gateway and rerun the command on the same instance. Only a complete successful replay with unchanged service identity clears the block. For a diagnostic without state changes, use `swarmctl gateway-check` without flags.
 
 ## 卸载和同版重装 / Remove and reinstall the same build
 

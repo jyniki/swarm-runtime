@@ -156,7 +156,7 @@ swarmctl route-check
 
 **先检查网关，再提交模型任务。** `route-check` 只核对配置。安装后可在任意目录执行 `swarmctl gateway-check`，无需初始化实例。它运行隔离回放，不会为正在运行的服务签发派工许可。解压平台包后执行 `python3 -I -B gateway_check.py`；在源码根目录则执行 `python3 -I -B integrations/gateway_check.py`。仅需 Python 3.11+ 和 Magpie。两组共 24 例：每组四档正常分类，以及普通、流式请求下的 503、空值、无效文本和越界值。失败时先停止派工，详见[回放结果与诊断](docs/model-chain.md#单独检查-magpie)。
 
-已有实例时运行 `swarmctl gateway-check --configured`。它在回放前后核对路由、Magpie 服务状态和本地 CLI 摘要。若提示 `gateway_changed`，请等服务稳定后重新检查。
+运行 `swarmctl gateway-check --configured` 会阻止该实例发起新的模型请求，包括已有会话的下一次请求。检查失败、中断或服务重启后拦截仍然有效。请修复网关，再用同一实例重跑此命令。只有完整回放通过且服务身份保持一致才能解除拦截。只想观察时，使用不带参数的 `swarmctl gateway-check`。
 
 任务已停止时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。缺少判档回执、额度耗尽和临时限流需要分别处理。T3、Orca 和 Multica 也会在原入口返回[本次模型阻塞原因](docs/model-chain.md#工作台阻塞诊断)，无需向另一个工作台重新提交。
 
