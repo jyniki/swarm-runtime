@@ -10,7 +10,7 @@ from pathlib import Path
 
 from benchmark import command, env_for, service
 from fixture import binary
-from test_model_chain import configure_gateway
+from route_fixture import configure_gateway
 
 
 class NoInference(http.server.BaseHTTPRequestHandler):

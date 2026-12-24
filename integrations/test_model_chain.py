@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from benchmark import command, env_for, service
-from route_fixture import MODELS
+from route_fixture import MODELS, configure_gateway
 from interval_demo import VERIFY, verify_evidence
 
 GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
@@ -351,34 +351,6 @@ def verify_repair(ctl, cmd, root, rid, calls):
     assert len(ctl("evidence", rid)["calls"]) == 10
     print(json.dumps(dict(status="PASS", models="synthetic", entry="CLI review repair", runs=1,
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
-
-
-def configure_gateway(cmd, root, upstream_port):
-    def mag(*args):
-        return cmd("magpie", *args)
-
-    if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
-        raise RuntimeError("Magpie isolation check failed")
-    for name, model in [
-        ("deepseek", "deepseek-flash"),
-        ("openai", "gpt-6.3-astra"),
-        ("jevgo", "jev-latest"),
-    ]:
-        mag(
-            "provider",
-            "add",
-            name,
-            f"url=http://127.0.0.1:{upstream_port}/v1",
-            f"responses=http://127.0.0.1:{upstream_port}/v1",
-            "key=synthetic-" + name,
-            "list=off",
-            "models=" + model,
-        )
-    mag('provider', 'set', 'openai', 'errors=pass')
-    for group, model in MODELS.items():
-        name = group.split("/")[1]
-        mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
-        mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
 
 
 def limit_result(code, row):

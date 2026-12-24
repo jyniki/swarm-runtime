@@ -35,6 +35,7 @@ acceptance: verify build
 	python3 -B integrations/test_peer_pin.py
 	python3 -B integrations/test_python_node.py bin/swarmctl
 	python3 -B integrations/test_stability_gate.py
+	python3 -B integrations/test_classifier_replay.py
 	python3 -B integrations/test_managed_live.py
 	python3 -B integrations/test_managed_soak.py bin/swarmctl
 	python3 -B integrations/test_contract.py bin/swarmctl

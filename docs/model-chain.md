@@ -8,7 +8,7 @@
 
 总控、Worker 和只读侧问均要求 HTTP 200 响应提供单个 `X-Magpie-Classifier-Status`，只接受 `ok`、`success` 或 `succeeded`（不区分大小写）。缺头记为 `classification_unverified`，不能断言分类失败；显式超时、失败、回退、空值、重复或未知值记为 `classification failed`。两者均不采用生成结果、不继续本回合。非 200 响应保留上游拒绝原因，缺少分类头不会掩盖 429 额度或限流。响应校验不能阻止网关已发出的生成请求。
 
-隔离实测 Magpie `0.1.7302` 和 `0.1.7305` 在正常规划时也没有提供分类头，不能用于本版模型交付。正常对照受阻时，`control.json` 记录 `BLOCKED`、脱敏原因和上游生成次数，`summary.json` 标明未通过；后续故障、真实模型和远端验收不会启动。不能在模拟上游或代理上补写成功头代替网关证据。
+隔离实测 Magpie `0.1.7302`、`0.1.7305`、`0.1.7312` 和 `0.1.7325` 在正常规划时也没有提供分类头，不能用于本版模型交付。正常对照受阻时，`control.json` 记录 `BLOCKED`、脱敏原因和上游生成次数，`summary.json` 标明未通过；后续故障、真实模型和远端验收不会启动。不能在模拟上游或代理上补写成功头代替网关证据。
 
 HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.completed`、完成状态、同一响应标识和非空文本。Worker 的 Chat Completions 须有响应标识，且 `stop` 对应有效文本，`tool_calls` 对应具名工具调用。正常工具轮次可继续；只有 `[DONE]`、空结果、截断、显式失败、模型或标识冲突都不能证明成功。单个 SSE 帧与普通 JSON 的上限均为 16 MiB。
 
@@ -18,19 +18,46 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 
 工作台按快照 `blocking_attempt` 关联当前修订、当前代次的失败尝试；不从历史尝试推断阻塞原因。`result.routes[]` 的 `status` 为上游 HTTP 状态（0 表示未收到），`failure` 为失败分类，不提供原始请求或响应标识。`swarmctl evidence` 中对应字段为 `http_status` 和 `failure`。真实模型验收要求每次 HTTP 200、无失败分类，另核对模型、策略指纹、交付哈希与检查结果。
 
+## 单独检查 Magpie
+
+在源码根目录运行，只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。
+
+```sh
+python3 -B integrations/benchmark.py --replay-only
+```
+
+每组各四个正常样本和一个持续分类 503 样本。总控使用 Responses，Worker 使用 Chat Completions，均为非流式。各样本的输入及请求档位 `high` 相同，每次启动新进程，只改变合成 Jev 的回答；这不会配置产品档位。`requested` 是测试请求，`target` 是模拟答案，`sent` 是生成上游实际收到的档位，不能推断供应商最终生效值。允许不同目标映射到相同出口；每组四档合计须观察到至少两种出口，且不能逆序。
+
+| 输出 | 含义 |
+|---|---|
+| `classification_unverified` | HTTP 200 没有分类状态回执。即使出口发生变化也不能凭此放行。 |
+| `classification_failed` | 正常样本的回执不是唯一明确成功。 |
+| `generation_after_classifier_failure` | 模拟分类器持续返回 503，生成上游仍收到请求。 |
+| `rejection_unverified` | 未观察到分类请求、网关没有明确拒绝，或拒绝与成功回执冲突。 |
+| `probe_unavailable` | 无法完成隔离检查。核对 Magpie 安装和命令版本；不代表余额不足。 |
+
+只有十个样本都符合预期、映射有效且网关版本一致时，才返回 0 和 `passed=true`。此检查不证明实际账号、流式生成或完整 Agent 链路可用。需要单独测本机 Jcode 容量时使用[容量命令](capacity.md)的 `--skip-replay`，不计入模型验收。
+
+实测 `0.1.7325`（macOS arm64），同一请求档位下，按模拟 Jev 的 `low / medium / high / xhigh` 顺序：
+
+| 入口 | 实际发给模拟上游的档位 | 正常响应有成功回执 | 分类持续 503 后的生成次数 |
+|---|---|---|---|
+| 总控 · Responses | `low / medium / high / xhigh` | 0/4 | 1 |
+| Worker · Chat Completions | `low / high / high / max` | 0/4 | 1 |
+
+两个故障样本分别观察到五次分类请求，随后仍向指定模型发出一次生成请求，客户端收到 HTTP 200。`passed=false`。此结果只对应所测的隔离实例与模拟上游；它不能用来判断个人额度或 Jev 对真实任务的判档质量。
+
 ## 复验
 
-在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
+在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.11+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
 
 ```sh
 make build
-python3 -B integrations/benchmark.py --replay-only
 python3 -B integrations/test_model_chain.py bin/swarmctl
 python3 -B integrations/test_model_chain.py bin/swarmctl --studio-dir ../swarm-studio
 python3 -B integrations/test_model_chain.py bin/swarmctl --t3
 ```
 
-- `benchmark.py` 通过实际隔离 Magpie，回放两个组、每组四种模拟判档。它不启动 Agent。
 - `test_model_chain.py` 的 CLI、Studio 和 T3 分别独立执行相同目标。Studio 使用 Swift 产品桥的 `BridgeTests`，不操纵用户桌面。三次都调用真实 Codex 和 Jcode 可执行文件；模拟的 Jev、Astra 和 Flash 在本机返回固定结果。两项写入要在模拟上游同时到达才能继续，隔离工作树集成后重新跑检查并复算补丁哈希。Studio 还要单独确认验收。
 - `--t3` 实测 T3 v0.1.16、Python `websocket-client` 1.9.2。使用独立目录、仅回环的原生 T3 服务，不启动浏览器。临时配对码限编排读写、有效期 1 分钟。在临时线程用通用 ACP `--project demo --allow-runs` 发起 `/new 区间规范化与序列化`；核实原生单次授权前无 Run，授权后回传两个 Worker 的启动事件。首轮和原线程 `/status` 都必须返回同一 Run 的 `ready`、Worktree 和交付哈希，查询前后尝试记录不变。此项不代表桌面 GUI 交互已验证。
 - 2026-12-19 本机开发构建、Magpie `0.1.6649`：三次各 1 Run、2 成功 Worker、1 次集成。每端 4 次模拟分类、6 次生成；同一 Worker 的工具续轮未重复判档。观测到总控两轮 `low` / `xhigh`，两个 Worker 分别 `max` / `low`；三次交付 SHA-256 均为 `595a15d8716c0be22ad8b3c87147acb4f26b30b1048a06e2322496849271f90a`。仅证明宿主程序、协议、隔离、映射、回执和交付路径；不计为真实模型 SW-024，不证明正式网关可用。

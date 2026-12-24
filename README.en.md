@@ -6,6 +6,8 @@ Give Swarm a goal, a set of files it may change and checks it must pass. It retu
 
 Swarm runs as a standalone Go service with a CLI. Codex plans and reviews the work, Jcode runs independent tasks in parallel, and Magpie selects reasoning effort per turn. The default policy is L3 with strict checks.
 
+**Alpha availability:** The demo below needs no model account. Model-backed delivery requires a classification receipt from Magpie. Version `0.1.7325` did not pass the [isolated replay](docs/model-chain.md#单独检查-magpie).
+
 ## Five-minute demo
 
 Run these commands at the root of the source revision containing this README. You need Git, Make, Go 1.26.12 or newer and Python 3.11 or newer. The first build needs a populated Go module cache or access to download dependencies. This is a `swarm/4` development candidate. Use the scripts from the same checkout as the binary; `@latest` may differ.
@@ -75,7 +77,9 @@ Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing
 
 Check `magpie provider fallback <id>` for `openai`, `deepseek` and `jevgo` without specifying a target. Each provider must explicitly report no fallback. The controller requires `errors=pass` on the dedicated Magpie `openai` provider. Inspect it with `magpie provider openai`. Runtime rejects model tasks if the setting cannot be verified and never changes your provider. A generic HTTP 429 does not establish whether quota or rate limits were reached. See the [isolated comparison](docs/model-chain.md#总控额度与限流对照).
 
-**Known limitation:** `route-check` verifies configuration only. HTTP 200 requires a successful `X-Magpie-Classifier-Status`. Magpie `0.1.7302` and `0.1.7305` omitted this header even in the synthetic control. Model delivery stops at planning with `classification_unverified`. In [isolated fault tests](docs/model-chain.md#正式模型验收前的故障检查), Magpie continued generating after classifier failures. Requested effort does not prove effective effort. Live acceptance requires a fresh control, all seven fault checks and two separate HTTP 429 tests. Both quota exhaustion and rate limiting must stop after one controller request and report the correct cause. Run the [local gateway check](docs/stability-gate.md#本机网关检查) with `--series gateway` without SSH or model quota. A successful demo does not clear the [distributed stability gate](docs/stability-gate.md).
+**Check your gateway before submitting a model task.** `route-check` verifies configuration only. Run `python3 -B integrations/benchmark.py --replay-only` from the source root with Python and Magpie. It uses temporary settings and loopback providers, with no model account or SSH. It tests both the controller's Responses endpoint and the worker's Chat Completions endpoint. See the [observations and error codes](docs/model-chain.md#单独检查-magpie).
+
+Magpie `0.1.7325` varied outgoing effort but omitted `X-Magpie-Classifier-Status` on both routes and generated after classifier failures. Runtime stops with `classification_unverified`, so model delivery remains blocked on this build. Outgoing effort does not prove effective effort. Live acceptance requires a fresh [gateway check](docs/stability-gate.md#本机网关检查), including a normal control, [all seven fault checks](docs/model-chain.md#正式模型验收前的故障检查) and two distinct HTTP 429 tests. Each quota or rate limit must stop after one controller request and report the correct cause.
 
 ## Choose one client
 
