@@ -17,6 +17,20 @@ export PATH="$swarm_bin:$PATH"
 
 Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and Magpie.
 
+## 模型任务前检查 / Before model tasks
+
+在解压目录运行。只需要 Python 3.11+ 和 PATH 中的 Magpie。使用临时配置和本地模拟上游，无需下载源码或登录模型账号。不会启动负载测试或创建 Run。
+
+From the extracted directory, use Python 3.11+ with Magpie on PATH. This uses temporary settings and synthetic loopback providers. No checkout, model account, load test or Run is involved.
+
+```sh
+python3 -I -B gateway_check.py
+```
+
+`passed=true` 且退出码为 0，表示两组共 24 个分类样本通过，不代表真实模型或额度可用。失败时先停止派工，查看 `failures`。`probe_unavailable` 表示检查无法完成，先核对 `magpie --version`；`classification_unverified` 表示缺少分类回执；`generation_after_classifier_failure` 表示分类异常后网关仍调用了生成端。
+
+Exit 0 with `passed=true` means all 24 samples passed across both groups. It does not verify live models or quota. On failure, hold model tasks and read `failures`: `probe_unavailable` means the check could not finish (check `magpie --version` first), `classification_unverified` means missing classifier receipts, and `generation_after_classifier_failure` means generation continued after classifier failure.
+
 ## 卸载和同版重装 / Remove and reinstall the same build
 
 先停止使用这些命令的服务。保留原包，明确指定原安装目录。程序、链接或记录改变时请先核对现场；不要并发修改该目录。

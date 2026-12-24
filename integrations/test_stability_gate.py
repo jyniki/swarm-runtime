@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import benchmark
+import gateway_check
 import live
 import dual_node
 import managed_live
@@ -28,10 +28,10 @@ class GateTests(unittest.TestCase):
             calls = [('jev-latest', None)]
             normal = isinstance(level, int)
             if normal:
-                calls.append((benchmark.route_fixture.MODELS[group].split('/')[1], benchmark.TARGETS[level-1]))
-            row = benchmark.assess_replay(group, level, calls, 200 if normal else 502, ['ok'] if normal else [], stream)
+                calls.append((gateway_check.MODELS[group].split('/')[1], gateway_check.TARGETS[level-1]))
+            row = gateway_check.assess_replay(group, level, calls, 200 if normal else 502, ['ok'] if normal else [], stream)
             return dict(row, gateway='m')
-        self.probe = self.enterContext(patch.object(benchmark, 'probe_replay', side_effect=probe))
+        self.probe = self.enterContext(patch.object(gateway_check, 'probe_replay', side_effect=probe))
 
     def test_replay_blocks_before_streaming_fault_runs_and_live_submission(self):
         probe = self.probe.side_effect

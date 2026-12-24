@@ -12,7 +12,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from benchmark import port
+from gateway_check import port
 
 
 @contextmanager

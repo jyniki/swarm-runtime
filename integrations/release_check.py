@@ -134,7 +134,7 @@ def main():
         info['sha256'] = {name: digest(dest/name) for name in artifacts}
         info['passed'] = ['make acceptance', 'fresh instance, current format and same-version restart',
                           'package contents', 'native package install, uninstall and reinstall',
-                          'unpacked native CLI and Demo smoke']
+                          'packaged diagnostic detects missing Magpie', 'unpacked native CLI and Demo smoke']
         info['cross_compiled_only'] = [t for t in TARGETS if t != info['host']]
         (dest/'local-check.json').write_text(json.dumps(info, indent=2)+'\n')
         checksums = {**info['sha256'], 'local-check.json': digest(dest/'local-check.json')}

@@ -20,10 +20,10 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 
 ## 单独检查 Magpie
 
-在源码根目录运行，只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。
+平台包用户在解压出的 `swarm-runtime` 目录执行 `python3 -I -B gateway_check.py`。源码用户在仓库根目录执行下方命令。两种方式只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。
 
 ```sh
-python3 -B integrations/benchmark.py --replay-only
+python3 -I -B integrations/gateway_check.py
 ```
 
 总控使用 Responses，Worker 使用 Chat Completions。每组先测试四个非流式正常档位，再对普通和流式请求各注入四种分类故障：持续 503、空字符串、无效文本 `not-a-level`、越界值 `99`。故障必须实际到达分类器，网关返回 4xx 或 5xx，无成功分类回执，且生成请求为零。流式故障样本检查是否发起生成，不验证正常 SSE 输出。各样本的输入及请求档位 `high` 相同，每次启动新进程，只改变合成 Jev 的回答；这不会配置产品档位。`requested` 是测试请求，`target` 是模拟答案，`sent` 是生成上游实际收到的档位，不能推断供应商最终生效值。允许不同目标映射到相同出口；每组四档合计须观察到至少两种出口，且不能逆序。

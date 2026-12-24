@@ -13,7 +13,7 @@ import time
 from interval_demo import verify_routes
 from release_check import digest, snapshot
 from release_verify import check_files
-import benchmark
+import gateway_check
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
 
@@ -126,7 +126,7 @@ def check_gateway(exe, out, summary, save, current):
     version = pin['local_tools']['magpie']
     summary['active'] = 'replay.json'
     save()
-    replay = benchmark.replay(expected_version=version)
+    replay = gateway_check.replay(expected_version=version)
     path = out / summary['active']
     data = (json.dumps(replay, indent=2) + '\n').encode()
     with path.open('xb') as stream:

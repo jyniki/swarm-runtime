@@ -154,7 +154,7 @@ swarmctl route-check
 
 ## 验证和发布
 
-**先检查网关，再提交模型任务。** `route-check` 只核对配置。在源码根目录执行 `python3 -B integrations/benchmark.py --replay-only`，只需 Python 和 Magpie，无需真实账号。它用隔离网关检查两个组的正常分类和 503 故障，详见[回放结果与诊断](docs/model-chain.md#单独检查-magpie)。
+**先检查网关，再提交模型任务。** `route-check` 只核对配置。解压平台包后执行 `python3 -I -B gateway_check.py`；在源码根目录则执行 `python3 -I -B integrations/gateway_check.py`。仅需 Python 3.11+ 和 Magpie。两组共 24 例：每组四档正常分类，以及普通、流式请求下的 503、空值、无效文本和越界值。失败时先停止派工，详见[回放结果与诊断](docs/model-chain.md#单独检查-magpie)。
 
 任务已停止时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。缺少判档回执、额度耗尽和临时限流需要分别处理。T3、Orca 和 Multica 也会在原入口返回[本次模型阻塞原因](docs/model-chain.md#工作台阻塞诊断)，无需向另一个工作台重新提交。
 

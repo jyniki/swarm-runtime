@@ -8,9 +8,8 @@ import threading
 import time
 from pathlib import Path
 
-from benchmark import command, env_for, service
+from gateway_check import command, configure_gateway, env_for, service
 from fixture import binary
-from route_fixture import configure_gateway
 
 
 class NoInference(http.server.BaseHTTPRequestHandler):

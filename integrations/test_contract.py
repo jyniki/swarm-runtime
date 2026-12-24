@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import route_fixture
+import gateway_check
 from fixture import binary, fixture_env, git_env
 from quickstart import request as demo_request
 from studio_demo import TITLE, demo
@@ -185,14 +186,14 @@ def check_diagnostics(exe, *, validate=None):
             return report
 
         baseline = check()["routing"]["policy_fingerprint"]
-        reordered = route_fixture.catalog()
+        reordered = gateway_check.catalog()
         reordered["data"][0]["reasoning_levels"].reverse()
         reordered["data"].append({"id": "unrelated", "reasoning_levels": ["", "low", "low"]})
         with patch.object(route_fixture, "catalog", return_value=reordered):
             assert check("route-check")["routing"]["policy_fingerprint"] == baseline
-        malformed = route_fixture.catalog()
+        malformed = gateway_check.catalog()
         for entry in malformed["data"]:
-            if entry["id"] in ("group/swarm-worker", route_fixture.MODELS["group/swarm-worker"]):
+            if entry["id"] in ("group/swarm-worker", gateway_check.MODELS["group/swarm-worker"]):
                 entry["reasoning_levels"] = ["low", "high", "low"]
         with patch.object(route_fixture, "catalog", return_value=malformed):
             for command in ("doctor", "route-check"):

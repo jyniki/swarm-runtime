@@ -5,48 +5,7 @@ import json
 import os
 import threading
 
-MODELS = {
-    "group/swarm-controller": "openai/gpt-6.3-astra",
-    "group/swarm-worker": "deepseek/deepseek-flash",
-}
-
-
-def configure_gateway(cmd, root, upstream_port):
-    def mag(*args):
-        return cmd("magpie", *args)
-
-    if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
-        raise RuntimeError("Magpie isolation check failed")
-    for name, model in [
-        ("deepseek", "deepseek-flash"),
-        ("openai", "gpt-6.3-astra"),
-        ("jevgo", "jev-latest"),
-    ]:
-        mag(
-            "provider",
-            "add",
-            name,
-            f"url=http://127.0.0.1:{upstream_port}/v1",
-            f"responses=http://127.0.0.1:{upstream_port}/v1",
-            "key=synthetic-" + name,
-            "list=off",
-            "models=" + model,
-        )
-    mag('provider', 'set', 'openai', 'errors=pass')
-    for group, model in MODELS.items():
-        name = group.split("/")[1]
-        mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
-        mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
-
-
-def catalog():
-    return {
-        "object": "list",
-        "data": [
-            {"id": name, "object": "model", "reasoning_levels": ["low", "high"]}
-            for name in (*MODELS, *MODELS.values())
-        ],
-    }
+from gateway_check import catalog
 
 
 def install(root, env):

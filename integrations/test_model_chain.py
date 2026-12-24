@@ -13,8 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-from benchmark import command, env_for, service
-from route_fixture import MODELS, configure_gateway
+from gateway_check import MODELS, command, configure_gateway, env_for, service
 from interval_demo import VERIFY, verify_evidence
 
 GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
