@@ -31,6 +31,7 @@ class OfflineTests(unittest.TestCase):
             providers = dict.fromkeys(('worker', 'controller', 'classifier'), 'https://example.invalid/v1')
             keys = {f'SWARM_{role.upper()}_KEY': 'PRIVATE_SENTINEL' for role in providers}
             path.write_text(json.dumps(providers))
+            path.chmod(0o600)
             with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
                 with self.assertRaises(ValueError):
                     fixture.demo_providers(home)
@@ -41,6 +42,10 @@ class OfflineTests(unittest.TestCase):
                 for env in (fixture.git_env(live=True), fixture.without_provider_keys()):
                     self.assertFalse(set(keys) & set(env))
                 self.assertNotIn('PRIVATE_SENTINEL', path.read_text())
+                path.chmod(0o620)
+                with self.assertRaisesRegex(ValueError, 'host-owned'):
+                    fixture.demo_providers(home)
+                path.chmod(0o600)
                 path.write_text(json.dumps(dict(providers, keys={})))
                 with self.assertRaises(ValueError):
                     fixture.demo_providers(home)
