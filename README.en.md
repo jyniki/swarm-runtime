@@ -77,7 +77,7 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 1. Set `SWARM_HOME` to a new or empty directory outside the repository and `SWARM_ADDR` to a free loopback address such as `127.0.0.1:8741`. Use the same values in both terminals. Run `swarmctl init --project /absolute/path/to/demo --name sample`, then `swarmctl project resolve sample`. For an existing instance use `swarmctl project add sample /absolute/path/to/demo` instead of `init`. Both commands check the project name, Git root, committed HEAD and instance location before saving the registration. If validation fails, correct the input and retry. Discovery by directory name or symlink does not grant access. Grants bind the resolved root, origin and baseline.
 2. Merge the fields below into the generated `$SWARM_HOME/config.json`. Retain the other settings. The check runs project code; a file scope is not an OS sandbox.
-3. Set the three provider URLs and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
+3. Set the three provider URLs, model names and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
 
 ```json
 {
@@ -87,21 +87,24 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 }
 ```
 
-| Agent | Runtime group | Fixed model |
+| Agent | Runtime group | Example model |
 | --- | --- | --- |
 | Codex controller | `group/swarm-controller` | `openai/gpt-6.3-astra` |
 | Jcode workers | `group/swarm-worker` | `deepseek/deepseek-flash` |
 
-Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
+This example uses `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace the example addresses with endpoints that serve the required models. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace all three URLs and model names. `native/2` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker and classifier use Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1"
+    "classifier": "https://classifier.example/v1",
+    "controller_model": "openai/gpt-6.3-astra",
+    "worker_model": "deepseek/deepseek-flash",
+    "classifier_model": "jevgo/jev-latest"
   }
 }
 ```

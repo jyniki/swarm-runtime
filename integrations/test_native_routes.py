@@ -33,7 +33,7 @@ def check(exe):
         probe(dict.fromkeys(fixture.ROLES, 'missing_endpoint'))
         cfg['providers'] = fixture.endpoints(upstream.url)
         route = probe({})
-        assert route['provider_version'] == 'native/1' and route['policy_fingerprint']
+        assert route['provider_version'] == 'native/2' and route['policy_fingerprint']
         for role in fixture.ROLES:
             probe({role: 'missing_key'}, {k:v for k,v in env.items() if k != f'SWARM_{role.upper()}_KEY'})
             for bad in ('http://untrusted.invalid/v1', 'https://PRIVATE_SENTINEL@example.invalid/v1', upstream.url + '?secret=PRIVATE_SENTINEL'):

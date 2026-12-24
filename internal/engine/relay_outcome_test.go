@@ -134,16 +134,16 @@ func TestRelayOutcome(t *testing.T) {
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
+			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			a := &Attempt{ID: uid(), Task: "test", Kind: tc.kind, Node: "local", Status: "failed", Error: "jcode: exit status 1"}
 			r.Attempts = []*Attempt{a}
 			proxy, err := serveRelay(t.Context(), c, r, a)
 			must(t, err)
 			defer proxy.close()
-			path, group, model := "/responses", c.ControllerGroup, routing.ControllerModel
+			path, group, model := "/responses", c.ControllerGroup, testControllerModel
 			if tc.kind == "worker" {
-				path, group, model = "/chat/completions", c.WorkerGroup, routing.WorkerModel
+				path, group, model = "/chat/completions", c.WorkerGroup, testWorkerModel
 			}
 			req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+path, strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"reasoning_effort":"low"}`, group)))
 			must(t, err)
@@ -194,7 +194,7 @@ func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
+			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
 			must(t, err)
@@ -295,7 +295,7 @@ func TestGenerationRejectionsAfterClassification(t *testing.T) {
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
+			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
 			must(t, err)
@@ -330,7 +330,7 @@ func TestGatewayJSON(t *testing.T) {
 	} {
 		row := Route{Kind: "worker", Failure: "response_truncated"}
 		w := httptest.NewRecorder()
-		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, routing.WorkerModel, func() {})
+		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, testWorkerModel, func() {})
 		if row.Failure != tc.failure || (w.Body.Len() == 0) != (tc.failure != "") {
 			t.Errorf("unexpected JSON outcome %+v", row)
 		}
@@ -346,7 +346,7 @@ func TestGatewayLimitEvidence(t *testing.T) {
 		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
 		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
 	} {
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup, testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
 		}
 	}
@@ -370,21 +370,21 @@ func TestControllerRequiresResponses(t *testing.T) {
 		{429, routing.ControllerGroup, raw, "limit_unspecified"},
 	} {
 		res := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
-		if got := rejectedFailure(res.StatusCode, res.Body, tc.group); got != tc.want {
+		if got := rejectedFailure(res.StatusCode, res.Body, tc.group, testControllerModel); got != tc.want {
 			t.Errorf("%s %d: want %s, got %s", tc.group, tc.status, tc.want, got)
 		}
 	}
 }
 
 func TestGatewayRejection(t *testing.T) {
-	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup); got != "gateway rejected" {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup, testControllerModel); got != "gateway rejected" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct{ code, failure string }{
 		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup, testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

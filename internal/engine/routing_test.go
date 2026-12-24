@@ -16,13 +16,19 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
+const (
+	testControllerModel = "openai/gpt-6.3-astra"
+	testWorkerModel     = "deepseek/deepseek-flash"
+	testClassifierModel = "jevgo/jev-latest"
+)
+
 func nativeEndpoints(t *testing.T, url string) adapter.Endpoints {
 	t.Helper()
 	for _, role := range []string{"CLASSIFIER", "CONTROLLER", "WORKER"} {
 		t.Setenv("SWARM_"+role+"_KEY", "PRIVATE_"+role)
 	}
 	base := url + "/v1"
-	return adapter.Endpoints{Classifier: base, Controller: base, Worker: base}
+	return adapter.Endpoints{ControllerModel: testControllerModel, WorkerModel: testWorkerModel, ClassifierModel: testClassifierModel, Classifier: base, Controller: base, Worker: base}
 }
 func idleProviders(t *testing.T) adapter.Endpoints {
 	t.Helper()
@@ -52,7 +58,7 @@ func TestPreflightAndDrift(t *testing.T) {
 	ctx := t.Context()
 	status, checks, err := probeRoutes(ctx, c)
 	must(t, err)
-	if status.Fingerprint == "" || status.Version != "native/1" || !status.JevConfigured || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != routing.Classifier || status.Worker.Model != routing.WorkerModel || status.Controller.Model != routing.ControllerModel || len(checks) != 3 {
+	if status.Fingerprint == "" || status.Version != "native/2" || !status.ClassifierConfigured || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 3 {
 		t.Fatal(status, checks)
 	}
 	for i, stage := range []string{"classifier", "controller", "worker"} {
@@ -152,7 +158,7 @@ func TestRoleRelay(t *testing.T) {
 		t.Fatal("wrong reservation or call count", countRequests(r.ID), calls.Load(), classifications.Load(), p.snapshot())
 	}
 	rows := p.snapshot()
-	if len(rows) != 2 || verifyRoutes(rows, routing.ControllerModel) != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" {
+	if len(rows) != 2 || verifyRoutes(rows, testControllerModel) != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" {
 		t.Fatal(rows)
 	}
 }

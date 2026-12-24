@@ -15,11 +15,12 @@ import (
 )
 
 type studioProviderFlags struct {
-	file, controller, worker, classifier string
+	file, controller, worker, classifier          string
+	controllerModel, workerModel, classifierModel string
 }
 
 func (p *studioProviderFlags) register(fs *flag.FlagSet) {
-	for name, dest := range map[string]*string{"providers": &p.file, "controller-url": &p.controller, "worker-url": &p.worker, "classifier-url": &p.classifier} {
+	for name, dest := range map[string]*string{"providers": &p.file, "controller-model": &p.controllerModel, "worker-model": &p.workerModel, "classifier-model": &p.classifierModel, "controller-url": &p.controller, "worker-url": &p.worker, "classifier-url": &p.classifier} {
 		fs.Func(name, "provider source", func(value string) error {
 			if *dest != "" || value == "" {
 				return errors.New("expected one nonempty value")
@@ -37,18 +38,21 @@ func (p studioProviderFlags) resolve(root string) (adapter.Endpoints, error) {
 	if !p.supplied() {
 		return empty, nil
 	}
-	endpoints := adapter.Endpoints{Controller: p.controller, Worker: p.worker, Classifier: p.classifier}
+	endpoints := adapter.Endpoints{ControllerModel: p.controllerModel, WorkerModel: p.workerModel, ClassifierModel: p.classifierModel, Controller: p.controller, Worker: p.worker, Classifier: p.classifier}
 	if p.file != "" {
 		if endpoints != empty {
-			return empty, errors.New("use either --providers or all three provider URLs")
+			return empty, errors.New("use either --providers or three provider URLs and model names")
 		}
 		data, err := readStudioProviders(p.file, root)
 		if err != nil {
 			return empty, err
 		}
 		if !completeEndpoints(data) || decode(data, &endpoints) != nil {
-			return empty, errors.New("providers file must contain only controller, worker and classifier URLs")
+			return empty, errors.New("providers file must contain exactly three URLs and three model names")
 		}
+	}
+	if !endpoints.ModelsConfigured() {
+		return empty, errors.New("each model must be an explicit provider/model name")
 	}
 	if !validStudioProviders(endpoints) {
 		return empty, errors.New("all three providers require an HTTPS or loopback HTTP /v1 URL without credentials")
@@ -57,7 +61,7 @@ func (p studioProviderFlags) resolve(root string) (adapter.Endpoints, error) {
 }
 
 func validStudioProviders(endpoints adapter.Endpoints) bool {
-	return routing.ValidateEndpoint(endpoints.Controller) == nil && routing.ValidateEndpoint(endpoints.Worker) == nil && routing.ValidateEndpoint(endpoints.Classifier) == nil
+	return endpoints.ModelsConfigured() && routing.ValidateEndpoint(endpoints.Controller) == nil && routing.ValidateEndpoint(endpoints.Worker) == nil && routing.ValidateEndpoint(endpoints.Classifier) == nil
 }
 
 func readStudioProviders(path, root string) ([]byte, error) {

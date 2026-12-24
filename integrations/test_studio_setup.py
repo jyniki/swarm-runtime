@@ -55,6 +55,18 @@ def verify_setup(exe):
         assert not state.parent.exists() and not (root/'other').exists()
         endpoints = {role: 'https://gateway.example/v1' for role in ('controller', 'worker', 'classifier')}
         flags = [part for name, url in endpoints.items() for part in ('--'+name+'-url', url)]
+        run(*control, *flags, ok=False)
+        provider_file = root/'providers.json'
+        provider_file.write_text(json.dumps(endpoints))
+        run(*control, '--providers', provider_file, ok=False)
+        models = dict(controller_model='custom/owner/controller:2', worker_model='local/worker-v2', classifier_model='other/rater')
+        flags += [part for name, model in models.items() for part in ('--'+name.replace('_', '-'), model)]
+        endpoints.update(models)
+        provider_file.write_text(json.dumps(endpoints))
+        plan = json.loads(run(*control, '--providers', provider_file))
+        assert plan['providers'] == endpoints and plan == json.loads(run(*control, *flags))
+        run(*control, *flags[:-1], 'other/replacement', '--confirm', plan['fingerprint'], ok=False)
+        assert not state.exists()
         for args, write in [(setup, False), (control + flags, True)]:
             target = state.parent / ('control' if write else 'reader')
             session = dict(env, SWARM_HOME=str(target))

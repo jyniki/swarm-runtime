@@ -38,18 +38,32 @@ def without_provider_keys():
 def demo_providers(home):
     import json
     import os
+    import re
     import stat
+
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError('Duplicate provider field')
+        return result
 
     path = home/'.config/swarm/providers.json'
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         meta = os.fstat(stream.fileno())
         if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022:
             raise ValueError('Expected host-owned provider endpoints')
-        providers = json.load(stream)
+        providers = json.load(stream, object_pairs_hook=unique_fields)
     roles = {'classifier', 'controller', 'worker'}
-    if (not isinstance(providers, dict) or set(providers) != roles
+    models = {role + '_model' for role in roles}
+    if (not isinstance(providers, dict) or set(providers) != roles | models
             or not all(isinstance(value, str) and value.strip() for value in providers.values())):
-        raise ValueError('Invalid provider endpoints')
+        raise ValueError('Invalid provider endpoints or model fields')
+    for key in models:
+        model = providers[key]
+        provider, _, identifier = model.partition('/')
+        if (len(model) > 128 or provider.lower() == 'group' or identifier == 'unknown'
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
+            raise ValueError('Invalid provider model')
     keys = {f'SWARM_{role.upper()}_KEY' for role in roles}
     if not all(os.getenv(name, '').strip() for name in keys):
         raise ValueError('Missing host provider environment')

@@ -113,3 +113,23 @@ func TestScopedCandidateEvidence(t *testing.T) {
 		t.Fatal("exposed another attempt's candidate")
 	}
 }
+
+func TestRemoteWorkerReceiptMatchesRun(t *testing.T) {
+	r := &Run{ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
+	a := &Attempt{Task: "read"}
+	row := Route{Model: "group/swarm-worker", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "high", Sent: "high"}
+	check := func(rows ...Route) error {
+		return receiveCandidate(t.Context(), Node{}, r, a, &Result{Passed: true, Routes: rows})
+	}
+	must(t, check(row))
+	if check() == nil {
+		t.Error("missing model evidence accepted")
+	}
+	for _, change := range []func(*Route){func(v *Route) { v.Served = "other/worker" }, func(v *Route) { v.PolicyFingerprint = "different" }, func(v *Route) { v.Kind = "controller" }, func(v *Route) { v.Routed = "other/team/worker" }, func(v *Route) { v.Model = "group/swarm-controller" }} {
+		bad := row
+		change(&bad)
+		if check(row, bad) == nil {
+			t.Errorf("accepted mismatching remote receipt %+v", bad)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 )
 
 func TestAdminFence(t *testing.T) {
-	for _, mode := range []string{"policy", "protocol", "missing", "drift", "instance", "capability", "redirect", "conflict", "lost"} {
+	for _, mode := range []string{"legacy", "policy", "protocol", "missing", "drift", "instance", "capability", "redirect", "conflict", "lost"} {
 		t.Run(mode, func(t *testing.T) {
 			var writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,8 +24,10 @@ func TestAdminFence(t *testing.T) {
 				if r.URL.Path == "/v1/health" {
 					version, id, capability := "swarm/4", r.Header.Get("X-Swarm-Instance"), "admin"
 					bindings := `{"commander":"codex","worker":"jcode","provider":"native"}`
-					policy := `{"controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"openai/gpt-6.3-astra","worker_model":"deepseek/deepseek-flash","classifier":"jevgo/jev-latest","stays":"turn","effort":"auto","routing":"order"}`
+					policy := `{"policy_version":"native/2","controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"demo/plan","worker_model":"demo/task","classifier":"demo/rank","stays":"turn","effort":"auto","routing":"order"}`
 					switch mode {
+					case "legacy":
+						policy = strings.Replace(policy, `"policy_version":"native/2",`, "", 1)
 					case "policy":
 						policy = strings.Replace(policy, "auto", "high", 1)
 					case "missing":

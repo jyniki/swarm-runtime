@@ -12,10 +12,19 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from profile import previous_receipt, blocked_event
+from profile import previous_receipt, blocked_event, configured_policy
 
 
 class LabModes(unittest.TestCase):
+    def test_goal_requires_configured_models_and_current_policy(self):
+        policy = dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
+                      controller_model='vendor/owner/controller', worker_model='cloud/worker:2', classifier='vendor/rank',
+                      policy_version='native/2', stays='turn', effort='auto', routing='order')
+        self.assertTrue(configured_policy(policy))
+        for change in [dict(classifier='unknown'), dict(controller_model='GROUP/controller'), dict(effort='low'),
+                       dict(policy_version='native/1'), dict(extra=True), dict(worker_model='bad/..'), dict(worker_model='bad/unknown')]:
+            self.assertFalse(configured_policy(dict(policy, **change)))
+
     def test_blocked_model_is_a_terminal_opencode_error_not_a_delivery(self):
         row = dict(id='a'*24, state='blocked', model_failure='quota_exhausted', reason='PRIVATE')
         event = blocked_event('ses_test', row)

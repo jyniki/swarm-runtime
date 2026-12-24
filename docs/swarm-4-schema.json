@@ -96,7 +96,24 @@
       ]
     },
     "adapters": {"const": {"commander": "codex", "worker": "jcode", "provider": "native"}},
-    "routingPolicy": {"const": {"controller_group": "group/swarm-controller", "worker_group": "group/swarm-worker", "controller_model": "openai/gpt-6.3-astra", "worker_model": "deepseek/deepseek-flash", "classifier": "jevgo/jev-latest", "effort": "auto", "routing": "order", "stays": "turn"}},
+    "modelName": {
+      "type": "string", "maxLength": 128,
+      "pattern": "^(?![gG][rR][oO][uU][pP]/)(?![^/]+/unknown(?![\\s\\S]))[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+(?![\\s\\S])"
+    },
+    "routingPolicy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["policy_version", "controller_group", "worker_group", "controller_model", "worker_model", "classifier", "effort", "routing", "stays"],
+      "properties": {
+        "policy_version": {"const": "native/2"},
+        "controller_group": {"const": "group/swarm-controller"}, "worker_group": {"const": "group/swarm-worker"},
+        "controller_model": {}, "worker_model": {}, "classifier": {},
+        "effort": {"const": "auto"}, "routing": {"const": "order"}, "stays": {"const": "turn"}
+      },
+      "oneOf": [
+        {"properties": {"controller_model": {"$ref": "#/$defs/modelName"}, "worker_model": {"$ref": "#/$defs/modelName"}, "classifier": {"$ref": "#/$defs/modelName"}}},
+        {"properties": {"controller_model": {"const": "unknown"}, "worker_model": {"const": "unknown"}, "classifier": {"const": "unknown"}}}
+      ]
+    },
     "error": {
       "type": "object",
       "required": ["code", "error"],
@@ -170,17 +187,29 @@
       "properties": {
         "controller": {
           "$ref": "#/$defs/routeBinding",
-          "properties": {"group": {"const": "group/swarm-controller"}, "expected_model": {"const": "openai/gpt-6.3-astra"}}
+          "properties": {"group": {"const": "group/swarm-controller"}}
         },
         "worker": {
           "$ref": "#/$defs/routeBinding",
-          "properties": {"group": {"const": "group/swarm-worker"}, "expected_model": {"const": "deepseek/deepseek-flash"}}
+          "properties": {"group": {"const": "group/swarm-worker"}}
         },
-        "classifier": {"const": "jevgo/jev-latest"}, "classifier_configured": {"type": "boolean"},
-        "provider_version": {"const": "native/1"}, "effort": {"const": "auto"},
+        "classifier": {"type":"string"}, "classifier_configured": {"type": "boolean"},
+        "provider_version": {"const": "native/2"}, "effort": {"const": "auto"},
         "stays": {"const": "turn"}, "routing": {"const": "order"},
         "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
       },
+      "oneOf": [
+        {"properties": {
+          "classifier": {"$ref": "#/$defs/modelName"},
+          "controller": {"properties": {"expected_model": {"$ref": "#/$defs/modelName"}}},
+          "worker": {"properties": {"expected_model": {"$ref": "#/$defs/modelName"}}}
+        }},
+        {"properties": {
+          "classifier": {"const": "unknown"}, "classifier_configured": {"const": false},
+          "controller": {"properties": {"expected_model": {"const": "unknown"}, "status": {"const": "unknown"}}},
+          "worker": {"properties": {"expected_model": {"const": "unknown"}, "status": {"const": "unknown"}}}
+        }}
+      ],
       "if": {"required": ["policy_fingerprint"]},
       "then": {
         "properties": {

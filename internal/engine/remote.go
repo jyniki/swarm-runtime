@@ -277,6 +277,16 @@ func confirmPublication(ctx context.Context, path, remote, id string, res Result
 }
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
+	if one(t.Action, "", "jcode") {
+		if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || !adapter.ValidModel(r.WorkerModel) || verifyRoutes(res.Routes, r.WorkerModel) != nil {
+			return fmt.Errorf("%w: unverified remote worker model", recovery.ErrUnknown)
+		}
+		for _, row := range res.Routes {
+			if row.Kind != "worker" || row.Model != adapter.WorkerGroup || row.Routed != r.WorkerModel || row.PolicyFingerprint != r.ModelPolicy {
+				return fmt.Errorf("%w: remote worker routing policy mismatch", recovery.ErrUnknown)
+			}
+		}
+	}
 	if len(t.Write) == 0 {
 		if res.GitRef != "" || res.Commit != "" || res.Hash != "" || len(res.Files) > 0 {
 			return errors.New("unexpected output for read task")

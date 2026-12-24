@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
@@ -157,9 +156,9 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	if err != nil {
 		return nil, err
 	}
-	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", routing.WorkerModel
+	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", c.Providers.WorkerModel
 	if one(a.Kind, "plan", "review", "selection", "handoff") {
-		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", routing.ControllerModel
+		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", c.Providers.ControllerModel
 	}
 	task := r.Request.Goal
 	if kind == "controller" && task != "" {

@@ -479,7 +479,7 @@ def routes_verified(report):
             and not c.get("failure")
             and c["policy_fingerprint"] == policy["policy_fingerprint"]
             and c["sent_model"] == policy[c["kind"]]["expected_model"]
-            and c["served_model"] == c["sent_model"].split("/")[-1]
+            and c["served_model"] in (c["sent_model"], c["sent_model"].partition("/")[2])
             and c["requested_model"] == policy[c["kind"]]["group"]
             for c in calls
         )

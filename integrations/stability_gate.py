@@ -119,12 +119,12 @@ def check_gateway(exe, out, summary, save, current):
     if control.get('status') == 'BLOCKED':
         summary['gateway']['failed'] = ['control']
         raise RuntimeError('gateway control failed: ' + control['failure'])
-    if (not control.get('run') or control.get('gateway') != 'native/1'
+    if (not control.get('run') or control.get('gateway') != 'native/2'
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
         raise RuntimeError('gateway control failed')
-    version = 'native/1'
+    version = 'native/2'
     summary['active'] = 'replay.json'
     save()
     replay = route_fixture.replay(exe)
@@ -182,7 +182,7 @@ def verify_local_gateway(exe, out, receipt, policy):
     if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
-    if (policy.get('provider_version') != 'native/1'
+    if (policy.get('provider_version') != 'native/2'
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
         raise RuntimeError('gateway tools or candidate changed after synthetic checks')
     for name, expected in receipt['files'].items():
@@ -350,7 +350,7 @@ def main():
         pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
         pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['routing']['provider_version'] == 'native/1'
+        assert pin['routing']['provider_version'] == 'native/2'
         if hybrid:
             summary['active'] = 'fixed.json'
             save()

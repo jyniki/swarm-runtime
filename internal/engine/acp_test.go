@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 // Wire-level test using actual ACP JSON-RPC and an authenticated runtime, all
@@ -115,7 +114,7 @@ func acpServer(t *testing.T, handler http.Handler) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/health" {
-			reply(w, 200, object{"instance": auth.Instance("test-local-token"), "protocol": Protocol, "capabilities": adminCaps, "routing_policy": adapter.CurrentPolicy(), "adapters": defaults().bindings()})
+			reply(w, 200, object{"instance": auth.Instance("test-local-token"), "protocol": Protocol, "capabilities": adminCaps, "routing_policy": defaults().Providers.Policy(), "adapters": defaults().bindings()})
 			return
 		}
 		handler.ServeHTTP(w, r)

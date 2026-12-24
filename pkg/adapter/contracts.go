@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 )
 
 const ContractVersion = "swarm-adapter/1"
@@ -37,12 +39,18 @@ func ValidateBindings(commander, worker, provider string) error {
 const (
 	ControllerGroup = "group/swarm-controller"
 	WorkerGroup     = "group/swarm-worker"
-	ControllerModel = "openai/gpt-6.3-astra"
-	WorkerModel     = "deepseek/deepseek-flash"
-	Classifier      = "jevgo/jev-latest"
+	PolicyVersion   = "native/2"
 )
 
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+$`)
+
+func ValidModel(name string) bool {
+	provider, id, ok := strings.Cut(name, "/")
+	return ok && len(name) <= 128 && !strings.EqualFold(provider, "group") && id != "unknown" && modelName.MatchString(name)
+}
+
 type RoutingPolicy struct {
+	Version         string `json:"policy_version"`
 	ControllerGroup string `json:"controller_group"`
 	ControllerModel string `json:"controller_model"`
 	WorkerGroup     string `json:"worker_group"`
@@ -53,12 +61,26 @@ type RoutingPolicy struct {
 	Effort          string `json:"effort"`
 }
 
-func CurrentPolicy() RoutingPolicy {
-	return RoutingPolicy{
-		ControllerGroup: ControllerGroup, ControllerModel: ControllerModel,
-		WorkerGroup: WorkerGroup, WorkerModel: WorkerModel,
-		Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto",
+func (e Endpoints) Policy() RoutingPolicy {
+	if e == (Endpoints{}) {
+		e.ControllerModel, e.WorkerModel, e.ClassifierModel = "unknown", "unknown", "unknown"
 	}
+	return RoutingPolicy{Version: PolicyVersion, ControllerGroup: ControllerGroup, ControllerModel: e.ControllerModel, WorkerGroup: WorkerGroup, WorkerModel: e.WorkerModel, Classifier: e.ClassifierModel, Routing: "order", Stays: "turn", Effort: "auto"}
+}
+
+func (e Endpoints) ModelsConfigured() bool {
+	return ValidModel(e.ControllerModel) && ValidModel(e.WorkerModel) && ValidModel(e.ClassifierModel)
+}
+
+func (p RoutingPolicy) Validate() error {
+	if p == (Endpoints{}).Policy() {
+		return nil
+	}
+	e := Endpoints{ControllerModel: p.ControllerModel, WorkerModel: p.WorkerModel, ClassifierModel: p.Classifier}
+	if !e.ModelsConfigured() || p != e.Policy() {
+		return errors.New("invalid native routing policy")
+	}
+	return nil
 }
 
 type DecisionRequest struct {
@@ -85,9 +107,12 @@ type Worker interface {
 }
 
 type Endpoints struct {
-	Controller string `json:"controller"`
-	Worker     string `json:"worker"`
-	Classifier string `json:"classifier"`
+	ControllerModel string `json:"controller_model"`
+	WorkerModel     string `json:"worker_model"`
+	ClassifierModel string `json:"classifier_model"`
+	Controller      string `json:"controller"`
+	Worker          string `json:"worker"`
+	Classifier      string `json:"classifier"`
 }
 type Decision struct{ Target, Sent, Model string }
 type ProviderRequest struct {
@@ -109,15 +134,15 @@ type Binding struct {
 	Status string   `json:"status"`
 }
 type Status struct {
-	Version       string  `json:"provider_version"`
-	Classifier    string  `json:"classifier"`
-	JevConfigured bool    `json:"classifier_configured"`
-	Routing       string  `json:"routing"`
-	Stays         string  `json:"stays"`
-	Effort        string  `json:"effort"`
-	Controller    Binding `json:"controller"`
-	Worker        Binding `json:"worker"`
-	Fingerprint   string  `json:"policy_fingerprint,omitempty"`
+	Version              string  `json:"provider_version"`
+	Classifier           string  `json:"classifier"`
+	ClassifierConfigured bool    `json:"classifier_configured"`
+	Routing              string  `json:"routing"`
+	Stays                string  `json:"stays"`
+	Effort               string  `json:"effort"`
+	Controller           Binding `json:"controller"`
+	Worker               Binding `json:"worker"`
+	Fingerprint          string  `json:"policy_fingerprint,omitempty"`
 }
 
 type Probe struct {

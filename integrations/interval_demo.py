@@ -88,9 +88,10 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    for role, model in (("controller", "openai/gpt-6.3-astra"), ("worker", "deepseek/deepseek-flash")):
+    for role in ("controller", "worker"):
         assert policy[role]["group"] == f"group/swarm-{role}", f"{role}: group binding"
-        assert policy[role]["expected_model"] == model, f"{role}: model binding"
+        provider, _, identifier = policy[role]["expected_model"].partition("/")
+        assert provider and identifier and identifier != "unknown" and provider.lower() != "group", f"{role}: model binding"
     expected = {
         i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
         for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
@@ -105,4 +106,4 @@ def verify_routes(attempts, calls, policy):
         assert c["policy_fingerprint"] == policy["policy_fingerprint"], f"{label}: policy"
         assert c["requested_model"] == policy[role]["group"], f"{label}: requested_model"
         assert c["sent_model"] == policy[role]["expected_model"], f"{label}: sent_model"
-        assert c["served_model"] == c["sent_model"].split("/")[-1], f"{label}: unverified served_model"
+        assert c["served_model"] in (c["sent_model"], c["sent_model"].partition("/")[2]), f"{label}: unverified served_model"

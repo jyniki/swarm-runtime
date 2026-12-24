@@ -10,7 +10,6 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/routing"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func TestRoutingEvidence(t *testing.T) {
@@ -28,7 +27,7 @@ func TestRoutingEvidence(t *testing.T) {
 	r.Attempts[0].Status = "running"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "instance": auth.Instance("synthetic"), "capabilities": adminCaps, "routing_policy": adapter.CurrentPolicy(), "adapters": defaults().bindings()})
+			reply(w, 200, object{"protocol": Protocol, "instance": auth.Instance("synthetic"), "capabilities": adminCaps, "routing_policy": defaults().Providers.Policy(), "adapters": defaults().bindings()})
 			return
 		}
 		fmt.Fprint(w, string(jsonBytes(r)))
@@ -43,12 +42,12 @@ func TestRoutingEvidence(t *testing.T) {
 }
 
 func TestIndividualModelEvidenceRequired(t *testing.T) {
-	row := Route{Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Sent: "high", Routed: routing.WorkerModel, Served: "deepseek-flash"}
-	must(t, verifyRoutes([]Route{row}, routing.WorkerModel))
+	row := Route{Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Sent: "high", Routed: testWorkerModel, Served: "deepseek-flash"}
+	must(t, verifyRoutes([]Route{row}, testWorkerModel))
 	for _, model := range []string{"", "unknown", routing.WorkerGroup, "foreign/deepseek-flash", "other"} {
 		unsupported := row
 		unsupported.Served = model
-		if verifyRoutes([]Route{row, unsupported}, routing.WorkerModel) == nil {
+		if verifyRoutes([]Route{row, unsupported}, testWorkerModel) == nil {
 			t.Errorf("accepted missing or foreign served model %q", model)
 		}
 	}

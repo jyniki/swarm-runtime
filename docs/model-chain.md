@@ -2,19 +2,26 @@
 
 Runtime 独立处理分类、生成和证据。工作台只提交授权的目标，模型服务的密钥由执行节点管理。未配置模型时，可以先运行[无需模型账号的 Demo](../README.md#五分钟试用)。
 
-## 配置三个端点
+## 配置服务地址和模型
 
-在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址；不要替换整份配置。保留 `provider_profile: native` 和两个固定的组名。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
+在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址和模型；不要替换整份配置。保留 `provider_profile: native` 和两个固定的组名。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
 
 ```json
 {
   "controller": "https://controller.example/v1",
   "worker": "https://worker.example/v1",
-  "classifier": "https://classifier.example/v1"
+  "classifier": "https://classifier.example/v1",
+  "controller_model": "openai/gpt-6.3-astra",
+  "worker_model": "deepseek/deepseek-flash",
+  "classifier_model": "jevgo/jev-latest"
 }
 ```
 
-Studio 新建本机项目时，可从本机候选选择、手填地址，或把上面的三字段对象单独保存到项目外的 `providers.json`。命令行使用 `swarmctl studio setup --project /absolute/path/to/demo --name sample --providers /absolute/path/to/providers.json`，也可以同时传 `--controller-url`、`--worker-url` 和 `--classifier-url`。两种输入不能混用。核对预览后带相同参数和 `--confirm` 指纹确认。端点变化需要重新预览；已有实例不自动迁移。
+Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的六字段对象单独保存到项目外的 `providers.json`。命令行使用 `swarmctl studio setup --project /absolute/path/to/demo --name sample --providers /absolute/path/to/providers.json`，也可以同时传 `--controller-url`、`--worker-url`、`--classifier-url`、`--controller-model`、`--worker-model` 和 `--classifier-model`。两种输入不能混用。核对预览后带相同参数和 `--confirm` 指纹确认。端点或模型变化需要重新预览；已有实例不自动迁移。
+
+模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 前缀（不区分大小写）与 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。生成回执必须匹配完整名称或请求 ID。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
+
+新实例的六项初始值均为空，健康检查的三个模型值均为 `unknown`。未配置时只可执行无需模型的任务。旧三字段配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
 
 | 用途 | 环境变量 | 追加路径 | 请求模型 |
 | --- | --- | --- | --- |
@@ -30,7 +37,7 @@ Studio 新建本机项目时，可从本机候选选择、手填地址，或把�
 
 结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/1`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/2`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 两条命令都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
@@ -74,4 +81,4 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 ## 显式使用真实上游的隔离测试
 
-仅在有授权且具备可用模型环境时运行。将三端点对象保存到各主机自己的 `~/.config/swarm/providers.json`，由当前用户持有，组和其他用户不可写，密钥仍来自本机进程环境。使用全新的输出目录：`python3 -B integrations/live.py --execute --output /new/evidence`。脚本先做本机模拟检查，再使用独立 Demo。分别保留模型实测、各工作台和[远端专项](stability-gate.md)的回执，不把模拟结果算成实测。
+仅在有授权且具备可用模型环境时运行。将六字段配置对象保存到各主机自己的 `~/.config/swarm/providers.json`，由当前用户持有，组和其他用户不可写，密钥仍来自本机进程环境。使用全新的输出目录：`python3 -B integrations/live.py --execute --output /new/evidence`。脚本先做本机模拟检查，再使用独立 Demo。分别保留模型实测、各工作台和[远端专项](stability-gate.md)的回执，不把模拟结果算成实测。

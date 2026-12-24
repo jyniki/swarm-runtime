@@ -27,6 +27,22 @@ def blocked_event(sid, run):
                 error=dict(name='SwarmBlocked', data=dict(message='SWARM_BLOCKED model_failure=' + code)))
 
 
+def configured_policy(policy):
+    if not isinstance(policy, dict):
+        return False
+    fields = dict(policy)
+    for key in ('controller_model', 'worker_model', 'classifier'):
+        model = fields.pop(key, None)
+        if (not isinstance(model, str) or len(model) > 128
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
+            return False
+        provider, _, identifier = model.partition('/')
+        if provider.lower() == 'group' or identifier == 'unknown':
+            return False
+    return fields == dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
+                          policy_version='native/2', stays='turn', effort='auto', routing='order')
+
+
 def scoped_goal(cfg, approval, sid, check_binding, stopped):
     """Use the project-scoped protocol; never read api.token or execute host text."""
     grant = Path(cfg["runtime_grant"])
@@ -61,9 +77,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
     caps = set(health.get("capabilities", []))
     if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
             or health.get("adapters") != dict(commander="codex", worker="jcode", provider="native")
-            or health.get("routing_policy") != dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
-                controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
-                stays="turn", effort="auto", routing="order")
+            or not configured_policy(health.get("routing_policy"))
             or health.get("demo") is not False or "admin" in caps
             or not {"projects", "runs", "delivery", "submit"} <= caps):
         raise SystemExit("unexpected runtime instance or capabilities")

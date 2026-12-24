@@ -33,6 +33,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
     "provider": "native"
   },
   "routing_policy": {
+    "policy_version": "native/2",
     "controller_group": "group/swarm-controller",
     "worker_group": "group/swarm-worker",
     "controller_model": "openai/gpt-6.3-astra",
@@ -45,7 +46,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 }
 ```
 
-客户端必须在读取项目、订阅事件或提交 Run 之前核对协议、实例、能力、适配绑定和 `routing_policy`。适配绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
+客户端必须在读取项目、订阅事件或提交 Run 之前核对协议、实例、能力、适配绑定和 `routing_policy`。`policy_version` 必须是 `native/2`。三个模型必须同时为 `unknown`（未配置）或全部符合[模型命名规则](model-chain.md)。适配绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
 
 ## 总控决策
 
@@ -68,7 +69,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
        → 固定模型组
 ```
 
-当前路由固定为：
+以下为一份配置示例，模型名由实例指定：
 
 ```text
 Codex → group/swarm-controller → openai/gpt-6.3-astra
@@ -76,7 +77,7 @@ Jcode → group/swarm-worker    → deepseek/deepseek-flash
 两组：classifier=jevgo/jev-latest, effort=auto, stays=turn
 ```
 
-Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+分类器 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
 
 ## 开源接入方式
 

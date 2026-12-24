@@ -111,7 +111,10 @@ func evidenceCLI(ctx context.Context, args []string) error {
 }
 
 func sameModel(expected, observed string) bool {
-	_, name, _ := strings.Cut(expected, "/")
+	_, name, ok := strings.Cut(expected, "/")
+	if !ok || observed == "" || observed == "unknown" {
+		return false
+	}
 	return observed == expected || observed == name
 }
 func observedEffort(s string) string {

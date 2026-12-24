@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/jyniki/swarm-runtime/internal/routing"
 )
 
 // A decision may withhold one branch of a plan without withholding its peers.
@@ -113,7 +111,7 @@ func (r *Run) goalRetryable(x *Attempt) bool {
 		if x.Node != "local" {
 			return false
 		}
-		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, routing.WorkerModel) != nil {
+		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, r.WorkerModel) != nil {
 			return false
 		}
 		if x.Error == "writer produced no change" {

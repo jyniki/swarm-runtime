@@ -107,10 +107,10 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	defer func() {
 		row.Request = ""
 		row.Response = ""
-		if !sameModel(routing.ControllerModel, row.Routed) {
+		if !sameModel(c.Providers.ControllerModel, row.Routed) {
 			row.Routed = "unknown"
 		}
-		if !sameModel(routing.ControllerModel, row.Served) {
+		if !sameModel(c.Providers.ControllerModel, row.Served) {
 			row.Served = "unknown"
 		}
 	}()
@@ -138,7 +138,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	}
 	rows := []Route{row}
 
-	if verifyRoutes(rows, routing.ControllerModel) != nil || !sameModel(routing.ControllerModel, row.Served) {
+	if verifyRoutes(rows, c.Providers.ControllerModel) != nil || !sameModel(c.Providers.ControllerModel, row.Served) {
 		return result, errQuestionUnknown
 	}
 	var text string

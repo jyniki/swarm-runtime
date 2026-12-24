@@ -21,7 +21,7 @@ func TestStudioSetupProviderPreview(t *testing.T) {
 	t.Setenv("SWARM_CONTROLLER_KEY", "PRIVATE_SECRET")
 	args := []string{"--name", "demo", "--project", repo}
 	file := filepath.Join(dir, "PRIVATE_FILE.json")
-	endpoints := adapter.Endpoints{Controller: "https://primary.example.org/v1", Worker: "http://127.0.0.1:7123/v1", Classifier: "https://classify.example.org/v1"}
+	endpoints := adapter.Endpoints{ControllerModel: "demo/boss", WorkerModel: "demo/worker", ClassifierModel: "demo/rank", Controller: "https://primary.example.org/v1", Worker: "http://127.0.0.1:7123/v1", Classifier: "https://classify.example.org/v1"}
 	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
 	preview := func(flags ...string) object {
 		t.Helper()
@@ -39,14 +39,14 @@ func TestStudioSetupProviderPreview(t *testing.T) {
 		t.Fatal("unconfigured preview included providers")
 	}
 	fromFile := preview("--providers", file)
-	manual := preview("--controller-url", endpoints.Controller, "--worker-url", endpoints.Worker, "--classifier-url", endpoints.Classifier)
+	manual := preview("--controller-url", endpoints.Controller, "--worker-url", endpoints.Worker, "--classifier-url", endpoints.Classifier, "--controller-model", endpoints.ControllerModel, "--worker-model", endpoints.WorkerModel, "--classifier-model", endpoints.ClassifierModel)
 	var got adapter.Endpoints
 	must(t, decode(jsonBytes(fromFile["providers"]), &got))
 	pin, ok := fromFile["fingerprint"].(string)
 	if !ok || pin == "" || pin == bare["fingerprint"] || got != endpoints || !bytes.Equal(jsonBytes(fromFile), jsonBytes(manual)) {
 		t.Fatal("preview did not bind exactly the reviewed endpoints")
 	}
-	endpoints.Worker = "https://changed.example.org/v1"
+	endpoints.WorkerModel = "demo/new-worker"
 	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -67,7 +67,7 @@ func TestStudioSetupRejectsUnsafeProviders(t *testing.T) {
 	nested := filepath.Join(repo, "providers.json")
 	link := filepath.Join(dir, "link.json")
 	const u = "https://example.org/v1"
-	valid := jsonBytes(adapter.Endpoints{Controller: u, Worker: u, Classifier: u})
+	valid := jsonBytes(adapter.Endpoints{ControllerModel: "demo/boss", WorkerModel: "demo/worker", ClassifierModel: "demo/rank", Controller: u, Worker: u, Classifier: u})
 	for _, path := range []string{file, nested} {
 		must(t, os.WriteFile(path, valid, 0600))
 	}
@@ -87,6 +87,7 @@ func TestStudioSetupRejectsUnsafeProviders(t *testing.T) {
 		reject("--providers", path)
 	}
 	reject("--providers", file, "--providers", file)
+	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u)
 	reject("--controller-url", u, "--worker-url", u)
 	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u, "--providers", file)
 	reject("--controller-url", u, "--worker-url", u, "--classifier-url", u, "--worker-url", u)

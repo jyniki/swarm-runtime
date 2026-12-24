@@ -54,6 +54,16 @@ def check(exe):
         assert evidence['configured_checks_passed'] and not evidence['calls']
         for value in (admin, client, error, receipt, page, evidence):
             validator.validate(value)
+        offline = client['routing_policy']
+        assert all(offline[key] == 'unknown' for key in ('classifier', 'controller_model', 'worker_model'))
+        configured = dict(offline, controller_model='acme/org/reason:3', worker_model='acme/worker_2', classifier='Acme/rater.v1')
+        validator.validate(dict(client, routing_policy=configured))
+        validator.validate(dict(client, routing_policy=dict(configured, classifier='a/' + 'b'*126)))
+        reject('missing policy version', dict(client, routing_policy={k:v for k,v in configured.items() if k != 'policy_version'}))
+        for key, bad in [('policy_version', 'native/1'), ('effort', 'high'), ('controller_model', 'unknown'),
+                         ('worker_model', 'a/' + 'b'*127), ('classifier', 'GrOUp/a'), ('classifier', 'provider/unknown'), ('classifier', 'vendor/.agent'),
+                         ('classifier', 'vendor//model'), ('classifier', 'vendor/model\n'), ('classifier', '供应商/model')]:
+            reject(key, dict(client, routing_policy=dict(configured, **{key:bad})))
         reject('admin/client fields mixed', dict(client, workers=1))
         reject('running as text', dict(admin, running='true'))
         reject('health leaking a credential', dict(client, token='sentinel'))
@@ -92,6 +102,9 @@ def check(exe):
             return
         reject('missing tool path field', {k: v for k, v in report.items() if k != 'git'})
         route = report['routing']
+        custom = dict(route, classifier='vendor/rank', controller=dict(route['controller'], expected_model='vendor/team/model:2'))
+        validator.validate(dict(report, routing=custom))
+        reject('ready without model', dict(report, routing=dict(route, classifier='unknown')))
         for key, value in [('classifier_configured', False), ('provider_version', ''),
                            ('effort', 'high'), ('stays', 'session'), ('classifier', 'other')]:
             reject(key, dict(report, routing=dict(route, **{key: value})))

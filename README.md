@@ -35,7 +35,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 |目标驱动执行|Project → Goal → Run → Revision → Task → Attempt|每个目标有明确范围、基线、权限和终点|
 |Codex 总控|调查、规划、集成、评审和重规划|一个 Run 只有一个有效总控|
 |Jcode 并行|按文件和任务范围并行开发、测试和修复|独立 Worktree 隔离，结果带回执|
-|原生路由|固定总控/Worker 模型组，Jev 按当前轮次选择推理强度|请求档位、建议档位、出口和生效档位分开记录|
+|原生路由|显式选择总控、Worker 和分类模型，按任务逐轮选择推理强度|请求档位、建议档位、出口和生效档位分开记录|
 |自主修复|集成失败、检查失败或评审拒绝时有限重规划|普通失败不会直接丢失整个 Run，预算或无进展时停止|
 |证据交付|检查结果、交付哈希、回执、事件和审查意见绑定到目标修订|可以复核“改了什么、为什么完成、依据是什么”|
 |恢复与幂等|断线、重启、响应丢失和重复键按原操作核销|不因重连自动重复派工或重复收费|
@@ -113,14 +113,17 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 新建受控实例
 
-原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。把示例地址替换为实际支持相应模型的服务地址。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
+原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换三个地址和三个模型名。`native/2` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses，执行和分类使用 Chat Completions。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1"
+    "classifier": "https://classifier.example/v1",
+    "controller_model": "openai/gpt-6.3-astra",
+    "worker_model": "deepseek/deepseek-flash",
+    "classifier_model": "jevgo/jev-latest"
   }
 }
 ```
@@ -166,7 +169,7 @@ swarmctl route-check
 
 ## 验证和发布
 
-`swarmctl route-check` 只检查端点和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 16 个模拟场景。
+`swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 16 个模拟场景。
 
 任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`classification_failed` 表示分类失败、未发起生成；`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)

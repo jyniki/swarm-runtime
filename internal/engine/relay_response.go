@@ -15,7 +15,7 @@ type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(status int, body io.Reader, group string) string {
+func rejectedFailure(status int, body io.Reader, group, expected string) string {
 	var rejected struct {
 		Error *struct {
 			gatewayError
@@ -30,7 +30,7 @@ func rejectedFailure(status int, body io.Reader, group string) string {
 		}
 		if status == http.StatusBadRequest && group == routing.ControllerGroup && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
 			var message string
-			model := strings.TrimPrefix(routing.ControllerModel, "openai/")
+			model := modelID(expected)
 			if json.Unmarshal(rejected.Error.Message, &message) == nil && message == "OpenAI: "+model+" requires Responses for tool calls; this account only supports Chat Completions" {
 				return "responses_required"
 			}

@@ -147,8 +147,8 @@ func config() (Config, error) {
 		return c, e
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) {
-		return c, errors.New("providers must specify controller, worker and classifier")
+	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) || (c.Providers != (adapter.Endpoints{}) && !c.Providers.ModelsConfigured()) {
+		return c, errors.New("providers must specify three URLs and three provider/model names")
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
 		return c, errors.New("configuration requires swarm/4 format and instance; use an empty directory")
@@ -301,6 +301,7 @@ type Attempt struct {
 	Result       Result            `json:"result"`
 }
 type Run struct {
+	WorkerModel     string            `json:"worker_model,omitempty"`
 	Goal            *GoalState        `json:"goal,omitempty"`
 	ModelPolicy     string            `json:"model_policy,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`

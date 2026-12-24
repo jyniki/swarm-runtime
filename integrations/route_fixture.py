@@ -24,7 +24,13 @@ MODELS = {
 
 
 def endpoints(url):
-    return dict.fromkeys(ROLES, url)
+    if url == '':
+        return dict.fromkeys((*ROLES, *(role + '_model' for role in ROLES)), '')
+    return dict.fromkeys(ROLES, url) | {
+        'controller_model': MODELS['group/swarm-controller'],
+        'worker_model': MODELS['group/swarm-worker'],
+        'classifier_model': 'jevgo/jev-latest',
+    }
 
 
 class Provider(http.server.BaseHTTPRequestHandler):
@@ -210,7 +216,7 @@ def replay(exe, *, classifier_limits=False):
                     if valid:
                         expected.append((MODELS['group/swarm-'+role].split('/')[1], efforts[level-1]))
                     code = int(status.read_text()) if status.is_file() else 0
-                    ok = (version == 'native/1' and server.records == expected
+                    ok = (version == 'native/2' and server.records == expected
                           and (code == 200 if valid else code >= 400 and run['state'] == 'blocked'))
                     if classifier_limits:
                         evidence = json.loads(cmd(exe, 'evidence', rid))

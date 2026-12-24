@@ -346,7 +346,7 @@ def check_client(exe, control):
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
         assert health["adapters"] == dict(commander="codex", worker="jcode", provider="native")
         assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
-            controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
+            policy_version="native/2", controller_model="unknown", worker_model="unknown", classifier="unknown",
             stays="turn", effort="auto", routing="order")
         caps = health["capabilities"]
         assert "turns" in caps and settings["protocol"] == "swarm/4"

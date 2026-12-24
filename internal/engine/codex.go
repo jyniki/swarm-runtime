@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
@@ -29,7 +28,7 @@ func requestDecision(ctx context.Context, c Config, r *Run, a *Attempt, commande
 	routes := proxy.snapshot()
 
 	if e == nil {
-		e = verifyRoutes(routes, routing.ControllerModel)
+		e = verifyRoutes(routes, c.Providers.ControllerModel)
 	}
 	if e != nil {
 		return nil, routes, e
