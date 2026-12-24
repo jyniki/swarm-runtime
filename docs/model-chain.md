@@ -26,6 +26,10 @@ Studio 新建本机项目时，可从本机候选选择、手填地址，或把�
 
 ## 预检诊断与冷启动复验
 
+`swarmctl agent-status` 可在创建项目之前单独运行。它在根目录使用精简环境调用 `codex login status` 和 `jcode auth status --json`，每条命令限时 4 秒。只报告 `codex` 登录状态和 `jcode_deepseek` 配置状态；其他提供商已配置不代表 DeepSeek 已配置。缺少工具返回 `missing`，无法识别、超时或输出超限返回 `unknown`。命令成功退出仅表示返回了报告。
+
+结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
+
 在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/1`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 两条命令都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。

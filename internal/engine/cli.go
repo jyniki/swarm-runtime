@@ -33,6 +33,7 @@ const usage = `Swarm Runtime
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
+  swarmctl agent-status
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
@@ -254,6 +255,12 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	op := args[0]
 	args = args[1:]
+	if op == "agent-status" {
+		if len(args) != 0 {
+			return errors.New("agent-status takes no arguments")
+		}
+		return json.NewEncoder(os.Stdout).Encode(agentStatus(ctx))
+	}
 	if one(op, "version", "--version") {
 		fmt.Println(Version)
 		return nil
