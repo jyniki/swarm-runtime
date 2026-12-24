@@ -1,10 +1,12 @@
 # Swarm Runtime 4.0.0-alpha.1
 
-[简体中文](README.md) · English · [Architecture](#architecture) · [Clients](#choose-one-client) · [Release evidence](docs/release-4-evidence.md) · [Apache 2.0](LICENSE)
+[简体中文](README.md) · English · [Architecture](#architecture) · [Clients](#choose-one-client) · [Release evidence](docs/release-evidence.md) · [Apache 2.0](LICENSE)
 
 Give Swarm a goal, a set of files it may change and checks it must pass. It returns a Git worktree with staged changes, check results and a patch digest. You decide whether to accept, merge or release the work.
 
-Swarm runs as a standalone Go service with a CLI. Codex plans and reviews the work, Jcode runs independent tasks in parallel, and Magpie selects reasoning effort per turn. The default policy is L3 with strict checks.
+Swarm runs as a standalone Go service with a CLI. Codex plans and reviews the work, Jcode runs independent tasks in parallel, and the native router selects reasoning effort per turn. The default policy is L3 with strict checks.
+
+**Alpha availability:** The demo uses no model account. Synthetic tests do not establish live model compatibility or quota.
 
 ## Five-minute demo
 
@@ -24,7 +26,18 @@ The demo starts a real coordinator in a temporary Git repository. Two fixed acti
 
 To try session recovery, run `make demo-acp` without a desktop app, or `make demo-t3` if the T3 Code CLI is installed. The first restarts the ACP provider and loads the saved conversation. The second restarts a temporary T3 server and queries the same thread. Look for `"restored": true` and `"counts": [1, 1, 1]`: one run, one fixed verification task and one integration, still awaiting human review. Neither demo uses a model account.
 
-`make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
+## Install the CLI
+
+**From a platform archive:** verify its source and SHA-256, then enter the extracted `swarm-runtime` directory. Run `./bin/swarmctl version` directly or install the four commands with Python 3.11+ (no Go or Make required):
+
+```sh
+python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"
+"$HOME/.local/opt/swarm/current-build/bin/swarmctl" version
+```
+
+Stop services that use these commands before running `python3 -I -B install.py uninstall --bin "$HOME/.local/opt/swarm/current-build/bin"` from the original package. See the [platform installation guide](docs/INSTALL.md).
+
+**From source:** `make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
 
 ```sh
 make install BIN="$HOME/.local/opt/swarm/current-build/bin"
@@ -33,6 +46,14 @@ swarmctl version
 ```
 
 `BIN` defaults to `~/.local/bin`. The destination directory itself must not be a symlink. If any of the four names is taken, even by a dangling symlink, choose a fresh directory. Installation does not create an instance or start a service. `go install ./cmd/swarmctl` installs only `swarmctl`; use a separate `GOBIN` to avoid replacing an existing command. For local candidate archives, use the [matching runtime and demo packages](docs/release.md#在独立目录试运行).
+
+To uninstall, stop services using these commands, return to the same source revision and explicitly name the original directory:
+
+```sh
+make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
+```
+
+`make install` reserves `.swarm-install.json` beside the four commands. Uninstall removes only those commands and their matching receipt. It preserves the directory, other tools, instance state and delivery worktrees. Even for a default install, pass `BIN="$HOME/.local/bin"`. A missing receipt, a replaced command or a symlinked directory stops removal. Avoid concurrent edits. If the command reports `preserved files`, inspect the listed recovery directory. To reinstall, repeat the install command. This does not manage `go install`, portable directories without a receipt or older installations without a receipt.
 
 ## Architecture
 
@@ -54,9 +75,9 @@ The coordinator pins the baseline and grant, records attempts against a revision
 
 This path uses model quota. Start with a trusted, disposable Git repository. For the [sample request](examples/request.json), commit only [verify.py](docs/sample-output/verify.py) at the repository root. Leave `double.py` and `square.py` for the workers. This is a separate exercise from the interval demo.
 
-1. Set `SWARM_HOME` to a new absolute directory outside the repository and `SWARM_ADDR` to a free loopback address such as `127.0.0.1:8741`. Use the same values in both terminals. Run `swarmctl init --project /absolute/path/to/demo --name sample`, then `swarmctl project resolve sample`. Discovery by directory name or symlink does not grant access. Grants bind the resolved root, origin and baseline.
+1. Set `SWARM_HOME` to a new or empty directory outside the repository and `SWARM_ADDR` to a free loopback address such as `127.0.0.1:8741`. Use the same values in both terminals. Run `swarmctl init --project /absolute/path/to/demo --name sample`, then `swarmctl project resolve sample`. For an existing instance use `swarmctl project add sample /absolute/path/to/demo` instead of `init`. Both commands check the project name, Git root, committed HEAD and instance location before saving the registration. If validation fails, correct the input and retry. Discovery by directory name or symlink does not grant access. Grants bind the resolved root, origin and baseline.
 2. Merge the fields below into the generated `$SWARM_HOME/config.json`. Retain the other settings. The check runs project code; a file scope is not an OS sandbox.
-3. Configure the two Magpie groups below, then run `swarmctl doctor` and `swarmctl route-check`. Resolve missing tools and unverified bindings before submitting work. Start `swarmctl serve` and keep it running.
+3. Set the three provider URLs and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
 
 ```json
 {
@@ -66,17 +87,26 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 }
 ```
 
-| Agent | Magpie group | Fixed model |
+| Agent | Runtime group | Fixed model |
 | --- | --- | --- |
 | Codex controller | `group/swarm-controller` | `openai/gpt-6.3-astra` |
 | Jcode workers | `group/swarm-worker` | `deepseek/deepseek-flash` |
 
 Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
-Check `magpie provider fallback <id>` for `openai`, `deepseek` and `jevgo` without specifying a target. Each provider must explicitly report no fallback. The controller requires `errors=pass` on the dedicated Magpie `openai` provider. Inspect it with `magpie provider openai`. Runtime rejects model tasks if the setting cannot be verified and never changes your provider. A generic HTTP 429 does not establish whether quota or rate limits were reached. See the [isolated comparison](docs/model-chain.md#总控额度与限流对照).
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace the example addresses with endpoints that serve the required models. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
-**Known limitation:** `route-check` verifies configuration only. In [isolated fault tests](docs/model-chain.md#正式模型验收前的故障检查), Magpie continued generating after classifier failures. Requested effort does not prove effective effort. Live acceptance requires a fresh control, all seven fault checks and two separate HTTP 429 tests. Both quota exhaustion and rate limiting must stop after one controller request and report the correct cause. Run the [local gateway check](docs/stability-gate.md#本机网关检查) with `--series gateway` without SSH or model quota. A successful demo does not clear the [distributed stability gate](docs/stability-gate.md).
+```json
+{
+  "providers": {
+    "controller": "https://controller.example/v1",
+    "worker": "https://worker.example/v1",
+    "classifier": "https://classifier.example/v1"
+  }
+}
+```
 
+`route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 16 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `classification_failed` (generation withheld), `quota_exhausted` and `rate_limited`.
 ## Choose one client
 
 Each option works independently. Configure any required client grants **before** starting the service. Keep generated grant files private. Protocol support and testing in a real host are tracked [separately](docs/release-4.md).

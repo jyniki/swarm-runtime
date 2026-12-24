@@ -69,6 +69,8 @@ def exercise_multica(
             deadline = time.monotonic() + 130
             while time.monotonic() < deadline:
                 runs = mc("issue", "runs", issue_id)
+                if len(runs) > count:
+                    raise AssertionError(('unexpected Multica assignments', [r['status'] for r in runs]))
                 if len(runs) == count and all(
                     row["status"] in ("completed", "cancelled", "failed")
                     for row in runs
@@ -102,16 +104,19 @@ def exercise_multica(
                 raise AssertionError('controller did not reach the synthetic upstream before cancellation')
             return cancel_active(ctl, mc, sandbox, root, env['SWARM_ADDR'], workspace, url, issue, cancel_member)
         first = wait(issue)[0]
-        assert first["status"] == "completed", (
-            first["status"],
-            first.get("error", "")[:140],
-        )
         runs = ctl("list")
         assert len(runs) == 1
         rid = runs[0]["id"]
         run = ctl("inspect", rid)
         assert run["request"]["source"] == "multica"
         assert run["request"]["goal"] == title and run["request"]["base"] == base
+        if not live_output and run['state'] == 'blocked':
+            code = run['model_failure']
+            assert first['status'] == 'failed' and 'SWARM_BLOCKED model_failure=' + code in (first.get('error') or '')
+            assert not run['goal']['verified'] and not run['goal']['delivery_hash']
+            assert not any(row['content'].startswith('[swarm-goal:v2]') for row in mc('issue', 'comment', 'list', issue, '--full'))
+            return rid
+        assert first["status"] == "completed", first["status"]
         assert run["goal"]["verified"] and not run["goal"]["accepted"]
         receipt = (
             f"[swarm-goal:v2] run={rid} revision={run['revision']} "

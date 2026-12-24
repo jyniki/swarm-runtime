@@ -8,10 +8,12 @@ import time
 import uuid
 
 
-def observe_delivery(ctl, rid):
+def observe_delivery(ctl, rid, *, allow_blocked=False):
     deadline = time.monotonic() + 225
     while time.monotonic() < deadline:
         row = ctl("inspect", rid)
+        if allow_blocked and row['id'] == rid and row['state'] == 'blocked' and row.get('model_failure'):
+            return row
         if row["id"] != rid or row["state"] in ("blocked", "cancelled", "paused", "waiting"):
             raise RuntimeError("Orca delivery not available")
         if row["state"] == "ready":
@@ -20,7 +22,7 @@ def observe_delivery(ctl, rid):
     raise TimeoutError("Orca delivery deadline")
 
 
-def submit_orca(exe, ctl, env, root, *, goal="区间规范化与序列化"):
+def submit_orca(exe, ctl, env, root, *, goal="区间规范化与序列化", allow_blocked=False):
     host = root / "orca"
     host.write_text(
         f"#!{sys.executable}\n"
@@ -79,16 +81,17 @@ print(Path(__file__).with_name(sys.argv[2]+'.json').read_text())
     assert tool("goal_start", **request)["id"] == rid
     context(second)
     tool("goal_status", True)
-    before = observe_delivery(ctl, rid)
+    before = observe_delivery(ctl, rid, allow_blocked=allow_blocked)
     for _ in range(3):
         context(first)
         report = tool("goal_status")
-        assert (
-            report["id"] == rid
-            and report["verified"]
-            and report["worktree"] == before["delivery"]
-        )
-        assert report["delivery_hash"] == before["goal"]["delivery_hash"]
+        assert report['id'] == rid and report['state'] == before['state']
+        if before['state'] == 'blocked':
+            assert report['model_failure'] == before['model_failure'] and report['verified'] is False
+            assert not {'worktree', 'delivery_hash', 'checks'} & report.keys()
+        else:
+            assert report['verified'] and report['worktree'] == before['delivery']
+            assert report['delivery_hash'] == before['goal']['delivery_hash']
         context(second)
         tool("goal_status", True)
     assert ctl("inspect", rid)["attempts"] == before["attempts"]

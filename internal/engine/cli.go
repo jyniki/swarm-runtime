@@ -28,9 +28,9 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--confirm FINGERPRINT]
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL] [--confirm FINGERPRINT]
   swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
-  swarmctl init [--project /absolute/path] [--name NAME]
+  swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
@@ -49,7 +49,7 @@ const usage = `Swarm Runtime
   swarmctl demo-session SOURCE ENVIRONMENT CONVERSATION start|new|status|history|use|attach|cancel [RUN_ID|CURSOR|EVENT_ID] [EVENT_ID]
   SWARM_HOME controls configuration/state. SWARM_ADDR=127.0.0.1:8741`
 
-func initConfig(args []string) error {
+func initConfig(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	p := fs.String("project", "", "Git root")
 	name := fs.String("name", "", "name")
@@ -58,6 +58,23 @@ func initConfig(args []string) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New(usage)
+	}
+	c := defaults()
+	if fs.NFlag() != 0 {
+		if *p == "" {
+			return errors.New("expected a nonempty --project path; omit both flags for an empty instance")
+		}
+		abs, err := filepath.Abs(expand(*p))
+		if err != nil {
+			return err
+		}
+		if *name == "" {
+			*name = filepath.Base(abs)
+		}
+		c.Projects[*name] = abs
+		if _, _, err := validateRegistration(ctx, c, *name); err != nil {
+			return err
+		}
 	}
 	if e := os.MkdirAll(home(), 0700); e != nil {
 		return e
@@ -73,20 +90,6 @@ func initConfig(args []string) error {
 		return e
 	}
 	defer lock.Close()
-	c := defaults()
-	if *p != "" {
-		abs, e := filepath.Abs(expand(*p))
-		if e != nil {
-			return e
-		}
-		if *name == "" {
-			*name = filepath.Base(abs)
-		}
-		c.Projects[*name] = abs
-		if _, e := resolve(context.Background(), c, *name); e != nil {
-			return e
-		}
-	}
 	if e := writeInitialConfig(c); e != nil {
 		return e
 	}
@@ -180,9 +183,9 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	}
 	data["home"], data["adapters"] = home(), c.bindings()
 	data["controller_group"], data["worker_group"] = c.ControllerGroup, c.WorkerGroup
-	required := map[string]bool{"git": true, "codex": true, "jcode": true, "magpie": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
+	required := map[string]bool{"git": true, "codex": true, "jcode": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
 	checks := []map[string]any{}
-	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "magpie", "ssh", "orca", "t3", "multica"}
+	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "ssh", "orca", "t3", "multica"}
 	var missing []string
 	for _, bin := range allBinaries {
 		path, err := exec.LookPath(bin)
@@ -207,7 +210,7 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	data["checks"] = checks
 	if err != nil {
 		data["route_error"] = err.Error()
-		return fail(protocol.CodeUnavailable, "Magpie dual-group preflight failed: "+err.Error())
+		return fail(protocol.CodeUnavailable, "Native provider configuration failed: "+err.Error())
 	}
 	if op == "doctor" && len(missing) > 0 {
 		return fail(protocol.CodeUnavailable, "required tools unavailable: "+strings.Join(missing, ", "))
@@ -217,15 +220,19 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	return nil
 }
 func current(ctx context.Context, id string) (Run, error) {
+	r, _, err := readRunSnapshot(ctx, id)
+	return r, err
+}
+func readRunSnapshot(ctx context.Context, id string) (Run, []byte, error) {
 	var r Run
 	if !safeID.MatchString(id) {
-		return r, errors.New("invalid id")
+		return r, nil, errors.New("invalid id")
 	}
 	b, e := call(ctx, "runs/"+id, nil, "")
 	if e == nil {
 		e = json.Unmarshal(b, &r)
 	}
-	return r, e
+	return r, b, e
 }
 func sendCommand(ctx context.Context, id string, cmd Command, key string) ([]byte, error) {
 	r, e := current(ctx, id)
@@ -273,7 +280,7 @@ func RunCLI(ctx context.Context, args []string) error {
 		return grantClient(ctx, op, args)
 	}
 	if op == "init" {
-		return initConfig(args)
+		return initConfig(ctx, args)
 	}
 	if op == "orca-mcp" {
 		return orcaMCP(ctx, args)
@@ -281,6 +288,7 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "mcp" {
 		return mcp(ctx)
 	}
+
 	if one(op, "doctor", "route-check") {
 		return diagnosticCLI(ctx, op)
 	}
@@ -436,12 +444,14 @@ func RunCLI(ctx context.Context, args []string) error {
 			}
 			until := time.Now().Add(time.Duration(seconds) * time.Second)
 			for {
-				r, err := current(ctx, id)
+				r, snapshot, err := readRunSnapshot(ctx, id)
 				if err != nil {
 					return err
 				}
 				if one(r.State, "blocked", "paused", "ready", "cancelled", "choosing", "awaiting_review", "waiting") && !r.working() {
-					printJSON(r)
+					if _, err := os.Stdout.Write(snapshot); err != nil {
+						return err
+					}
 					if r.State == "blocked" || r.State == "cancelled" {
 						return errors.New(r.State + ": " + r.Reason)
 					}

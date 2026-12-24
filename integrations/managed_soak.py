@@ -235,7 +235,7 @@ def main():
         print("Soak ID:", tag, file=sys.stderr, flush=True)
         script = "MONITOR=True\n" + source + "\n" + f"PROGRAMS={studio_demo.PROGRAMS!r}\nVERIFY={studio_demo.VERIFY!r}\n"
         script += "\n".join(inspect.getsource(f) for f in (
-            fixture.git_env, fixture.fixture_env, studio_demo.demo_instance
+            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, studio_demo.demo_instance
         ))
         script += "\nPath(__file__).unlink()\nsupervise(Path.cwd(), Path(sys.argv[1]), demo_instance)\n"
     code = f"SOAK={(tag, args.release, args.peer_sha256, script)!r}\n" + source

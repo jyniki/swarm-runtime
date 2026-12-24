@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,7 +16,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
-	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
 const (
@@ -33,7 +32,9 @@ func questionFixture(t *testing.T) (*Engine, *Run) {
 	c.Grants = []Grant{g}
 	// All lifecycle tests use a local injected responder. Even a lost injection
 	// must never point at a configured personal gateway.
-	c.Magpie = "http://127.0.0.1:0/v1"
+	c.Providers = idleProviders(t)
+	policy, err := checkRoutes(t.Context(), c)
+	must(t, err)
 	en, err := engine(c)
 	must(t, err)
 	t.Cleanup(func() {
@@ -49,7 +50,7 @@ func questionFixture(t *testing.T) (*Engine, *Run) {
 	req.Commander = "codex"
 	req.Context = "PRIVATE_ATTACHMENT"
 	req.Policy.Autonomy = "L1"
-	r := &Run{ID: uid(), Request: req, Path: g.Root, Revision: 1, Epoch: 1, State: "waiting", Tasks: req.Tasks, ModelPolicy: digest([]byte("synthetic")), Instructions: []string{"PRIVATE_INSTRUCTION"}, Reason: "PRIVATE_LOG"}
+	r := &Run{ID: uid(), Request: req, Path: g.Root, Revision: 1, Epoch: 1, State: "waiting", Tasks: req.Tasks, ModelPolicy: policy.Fingerprint, Instructions: []string{"PRIVATE_INSTRUCTION"}, Reason: "PRIVATE_LOG"}
 	must(t, initGoal(r, c))
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	must(t, en.store.record(r, "created", nil))
@@ -267,66 +268,70 @@ func TestQuestionBounds(t *testing.T) {
 	}
 }
 
+func TestQuestionWithoutClassifierNoReservation(t *testing.T) {
+	en, r := questionFixture(t)
+	t.Setenv("SWARM_CLASSIFIER_KEY", "")
+	callQuestion(t, en.api("test-local-token"), "runs/"+r.ID+"/questions", askID, questionInput{"status?", 1, 1, 1}, http.StatusServiceUnavailable)
+	_, _, err := en.questionByID(askID, en.c.Grants[0].Digest)
+	if !errors.Is(err, store.ErrNotFound) || countRequests(r.ID) != 0 {
+		t.Fatalf("blocked question persisted or spent budget: %v %d", err, countRequests(r.ID))
+	}
+}
 func TestQuestionControllerRestrictedWire(t *testing.T) {
 	c, _ := fixture(t)
-	bin := t.TempDir()
-	c.Magpie = simulatedGateway(t, bin)
-	script := filepath.Join(bin, "magpie")
-	raw, err := os.ReadFile(script)
-	must(t, err)
-	catalog := jsonBytes(object{"models": []object{{"slug": routing.ControllerGroup, "default_reasoning_level": "low"}}})
-	cfg := jsonBytes(object{"files": []object{{"path": "magpie-models.json", "content": string(catalog)}}})
-	mock := ` agent) echo '` + string(cfg) + `';;
- usage) echo 'requested_model,response_id,served_model,cost_usd'; echo 'group/swarm-controller,fake-id,gpt-6.3-astra,0.001';;
- *) exit 4;;`
-	must(t, os.WriteFile(script, []byte(strings.Replace(string(raw), " *) exit 4;;", mock, 1)), 0700))
-	var calls atomic.Int32
+	var calls, classifications atomic.Int32
 	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/models" {
-			var rows []object
-			for _, model := range []string{routing.ControllerGroup, routing.WorkerGroup, routing.ControllerModel, routing.WorkerModel} {
-				rows = append(rows, object{"id": model, "reasoning_levels": []string{"low", "high"}})
+		if r.Header.Get("Authorization") == "Bearer PRIVATE_CLASSIFIER" {
+			switch classifications.Add(1) {
+			case 3:
+				http.Error(w, "PRIVATE_TIMEOUT", 503)
+			case 4:
+				answerClassifier(t, w, r, "")
+			default:
+				answerClassifier(t, w, r, "1")
 			}
-			reply(w, 200, object{"data": rows})
 			return
 		}
-		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("X-Session-Id") != askID {
-			t.Error("unexpected inference path")
+		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer PRIVATE_CONTROLLER" {
+			t.Error("unexpected inference path or key")
 		}
 		var body object
-		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != routing.ControllerGroup || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != "gpt-6.3-astra" || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
 			t.Error("unexpected inference payload")
 		}
-		w.Header().Set("X-Magpie-Classifier-Status", "ok")
 		switch calls.Add(1) {
 		case 2:
 			http.Error(w, "test", 503)
 			return
 		case 3:
-			w.Header().Set("X-Magpie-Classifier-Status", "timeout")
+			reply(w, 429, object{"error": object{"code": "insufficient_quota"}})
+			return
 		}
 		reply(w, 200, object{"id": "fake-id", "model": "gpt-6.3-astra", "status": "completed", "output": []object{{"type": "reasoning"}, {"type": "message", "role": "assistant", "content": []object{{"type": "output_text", "text": `{"answer":"unproven","sources":[]}`}}}}})
 	}))
 	defer svc.Close()
-	c.Magpie = svc.URL + "/v1"
+	c.Providers = nativeEndpoints(t, svc.URL)
 	status, err := checkRoutes(t.Context(), c)
 	must(t, err)
-	p := questionPrompt{ID: askID, Policy: status.Fingerprint, Input: []byte(`{}`)}
+	p, err := buildQuestion(&Run{ModelPolicy: status.Fingerprint, Request: Request{Goal: "demo"}, Goal: &GoalState{Revision: 1}}, askID, "status?")
+	must(t, err)
 	result, err := askController(t.Context(), c, p)
 	must(t, err)
-	if result.Answer != insufficientEvidence || result.Route == nil || !result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "unknown" {
+	if result.Answer != insufficientEvidence || result.Route == nil || result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "unknown" || result.Route.Sent != "low" || result.Route.Served != "gpt-6.3-astra" {
 		t.Fatal(result)
 	}
 	if _, err = askController(t.Context(), c, p); !errors.Is(err, errQuestionUnknown) || calls.Load() != 2 {
 		t.Fatal("retried uncertain inference", err)
 	}
-	result, err = askController(t.Context(), c, p)
-	if !errors.Is(err, errQuestionUnknown) || result.Answer != "" || result.Route == nil || result.Route.Failure != "classification failed" {
-		t.Fatalf("classifier timeout produced answer or lost the failure: %+v %v", result, err)
+	for _, failure := range []string{"classification failed", "classification failed", "quota_exhausted"} {
+		got, err := askController(t.Context(), c, p)
+		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Failure != failure {
+			t.Errorf("expected %s with no answer, got %+v %v", failure, got.Route, err)
+		}
 	}
 	c.DemoSessions = true
-	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 {
-		t.Fatal("demo sent inference")
+	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 || classifications.Load() != 5 {
+		t.Fatal("unexpected inference count", calls.Load(), classifications.Load())
 	}
 }
 

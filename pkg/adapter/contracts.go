@@ -12,10 +12,10 @@ const ContractVersion = "swarm-adapter/1"
 const (
 	Codex  = "codex"
 	Jcode  = "jcode"
-	Magpie = "magpie"
+	Native = "native"
 )
 
-var ErrUnsupportedBindings = errors.New("unsupported adapter contract; use codex, jcode and magpie explicitly")
+var ErrUnsupportedBindings = errors.New("unsupported adapter contract; use codex, jcode and native explicitly")
 
 type Bindings struct {
 	Commander string `json:"commander"`
@@ -28,7 +28,7 @@ func (b Bindings) Validate() error {
 }
 
 func ValidateBindings(commander, worker, provider string) error {
-	if commander != Codex || worker != Jcode || provider != Magpie {
+	if commander != Codex || worker != Jcode || provider != Native {
 		return ErrUnsupportedBindings
 	}
 	return nil
@@ -84,7 +84,14 @@ type Worker interface {
 	Execute(context.Context, WorkerRequest) (WorkerResponse, error)
 }
 
+type Endpoints struct {
+	Controller string `json:"controller"`
+	Worker     string `json:"worker"`
+	Classifier string `json:"classifier"`
+}
+type Decision struct{ Target, Sent, Model string }
 type ProviderRequest struct {
+	Task, PreviousTarget   string
 	Group, Session, Accept string
 	Payload                []byte
 }
@@ -92,7 +99,7 @@ type ProviderRequest struct {
 type Provider interface {
 	Name() string
 	Probe(context.Context) (Status, []Probe, error)
-	Generate(context.Context, ProviderRequest) (*http.Response, error)
+	Generate(context.Context, ProviderRequest) (*http.Response, Decision, error)
 }
 
 type Binding struct {
@@ -102,7 +109,7 @@ type Binding struct {
 	Status string   `json:"status"`
 }
 type Status struct {
-	Version       string  `json:"magpie_cli_version"`
+	Version       string  `json:"provider_version"`
 	Classifier    string  `json:"classifier"`
 	JevConfigured bool    `json:"classifier_configured"`
 	Routing       string  `json:"routing"`

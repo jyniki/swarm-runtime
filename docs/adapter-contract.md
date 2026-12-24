@@ -12,8 +12,8 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
   "commander": "codex",
   "commander_adapter": "codex",
   "worker_adapter": "jcode",
-  "provider_profile": "magpie",
-  "magpie": "http://127.0.0.1:3425/v1",
+  "provider_profile": "native",
+  "providers": {"controller":"https://controller.example/v1", "worker":"https://worker.example/v1", "classifier":"https://classifier.example/v1"},
   "controller_group": "group/swarm-controller",
   "worker_group": "group/swarm-worker"
 }
@@ -21,16 +21,16 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 
 - `commander_adapter=codex`：总控适配器提交规划、评审、交接或候选选择决策，Engine 校验决策并控制集成与有限重规划。一个 Run 只有一个有效总控。
 - `worker_adapter=jcode`：Worker 适配器只执行 Runtime 已批准的任务和文件范围，返回文本与会话标识，Engine 单独核对路由、候选和证据。它不能修改任务图或扩大范围。
-- `provider_profile=magpie`：模型提供方适配器负责策略预检与上游请求，Engine 持有 Relay、请求预算和证据；取消通过上下文传播。Runtime Core 不直接选择模型档位。
+- `provider_profile=native`：模型提供方适配器负责策略预检与上游请求，Engine 持有 Relay、请求预算和证据；取消通过上下文传播。Runtime 根据分类建议映射可用档位，详见[原生路由](model-chain.md)。
 
-`GET /v1/health` 节选（声明目标策略，不访问网关，不证明额度、实际出口或生效档位）：
+`GET /v1/health` 节选（声明目标策略，不访问模型服务，不证明额度、实际出口或生效档位）：
 
 ```json
 {
   "adapters": {
     "commander": "codex",
     "worker": "jcode",
-    "provider": "magpie"
+    "provider": "native"
   },
   "routing_policy": {
     "controller_group": "group/swarm-controller",
@@ -64,7 +64,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
        → Runtime Auth / Project Grant / Idempotency
        → Engine 单调度器
        → Commander 或 Worker Adapter
-       → Magpie Provider Relay
+       → Native Provider Relay
        → 固定模型组
 ```
 
@@ -76,7 +76,7 @@ Jcode → group/swarm-worker    → deepseek/deepseek-flash
 两组：classifier=jevgo/jev-latest, effort=auto, stays=turn
 ```
 
-Jev 只判断当前轮推理强度。请求档位、分类建议、网关发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
 
 ## 开源接入方式
 

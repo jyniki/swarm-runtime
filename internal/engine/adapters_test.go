@@ -12,12 +12,12 @@ import (
 
 func TestBuildAdapterRegistryUsesExplicitBindings(t *testing.T) {
 	c, _ := fixture(t)
-	c.Magpie = simulatedGateway(t, t.TempDir())
+	c.Providers = idleProviders(t)
 	registry, err := buildAdapterRegistry(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registry.commander.Name() != adapter.Codex || registry.worker(workerSession{}).Name() != adapter.Jcode || registry.provider.Name() != adapter.Magpie {
+	if registry.commander.Name() != adapter.Codex || registry.worker(workerSession{}).Name() != adapter.Jcode || registry.provider.Name() != adapter.Native {
 		t.Fatalf("unexpected registry bindings: %s/%s/%s", registry.commander.Name(), registry.worker(workerSession{}).Name(), registry.provider.Name())
 	}
 	if _, err := newRelay(t.Context(), c, &Run{ModelPolicy: ""}, &Attempt{Kind: "worker"}); err == nil {
@@ -49,7 +49,7 @@ func TestRegistryDriftPreventsProviderIO(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { calls.Add(1); w.WriteHeader(503) }))
 	defer srv.Close()
 	c := defaults()
-	c.Magpie = srv.URL + "/v1"
+	c.Providers = nativeEndpoints(t, srv.URL)
 	reg, err := buildAdapterRegistry(c)
 	must(t, err)
 	c.WorkerAdapter = "foreign"

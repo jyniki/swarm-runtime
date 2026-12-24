@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -85,9 +84,11 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	if blocked {
 		return -1, http.StatusConflict
 	}
-	// Reserve both classification and generation before any upstream I/O.
-	// Without an explicit classifier receipt, conservatively retain both.
-	if reserve(ctx, id, max, 2) != nil {
+	requests := 1
+	if index == 0 {
+		requests++
+	}
+	if reserve(ctx, id, max, requests) != nil {
 		return -1, http.StatusForbidden
 	}
 	p.mu.Lock()
@@ -135,21 +136,10 @@ func relayBody(raw []byte, group string) ([]byte, string, error) {
 
 		}
 	}
-	// Magpie's group-level effort=auto only classifies turns when the
-	// native agent requests reasoning. Neither omission nor the literal
-	// value "auto" opts in. Forward that request; do not pick a level here.
-	if !one(effort, "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent") {
+	if effort != "" && !one(effort, "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent") {
 		return nil, "", errors.New("effort override not permitted")
 	}
 	return jsonBytes(body), known(effort), nil
-}
-
-func classificationFailed(header http.Header) bool {
-	values := header.Values("X-Magpie-Classifier-Status")
-	if len(values) == 0 {
-		return true
-	}
-	return len(values) != 1 || !one(strings.ToLower(strings.TrimSpace(values[0])), "ok", "success", "succeeded")
 }
 
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
@@ -158,7 +148,7 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 		return nil, err
 	}
 	if r.ModelPolicy == "" || policy.Fingerprint != r.ModelPolicy {
-		return nil, errors.New("Magpie policy changed; execution paused")
+		return nil, errors.New("Provider policy changed; execution paused")
 	}
 	return serveRelay(ctx, c, r, a)
 }
@@ -170,6 +160,14 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", routing.WorkerModel
 	if one(a.Kind, "plan", "review", "selection", "handoff") {
 		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", routing.ControllerModel
+	}
+	task := r.Request.Goal
+	if kind == "controller" && task != "" {
+		task = controllerOperation(a.Kind, c.MaxTasks) + "\nGoal: " + task
+	} else if kind == "worker" {
+		if goal := r.task(a.Task).Goal; goal != "" {
+			task = goal
+		}
 	}
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
@@ -217,40 +215,29 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			p.rows[index] = row
 			p.mu.Unlock()
 		}
-		res, e := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: group, Payload: body, Session: a.ID, Accept: q.Header.Get("Accept")})
-		if e != nil {
-			row.Failure = "gateway unavailable"
+		previous := ""
+		if index > 0 {
+			p.mu.Lock()
+			previous = p.rows[index-1].Target
+			p.mu.Unlock()
+		}
+		sub, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(q.Context(), cancel)
+		defer stop()
+		defer cancel()
+		res, d, err := registry.provider.Generate(sub, adapter.ProviderRequest{Group: group, Payload: body, Task: task, PreviousTarget: previous, Session: a.ID, Accept: q.Header.Get("Accept")})
+		row.recordDecision(d, res, err)
+		if err != nil {
 			publish()
-			http.Error(w, "gateway unreachable", 502)
+			http.Error(w, row.Failure, http.StatusBadGateway)
 			return
 		}
 		defer res.Body.Close()
-		row.Status = res.StatusCode
-		row.Request = res.Header.Get("X-Request-Id")
-		if v := res.Header.Get("X-Magpie-Model"); v != "" {
-			row.Routed = v
-			if !sameModel(model, v) {
-				row.Failure = "unexpected Magpie model"
-				publish()
-				http.Error(w, row.Failure, 502)
-				return
-			}
-		}
-		row.Target = observedEffort(res.Header.Get("X-Magpie-Classifier-Effort"))
-		row.Sent = observedEffort(res.Header.Get("X-Magpie-Sent-Effort"))
-		row.Effective = observedEffort(res.Header.Get("X-Magpie-Effective-Effort"))
-		if classificationFailed(res.Header) {
-			row.Failure = "classification failed"
-			publish()
-			http.Error(w, row.Failure, 502)
-			return
-		}
-		if res.StatusCode != http.StatusOK {
-			row.Failure = rejectedFailure(res.StatusCode, res.Body)
+		if row.Failure != "" {
 			publish()
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(res.StatusCode)
-			io.WriteString(w, `{"error":{"message":"Magpie rejected the request; check gateway health and route"}}`)
+			io.WriteString(w, `{"error":{"message":"Provider rejected the request"}}`)
 			return
 		}
 		row.Failure = "response_truncated"

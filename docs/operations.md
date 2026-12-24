@@ -43,9 +43,9 @@ swarmctl studio restore INSTANCE BINDING
 ## 连接排查
 
 1. **Studio 尚未连接**：默认读取 `$SWARM_HOME/studio.json`，未指定目录时读取 `~/.local/share/swarm/studio.json`。从 Finder 启动时可以直接在「连接管理」选择目标实例的文件。临时 Demo 退出后文件会被清理，重开 Demo 时请选择新目录。第一次给已登记的示例项目授权，先执行 `swarmctl studio grant sample`（只读，需要控制时首次就加 `--control`），再启动或重启对应服务。已有授权不要重复创建。不要手写令牌、使用软链或放宽权限。
-2. **授权文件配置错误**：`configuration` 表示文件本身可读，但五个字段不符合当前 `swarm/4` 契约，常见于旧 Runtime 生成的文件或手工改动。不要修令牌或复用旧文件；用当前 Runtime 重新执行 `swarmctl studio grant PROJECT [--control]`，重启服务后在「连接管理」选择新文件。
+2. **授权文件不匹配**：`descriptor_invalid` 表示内容或字段值无效，`descriptor_contract` 表示字段集合、协议或客户端不匹配。恢复同一实例生成的原始文件；已有项目重复授权不会覆盖原授权。若 `doctor` 拒绝旧配置，保留原目录，在空的 `SWARM_HOME` 初始化独立实例后再首次授权。`configuration` 是 Studio 本机设置错误，不能据此推断授权文件已读到或需要重建。
 3. **握手被拒**：先查 401 授权是否有效，再按 409 的 `contract_mismatch` 核对协议和能力，或按 `instance_mismatch` 核对连接文件与实例。远端连接另查本机隧道。不要用管理员令牌替代 Studio 授权。
-4. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和两组 Magpie 绑定。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
+4. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和三个原生端点及环境密钥。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
 
 诊断命令从标准输出读取一份 JSON，按 `ok` 和进程退出码判断结果。配置缺失为 `not_found`，文件无法读取为 `unavailable`，格式或状态不匹配为 `contract_mismatch`；以上拒绝发生在探测路由前。探测后 `route_available: false` 时按 `route_checks` 定位失败阶段；`route_available: true` 但 `doctor` 失败时检查 `checks` 中必需且不可用的工具。诊断可能含本地路径和节点配置，对外分享前请脱敏。
 
@@ -108,10 +108,10 @@ python3 integrations/workbench.py multica PROFILE_SESSION_ID --agent AGENT_UUID 
 首选 Mac 本机服务配合 SSH 节点。SSH 使用已验证主机密钥和非交互登录，关闭端口转发。单机只读节点不要求安装 Go：可由管理员在远端部署 `deploy/swarm-node.py`，使用 Python 3.10+，确保脚本可执行，`~/.local/share/swarm/node.json` 示例：
 
 ```json
-{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"magpie","timeout":300}
+{"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"native","timeout":300}
 ```
 
-Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置 Magpie 双组且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
+Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置三个模型服务及环境密钥且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
 
 Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 
@@ -121,7 +121,7 @@ Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 
 Go 节点 `binary` 填 `swarmctl` 的绝对路径，使用自身 `config.json`。远端各自直接检出同一 SHA，配置同名项目，Git origin 规范化指纹必须一致。节点回执在 `node-jobs/<attempt>/receipt.json`，作业编号与请求指纹同时匹配才可复用。
 
-- `local` 限协调器本机；`remote` 强制 Worker 走远端；`auto` 和 `hybrid` 优先使用空闲本机并根据在途负载选其他节点。显式 `task.node` 可指定节点，集成与验收固定在协调器。多个节点共用 Magpie 账户时需要另设账户总预算。
+- `local` 限协调器本机；`remote` 强制 Worker 走远端；`auto` 和 `hybrid` 优先使用空闲本机并根据在途负载选其他节点。显式 `task.node` 可指定节点，集成与验收固定在协调器。各节点独立提供密钥，不经任务载荷分发。
 - 写任务默认本机。**只有明确获准的 Git 通道**才在节点配置 `candidate_push_remote: {"sample":"approved"}`，同时在协调器 `nodes.rt_dev` 配置 `candidate_fetch_remote: {"sample":"approved"}`。`approved` 指两端 Git 已存在且获准使用的 remote 名称，不是 URL。Go 节点用独立 commit-tree 和只允许新建的 `refs/swarm/candidates/<attempt>` 传递成果。协调器独立 fetch，校验 SHA、父提交、内容摘要与路径。候选引用不自动删除。实际推送前需核对仓库规则和授权，不能以此绕过提交、评审与保护分支流程。
 - 有未发布前驱补丁的步骤必须回协调器继续，强制远端时明确阻塞。网络失败后先查原回执，不用新编号重放未知任务。SSH 进程断开不保证远端自动停止。常驻服务若迁至远端，先停旧派工并核对剩余任务，不能同时启动两套协调器处理同一批任务。
 

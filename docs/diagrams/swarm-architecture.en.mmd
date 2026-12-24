@@ -25,7 +25,7 @@ flowchart LR
         API[HTTP / SSE / ACP / MCP]
         Auth[Project and grant]
         Engine[Coordinator]
-        Adapters[Adapter Registry<br/>Codex / Jcode / Magpie]
+        Adapters[Adapter Registry<br/>Codex / Jcode / Native]
         Goal[Goal / Run / Revision]
         Scheduler[Task graph and scheduler]
         Recovery[Receipts and recovery]
@@ -38,7 +38,7 @@ flowchart LR
     subgraph Models[Model routing]
         Codex[Codex · controller]
         Jcode[Jcode · workers]
-        Magpie[Magpie + Jev<br/>effort=auto · stays=turn]
+        Router[Swarm Router + Jev<br/>effort=auto · stays=turn]
         Controller[group/swarm-controller<br/>openai/gpt-6.3-astra]
         Worker[group/swarm-worker<br/>deepseek/deepseek-flash]
     end
@@ -59,10 +59,10 @@ flowchart LR
     Evidence --> Store
     Scheduler --> Worktree
     Scheduler -. parallel isolation .-> LayerFS
-    Adapters --> Codex --> Magpie
-    Adapters --> Jcode --> Magpie
-    Magpie --> Controller
-    Magpie --> Worker
+    Adapters --> Codex --> Router
+    Adapters --> Jcode --> Router
+    Router --> Controller
+    Router --> Worker
 
     classDef client fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
     classDef runtime fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
@@ -71,4 +71,4 @@ flowchart LR
     class CLI,Studio,Orca,T3,Multica client
     class API,Auth,Engine,Adapters,Goal,Scheduler,Recovery,Evidence runtime
     class Store,Worktree,LayerFS storage
-    class Codex,Jcode,Magpie,Controller,Worker model
+    class Codex,Jcode,Router,Controller,Worker model

@@ -7,9 +7,14 @@ import multiprocessing
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 
 from interval_demo import verify_routes
+from fixture import without_provider_keys
+from release_check import digest, snapshot
+from release_verify import check_files
+import route_fixture
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
 
@@ -18,31 +23,25 @@ WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 
            "hybrid-once": (0,), "offline-once": (54,), "restart-once": (54,)}
 
 
-def digest(file):
-    return hashlib.sha256(file.read_bytes()).hexdigest()
-
-
 def frozen(release):
-    info = json.loads((release / 'local-check.json').read_text())
-    revision = info['head']
-    if (info['preflight_only'] is not False or info['host'] not in ('darwin-arm64', 'linux-amd64')
-            or not re.fullmatch('[0-9a-f]{40}', revision)):
-        raise ValueError('requires a pinned release-check candidate')
-    for name in ['swarmctl-darwin-arm64', 'swarmctl-linux-amd64']:
-        if digest(release / name) != info['sha256'][name]:
-            raise ValueError('candidate binary changed')
-    def git(*args):
-        return subprocess.check_output(['git', '-C', ROOT.parent, *args], text=True).strip()
-    if git('rev-parse', 'HEAD') != revision or git('status', '--porcelain', '--untracked-files=all'):
+    sums = release / 'SHA256SUMS'
+    if sums.is_symlink() or not sums.is_file():
+        raise ValueError('requires a complete release-check directory with SHA256SUMS')
+    manifest = digest(sums)
+    with tempfile.TemporaryDirectory() as tmp:
+        source = snapshot(Path(tmp) / 'src', ROOT.parent)
+    if source['preflight_only'] or not re.fullmatch('[0-9a-f]{40}', source['head']):
         raise ValueError('use a clean checkout at the release revision')
-    return dict(head=revision, host=info['host'], mac=info['sha256']['swarmctl-darwin-arm64'],
+    info = check_files(release, source, manifest)
+    return dict(head=info['head'], host=info['host'], inputs_sha256=source['inputs_sha256'],
+                checksums_sha256=manifest, mac=info['sha256']['swarmctl-darwin-arm64'],
                 linux=info['sha256']['swarmctl-linux-amd64'],
                 scripts={p.name: digest(p) for p in sorted(ROOT.glob('*.py'))})
 
 
 def local_tools():
-    return {k: subprocess.check_output([k, '--version'], text=True, timeout=8).strip().splitlines()[0][:96]
-            for k in ('codex', 'jcode', 'magpie', 'git')}
+    return {k: subprocess.check_output([k, '--version'], env=without_provider_keys(), text=True, timeout=8).strip().splitlines()[0][:96]
+            for k in ('codex', 'jcode', 'git')}
 
 
 def gateway_failures(rows, version, control_id):
@@ -65,7 +64,7 @@ def save_summary(out, summary):
 
 
 def gateway_files(summary):
-    return {'control.json': summary['gateway']['control_sha256'],
+    return {'control.json': summary['gateway']['control_sha256'], 'replay.json': summary['replay']['sha256'],
             'gateway.jsonl': summary['gateway']['sha256'], 'limits.jsonl': summary['limits']['sha256']}
 
 
@@ -117,12 +116,27 @@ def check_gateway(exe, out, summary, save, current):
     with baseline.open('x') as stream:
         print(json.dumps(control, indent=2), file=stream)
     summary['gateway']['control_sha256'] = digest(baseline)
-    if (not control.get('run') or control.get('gateway') != pin['local_tools']['magpie']
+    if control.get('status') == 'BLOCKED':
+        summary['gateway']['failed'] = ['control']
+        raise RuntimeError('gateway control failed: ' + control['failure'])
+    if (not control.get('run') or control.get('gateway') != 'native/1'
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
         raise RuntimeError('gateway control failed')
-    version = pin['local_tools']['magpie']
+    version = 'native/1'
+    summary['active'] = 'replay.json'
+    save()
+    replay = route_fixture.replay(exe)
+    path = out / summary['active']
+    data = (json.dumps(replay, indent=2) + '\n').encode()
+    with path.open('xb') as stream:
+        stream.write(data)
+    summary['replay'] = dict(passed=replay['passed'], completed=len(replay['offline_routing']),
+                             failed=replay['failures'], sha256=hashlib.sha256(data).hexdigest())
+    if replay['passed'] is not True:
+        summary['gateway']['failed'] = ['replay']
+        raise RuntimeError('gateway replay failed: ' + ', '.join(replay['failures']))
     rows = record_cases(out, summary, save, 'gateway', gateway_results(exe))
     failed = gateway_failures(rows, version, control['run'])
     summary['gateway']['failed'] = failed
@@ -165,10 +179,10 @@ def local_gateway(exe, out, entry):
 
 
 def verify_local_gateway(exe, out, receipt, policy):
-    if set(receipt['files']) != {'summary.json', 'control.json', 'gateway.jsonl', 'limits.jsonl'}:
+    if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
-    if (policy.get('magpie_cli_version') != pin['local_tools']['magpie']
+    if (policy.get('provider_version') != 'native/1'
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
         raise RuntimeError('gateway tools or candidate changed after synthetic checks')
     for name, expected in receipt['files'].items():
@@ -201,7 +215,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
         assert all(record[k] is True for k in ('passed', 'local_cleanup', 'remote_cleanup'))
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
-        assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'magpie', 'git'))
+        assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'git'))
         assert pin['local_tools'] == record['local_tools']
         assert record['entry'] == ('studio-bridge' if studio else 'cli')
         assert record['receipts'] == 1 and record['remote_fixed_actions'] == 0
@@ -294,6 +308,8 @@ def main():
         p.error('use --offline-seconds with offline-once or restart-once (restart: 54 or 120)')
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
+    if out.is_relative_to(release):
+        p.error('keep the report outside the release directory')
     pin = frozen(release)
     hybrid = args.series in ('hybrid', 'hybrid-once')
     if hybrid and pin['host'] != 'darwin-arm64':
@@ -334,7 +350,7 @@ def main():
         pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
         pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['tools']['magpie'] == pin['routing']['magpie_cli_version'] == pin['local_tools']['magpie']
+        assert pin['routing']['provider_version'] == 'native/1'
         if hybrid:
             summary['active'] = 'fixed.json'
             save()

@@ -12,10 +12,24 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from profile import previous_receipt
+from profile import previous_receipt, blocked_event
 
 
 class LabModes(unittest.TestCase):
+    def test_blocked_model_is_a_terminal_opencode_error_not_a_delivery(self):
+        row = dict(id='a'*24, state='blocked', model_failure='quota_exhausted', reason='PRIVATE')
+        event = blocked_event('ses_test', row)
+        self.assertEqual(event['type'], 'error')
+        self.assertEqual(event['sessionID'], 'ses_test')
+        self.assertEqual(event['error']['data']['message'], 'SWARM_BLOCKED model_failure=quota_exhausted')
+        error = blocked_event('ses_test', dict(row, model_failure='responses_required'))
+        self.assertEqual(error['error']['data']['message'], 'SWARM_BLOCKED model_failure=responses_required')
+        for code in ('PRIVATE', 'quota_exhausted\nSWARM_OK', None, {}):
+            message = json.dumps(blocked_event('ses_test', dict(row, model_failure=code)))
+            self.assertNotIn('PRIVATE', message)
+            self.assertNotIn('SWARM_OK', message)
+            self.assertIn('unresolved', message)
+
     def test_explicit_host_and_model_requirements_before_setup(self):
         script = Path(__file__).resolve().with_name('lab.py')
         with tempfile.TemporaryDirectory() as root:

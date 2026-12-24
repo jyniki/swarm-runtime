@@ -70,12 +70,15 @@ func TestSharedCancellation(t *testing.T) {
 	}
 	c, _ := fixture(t)
 	c.JcodeTools = "write"
-	r := &Run{ID: uid()}
+	r := &Run{ID: uid(), Request: Request{Goal: "demo goal"}}
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	entered := make(chan string, 2)
 	release := make(chan struct{})
 	var once sync.Once
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if answerClassifier(t, w, q, "1") {
+			return
+		}
 		var raw map[string]any
 		_ = json.NewDecoder(q.Body).Decode(&raw)
 		text := string(jsonBytes(raw["messages"]))
@@ -95,11 +98,11 @@ func TestSharedCancellation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"reply-"+name+"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"id\":\"test\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"reply-"+name+"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"test\",\"model\":\"deepseek-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer stub.Close()
 	defer once.Do(func() { close(release) })
-	c.Magpie = stub.URL + "/v1"
+	c.Providers = nativeEndpoints(t, stub.URL)
 	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
 	defer done()
 	ctxA, cancel := context.WithCancel(ctx)

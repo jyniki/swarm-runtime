@@ -1,4 +1,4 @@
-"""Run actual Codex + Jcode + Magpie, with all model traffic confined to synthetic loopback endpoints."""
+"""Run actual Codex + Jcode, with all model traffic confined to synthetic loopback endpoints."""
 
 import argparse
 import hashlib
@@ -13,8 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-from benchmark import command, env_for, service
-from route_fixture import MODELS
+from route_fixture import MODELS, command, endpoints, env_for, service
 from interval_demo import VERIFY, verify_evidence
 
 GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
@@ -71,7 +70,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                 call['injected'] = task
                 fault = 'classifier_503'
         if model == 'jev-latest' and fault == 'gateway_down':
-            self.server.gateway.kill()
+            self.close_connection = True
             return
         if model == 'jev-latest' and fault == 'classifier_timeout':
             self.server.cancel_gate.wait(60)
@@ -267,7 +266,23 @@ def submit(ctl, env, root, studio_dir):
 
 
 def verify(ctl, cmd, root, rid, check, entry, calls):
-    run = ctl("wait", rid, "120")
+    run = settled_run(ctl, rid)
+    if run['state'] == 'blocked':
+        evidence = ctl('evidence', rid)
+        assert evidence['run_id'] == run['id'] == rid and evidence['state'] == 'blocked'
+        known = {'responses_required', 'classification failed', 'gateway rejected',
+                 'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
+                 'response_truncated', 'response_invalid', 'response_empty', 'response_incomplete', 'response_failed'}
+        indices = [i for i, a in enumerate(run['attempts'], 1)
+                   if a['status'] == 'failed' and a['id'] == run.get('blocking_attempt')]
+        routes = [row for row in evidence['calls'] if row['revision'] == run['revision']
+                  and indices == [row.get('attempt_index')]]
+        raw = routes[-1].get('failure') if routes else None
+        failure = raw.replace(' ', '_') if raw in known and raw.replace(' ', '_') == run.get('model_failure') else 'unresolved'
+        return dict(status='BLOCKED', models='synthetic', entry=entry, run=rid,
+                    gateway=check['routing']['provider_version'], failure=failure,
+                    workers=sum(a['kind'] == 'worker' for a in run['attempts']),
+                    generation_requests=sum(r['model'] != 'jev-latest' for r in calls))
     assert run["state"] == "ready" and run["request"]["checks"] == ["verify"]
     assert run["goal"]["autonomy"] == "L3" and run["goal"]["verified"]
     assert run["goal"].get("accepted", False) == (entry == "Studio bridge")
@@ -306,7 +321,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
         r["effort"] for r in calls if r["model"] != "jev-latest"
     )
     return dict(status="PASS", models="synthetic", entry=entry, run=rid,
-                gateway=check["routing"]["magpie_cli_version"], runs=1, workers=2, integrations=1,
+                gateway=check["routing"]["provider_version"], runs=1, workers=2, integrations=1,
                 turns=len(classify), generation_requests=len(report["calls"]),
                 delivery_hash=run["goal"]["delivery_hash"], observed=calls)
 
@@ -340,34 +355,6 @@ def verify_repair(ctl, cmd, root, rid, calls):
     assert len(ctl("evidence", rid)["calls"]) == 10
     print(json.dumps(dict(status="PASS", models="synthetic", entry="CLI review repair", runs=1,
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
-
-
-def configure_gateway(cmd, root, upstream_port):
-    def mag(*args):
-        return cmd("magpie", *args)
-
-    if "no routing groups" not in mag("groups") or not (root / "cfg/magpie").is_dir():
-        raise RuntimeError("Magpie isolation check failed")
-    for name, model in [
-        ("deepseek", "deepseek-flash"),
-        ("openai", "gpt-6.3-astra"),
-        ("jevgo", "jev-latest"),
-    ]:
-        mag(
-            "provider",
-            "add",
-            name,
-            f"url=http://127.0.0.1:{upstream_port}/v1",
-            f"responses=http://127.0.0.1:{upstream_port}/v1",
-            "key=synthetic-" + name,
-            "list=off",
-            "models=" + model,
-        )
-    mag('provider', 'set', 'openai', 'errors=pass')
-    for group, model in MODELS.items():
-        name = group.split("/")[1]
-        mag("group", "add", name, "models=" + model, "routing=order", "stays=turn")
-        mag("group", "set", name, "classifier=jevgo/jev-latest", "effort=auto")
 
 
 def limit_result(code, row):
@@ -419,21 +406,24 @@ def fault_passed(fault, row):
     return attempts == [('plan', 'failed')] and set(calls) == expected
 
 
-def observe_fault(ctl, cmd, rid, check, server):
+def settled_run(ctl, rid):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         run = ctl('inspect', rid)
         if run['state'] in ('ready', 'blocked', 'cancelled', 'waiting', 'paused') and not any(
             a['status'] == 'running' for a in run['attempts']
         ):
-            break
+            return run
         time.sleep(0.35)
-    else:
-        raise TimeoutError(server.fault)
+    raise TimeoutError('model chain did not settle')
+
+
+def observe_fault(ctl, cmd, rid, check, server):
+    run = settled_run(ctl, rid)
     evidence = ctl('evidence', rid)
     assert len(ctl('list')) == 1 and not cmd('git', 'status', '--porcelain')
     assert run['id'] == evidence['run_id'] == rid and run['state'] == evidence['state']
-    row = dict(fault=server.fault, models='synthetic', gateway=check['routing']['magpie_cli_version'],
+    row = dict(fault=server.fault, models='synthetic', gateway=check['routing']['provider_version'],
                run=rid, state=run['state'], verified=run['goal']['verified'], delivered=bool(evidence['delivery_hash']),
                attempts=[(a['kind'], a['status']) for a in run['attempts']],
                upstream=[r['model'] for r in server.records],
@@ -489,7 +479,6 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         def ctl(*args):
             return json.loads(cmd(exe, *args))
 
-        configure_gateway(cmd, root, server.server_port)
         cmd("git", "init", "-q")
         (repo / "verify.py").write_text(VERIFY)
         cmd("git", "add", "verify.py")
@@ -500,7 +489,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         cf = root / "state/config.json"
         cfg = json.loads(cf.read_text())
         cfg.update(
-            magpie="http://" + env["MAGPIE_ADDR"] + "/v1",
+            providers=endpoints(f"http://127.0.0.1:{server.server_port}/v1"),
             roots=[],
             workspace="git",
             worktrees=str(root / "trees"),
@@ -517,42 +506,42 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
             cmd(exe, "multica" if multica else "orca" if orca else "studio", "grant", "demo", "--control")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with service(["magpie", "serve"], env, root, env["MAGPIE_ADDR"]) as gateway:
-                server.gateway = gateway
-                check = ctl("route-check")
-                assert check["route_available"]
-                with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
-                    if multica:
-                        entry = "Multica Profile"
-                        if cancel_probe:
-                            multica(ctl, env, root, plan_received=server.plan_received)
-                            assert any(row['model']=='gpt-6.3-astra' for row in server.records)
-                            assert not any(row['model']=='deepseek-flash' for row in server.records)
-                            assert not cmd('git','status','--porcelain')
-                            print("PASS: Multica member cancelled during controller inference; no Worker, delivery or replay")
-                            return
-                        rid = multica(ctl, env, root)
-                    elif orca:
-                        from model_chain_orca import submit_orca
-                        entry = "Orca MCP (simulated identity)"
-                        rid = submit_orca(exe, ctl, env, root)
-                    elif t3:
-                        from model_chain_t3 import submit_t3
+            check = ctl("route-check")
+            assert check["route_available"]
+            with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
+                if multica:
+                    entry = "Multica Profile"
+                    if cancel_probe:
+                        multica(ctl, env, root, plan_received=server.plan_received)
+                        assert any(row['model']=='gpt-6.3-astra' for row in server.records)
+                        assert not any(row['model']=='deepseek-flash' for row in server.records)
+                        assert not cmd('git','status','--porcelain')
+                        print("PASS: Multica member cancelled during controller inference; no Worker, delivery or replay")
+                        return
+                    rid = multica(ctl, env, root)
+                elif orca:
+                    from model_chain_orca import submit_orca
+                    entry = "Orca MCP (simulated identity)"
+                    rid = submit_orca(exe, ctl, env, root, allow_blocked=True)
+                elif t3:
+                    from model_chain_t3 import submit_t3
 
-                        entry = "T3 ACP"
-                        rid = submit_t3(exe, ctl, env, root)
-                    else:
-                        entry = "Studio bridge" if studio_dir else "CLI"
-                        rid = submit(ctl, env, root, studio_dir)
-                    if fault:
-                        return observe_fault(ctl, cmd, rid, check, server)
-                    if repair:
-                        verify_repair(ctl, cmd, root, rid, server.records)
-                    else:
-                        result = verify(ctl, cmd, root, rid, check, entry, server.records)
-                        if control:
-                            return result
-                        print(json.dumps(result))
+                    entry = "T3 ACP"
+                    rid = submit_t3(exe, ctl, env, root, allow_blocked=True)
+                else:
+                    entry = "Studio bridge" if studio_dir else "CLI"
+                    rid = submit(ctl, env, root, studio_dir)
+                if fault:
+                    return observe_fault(ctl, cmd, rid, check, server)
+                if repair:
+                    verify_repair(ctl, cmd, root, rid, server.records)
+                else:
+                    result = verify(ctl, cmd, root, rid, check, entry, server.records)
+                    if control:
+                        return result
+                    print(json.dumps(result), flush=True)
+                    if result['status'] != 'PASS':
+                        raise SystemExit(1)
         finally:
             server.cancel_gate.set()
             server.shutdown()

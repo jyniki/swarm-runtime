@@ -62,6 +62,37 @@ func TestScopedBlockingAttempt(t *testing.T) {
 	}
 }
 
+func TestNativeModelFailureBoundToCurrentAttempt(t *testing.T) {
+	a := &Attempt{ID: "plan", Task: "@plan", Epoch: 2, Revision: 3, Status: "failed", Error: "PRIVATE"}
+	r := &Run{ID: uid(), State: "blocked", Epoch: 2, Revision: 3, Reason: "@plan: PRIVATE", Attempts: []*Attempt{a}}
+	check := func(want string) {
+		t.Helper()
+		view := scopedSnapshot(&Grant{Client: "multica"}, runSnapshot{Run: r})
+		got, present := view["model_failure"].(string)
+		if got != want || present != (want != "") {
+			t.Fatalf("model_failure = %q, want %q", got, want)
+		}
+	}
+	check("")
+	for _, code := range []string{"responses_required", "quota_exhausted", "rate_limited", "limit_unspecified", "response_truncated"} {
+		a.Result.Routes = []Route{{Failure: "gateway rejected"}, {Failure: code}}
+		check(code)
+	}
+	a.Result.Routes = append(a.Result.Routes, Route{Failure: "PRIVATE"})
+	check("unresolved")
+	a.Result.Routes = append(a.Result.Routes, Route{Status: 200})
+	check("")
+	a.Result.Routes = []Route{{Failure: "quota_exhausted"}}
+	r.State = "ready"
+	check("")
+	r.State = "blocked"
+	r.Revision++
+	check("")
+	r.Revision--
+	r.Attempts = append(r.Attempts, &Attempt{ID: "new", Task: a.Task, Revision: 3, Epoch: 2, Status: "done"})
+	check("")
+}
+
 func TestScopedRoutesOmitGatewayIdentifiers(t *testing.T) {
 	r := &Run{Attempts: []*Attempt{{Result: Result{Routes: []Route{{Request: "PRIVATE-request", Response: "PRIVATE-response", Failure: "quota_exhausted"}}}}}}
 	body := string(jsonBytes(scopedSnapshot(&Grant{Client: "studio"}, runSnapshot{Run: r})))
@@ -72,7 +103,6 @@ func TestScopedRoutesOmitGatewayIdentifiers(t *testing.T) {
 
 func TestRelayOutcome(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
-	t.Setenv("SWARM_MAGPIE_KEY", "")
 	created := "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp\",\"model\":\"gpt-6.3-astra\"}}\n\n"
 	worker := "data: {\"id\":\"chat\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
 	for _, tc := range []struct {
@@ -94,15 +124,17 @@ func TestRelayOutcome(t *testing.T) {
 		{"worker complete", "worker", worker + "data: {\"id\":\"chat\",\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				if answerClassifier(t, w, q, "2") {
+					return
+				}
 				w.Header().Set("Content-Type", "text/event-stream")
-				w.Header().Set("X-Magpie-Classifier-Status", "ok")
 				fmt.Fprint(w, tc.body)
 			}))
 			defer up.Close()
 			c := defaults()
-			c.Magpie = up.URL + "/v1"
-			r := &Run{ID: uid(), Tasks: []Task{{ID: "test", Action: "jcode"}}}
+			c.Providers = nativeEndpoints(t, up.URL)
+			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			a := &Attempt{ID: uid(), Task: "test", Kind: tc.kind, Node: "local", Status: "failed", Error: "jcode: exit status 1"}
 			r.Attempts = []*Attempt{a}
@@ -149,21 +181,20 @@ func TestRelayOutcome(t *testing.T) {
 
 func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
-	t.Setenv("SWARM_MAGPIE_KEY", "")
-	for _, values := range [][]string{{"FAILED"}, {"timeout"}, {"fallback"}, {"ok", "failed"}, {"unknown"}, {""}} {
-		t.Run(strings.Join(values, "-"), func(t *testing.T) {
+	for _, value := range []string{"FAILED", "timeout", "fallback", "2 3", "5", ""} {
+		t.Run(value, func(t *testing.T) {
 			var calls atomic.Int32
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 				calls.Add(1)
-				for _, value := range values {
-					w.Header().Add("X-Magpie-Classifier-Status", value)
+				if !answerClassifier(t, w, q, value) {
+					t.Error("generation after invalid classification")
+					w.WriteHeader(500)
 				}
-				fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
 			}))
 			defer up.Close()
 			c := defaults()
-			c.Magpie = up.URL + "/v1"
-			r := &Run{ID: uid()}
+			c.Providers = nativeEndpoints(t, up.URL)
+			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
 			must(t, err)
@@ -189,42 +220,57 @@ func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 	}
 }
 
-func TestMissingClassifierStatusStopsGeneration(t *testing.T) {
+func TestGenerationRejectionsAfterClassification(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
-	t.Setenv("SWARM_MAGPIE_KEY", "")
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"PRIVATE"},"finish_reason":"stop"}]}`)
-	}))
-	defer up.Close()
-	c := defaults()
-	c.Magpie = up.URL + "/v1"
-	r := &Run{ID: uid()}
-	must(t, os.MkdirAll(runDir(r.ID), 0700))
-	proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
-	must(t, err)
-	defer proxy.close()
-	req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
-	must(t, err)
-	req.Header.Set("Authorization", "Bearer "+proxy.token)
-	res, err := http.DefaultClient.Do(req)
-	must(t, err)
-	data, err := io.ReadAll(res.Body)
-	res.Body.Close()
-	must(t, err)
-	if res.StatusCode != http.StatusBadGateway || strings.Contains(string(data), "PRIVATE") {
-		t.Fatalf("missing classifier status was accepted: %d %s", res.StatusCode, data)
-	}
-	rows := proxy.snapshot()
-	if len(rows) != 1 || rows[0].Failure != "classification failed" {
-		t.Fatalf("missing classifier status was not recorded: %+v", rows)
+	for _, tc := range []struct {
+		status, expected int
+		code, failure    string
+	}{
+		{429, 429, "insufficient_quota", "quota_exhausted"},
+		{429, 429, "rate_limit_exceeded", "rate_limited"},
+		{429, 429, "", "limit_unspecified"},
+		{503, 503, "", "gateway rejected"},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				if answerClassifier(t, w, q, "2") {
+					return
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
+			}))
+			defer up.Close()
+			c := defaults()
+			c.Providers = nativeEndpoints(t, up.URL)
+			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
+			must(t, os.MkdirAll(runDir(r.ID), 0700))
+			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
+			must(t, err)
+			defer proxy.close()
+			req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
+			must(t, err)
+			req.Header.Set("Authorization", "Bearer "+proxy.token)
+			res, err := http.DefaultClient.Do(req)
+			must(t, err)
+			data, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			must(t, err)
+			if res.StatusCode != tc.expected || strings.Contains(string(data), "PRIVATE") {
+				t.Errorf("wrong rejection: %d %s", res.StatusCode, data)
+			}
+			rows := proxy.snapshot()
+			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 2 {
+				t.Fatalf("wrong failure or reservation: %+v", rows)
+			}
+		})
 	}
 }
 
 func TestGatewayJSON(t *testing.T) {
 	for _, tc := range []struct{ body, failure string }{
-		{`{"id":"a","choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`, ""},
-		{`{"id":"a","choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "response_empty"},
-		{`{"id":"a","choices":[{"message":{"tool_calls":[{"function":{"name":"write"}}]},"finish_reason":"tool_calls"}]}`, ""},
+		{`{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`, ""},
+		{`{"id":"a","model":"deepseek-flash","choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "response_empty"},
+		{`{"id":"a","model":"deepseek-flash","choices":[{"message":{"tool_calls":[{"function":{"name":"write"}}]},"finish_reason":"tool_calls"}]}`, ""},
 		{`{"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}`, "rate_limited"},
 		{`{"error":{"type":"rate_limit_error","code":null}}`, "limit_unspecified"},
 		{`{"id":"a","model":"unknown-model"}`, "unexpected upstream model"},
@@ -247,21 +293,45 @@ func TestGatewayLimitEvidence(t *testing.T) {
 		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
 		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
 	} {
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup); got != tc.failure {
 			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
 		}
 	}
 }
 
+func TestControllerRequiresResponses(t *testing.T) {
+	const raw = `{"error":{"type":"invalid_request_error","code":null,"message":"OpenAI: gpt-6.3-astra requires Responses for tool calls; this account only supports Chat Completions"}}`
+	for _, tc := range []struct {
+		status            int
+		group, body, want string
+	}{
+		{400, routing.ControllerGroup, raw, "responses_required"},
+		{400, routing.WorkerGroup, raw, "gateway rejected"},
+		{400, routing.ControllerGroup, raw + `{}`, "gateway rejected"},
+		{400, routing.ControllerGroup, raw + strings.Repeat(" ", 64<<10), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "Completions", "Completions PRIVATE", 1), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "null", `"other"`, 1), "gateway rejected"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "null", `"insufficient_quota"`, 1), "quota_exhausted"},
+		{400, routing.ControllerGroup, strings.Replace(raw, "invalid_request_error", "other", 1), "gateway rejected"},
+		{403, routing.ControllerGroup, raw, "gateway rejected"},
+		{429, routing.ControllerGroup, raw, "limit_unspecified"},
+	} {
+		res := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
+		if got := rejectedFailure(res.StatusCode, res.Body, tc.group); got != tc.want {
+			t.Errorf("%s %d: want %s, got %s", tc.group, tc.status, tc.want, got)
+		}
+	}
+}
+
 func TestGatewayRejection(t *testing.T) {
-	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`)); got != "gateway rejected" {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup); got != "gateway rejected" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct{ code, failure string }{
 		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw)); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

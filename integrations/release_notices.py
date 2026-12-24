@@ -1,4 +1,6 @@
 """Reproduce distribution notices from the target's verified offline Go build."""
+import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -71,4 +73,8 @@ def runtime_files(src, binary, build, platform, go, env):
     notices = src.parent/f'{platform}-{NOTICE}'
     with notices.open('xb') as stream:
         stream.write(render_notices(build, goroot, modules, vendors))
-    return {'bin/swarmctl': binary, 'LICENSE': src/'LICENSE', NOTICE: notices}
+    manifest = src.parent/f'{platform}-package.json'
+    with manifest.open('x') as stream, binary.open('rb') as program:
+        print(json.dumps(dict(platform=platform, sha256=hashlib.file_digest(program, 'sha256').hexdigest())), file=stream)
+    return {'bin/swarmctl': binary, 'LICENSE': src/'LICENSE', NOTICE: notices,
+            'install.py': src/'integrations/install.py', 'package.json': manifest, 'INSTALL.md': src/'docs/INSTALL.md'}

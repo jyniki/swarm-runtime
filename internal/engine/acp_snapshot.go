@@ -114,6 +114,9 @@ func (s *acpService) snapshot(ctx context.Context, r *acpRecord) (acpView, error
 	}
 	if row.State == "blocked" {
 		v.Summary = trim(row.Reason, 500)
+		if code := row.blockingAttempt().modelFailure(); code != "" {
+			v.Summary = "model_failure=" + code
+		}
 	}
 	if len(row.Tasks) > 0 {
 		v.Plan = acpTaskUpdates(row.Run)

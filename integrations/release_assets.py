@@ -6,6 +6,7 @@ import sys
 import tarfile
 
 from fixture import git_env
+from install import ALIASES
 
 
 DEMO = (
@@ -26,7 +27,6 @@ DEMO = (
     'integrations/multica/confirm_cancel.py',
     'integrations/multica/cancel_goal.py',
 )
-ALIASES = ('swarm', 'swarmd', 'swarm-mcp')
 
 
 def file_mode(name):
@@ -89,6 +89,45 @@ def package(root, info, packages):
     return assets
 
 
+def installed_commands(root, package, version, env):
+    destination = root/'installed tools'
+    destination.mkdir()
+    state = destination/'state'
+    state.mkdir()
+    marker = state/'instance'
+    marker.write_bytes(b'preserve')
+    isolated = dict(env, PATH=str(root/'no-build-tools'))
+    installer = [sys.executable, '-I', '-B', package/'install.py']
+    for action in ('install', 'uninstall', 'install'):
+        subprocess.run([*installer, action, '--bin', destination], cwd=root, env=isolated, check=True, timeout=30)
+        if marker.read_bytes() != b'preserve':
+            raise ValueError('Instance state changed during installation')
+        if action == 'uninstall':
+            if list(destination.iterdir()) != [state]:
+                raise ValueError('Unexpected files after uninstall')
+            continue
+        if (destination/'swarmctl').read_bytes() != (package/'bin/swarmctl').read_bytes():
+            raise ValueError('Installed Runtime differs from the packaged program')
+        for name in ('swarmctl', *ALIASES):
+            actual = subprocess.check_output([destination/name, 'version'], cwd=root, env=isolated, text=True, timeout=10)
+            if actual.strip() != version:
+                raise ValueError(f'Unexpected installed version from {name}')
+    print('PASS: packaged install, uninstall and reinstall without build tools, four commands and preserved state')
+    return destination
+
+
+def check_packaged_diagnostic(root, package, installed):
+    env = dict(PATH=str(root/'no-build-tools'), HOME=str(root), SWARM_HOME=str(root/'diagnostic-state'))
+    subprocess.run([installed/'swarmctl', 'init'], cwd=root, env=env, check=True, capture_output=True, timeout=15)
+    for binary in (installed/'swarmctl', package/'bin/swarmctl'):
+        result = subprocess.run([binary, 'route-check'], cwd=root, env=env, capture_output=True, timeout=15)
+        report = json.loads(result.stdout)
+        if (not result.returncode or report['route_available'] or
+                [p['code'] for p in report['route_checks']] != ['missing_endpoint'] * 3):
+            raise ValueError('Expected native diagnostic to reject missing provider endpoints')
+    print('PASS: packaged and installed native diagnostics detect missing endpoints without model access')
+
+
 def smoke(root, host, version):
     # Use the extracted binaries and adapters, with no fallback to PATH or src/bin.
     src = root/'src'
@@ -106,9 +145,11 @@ def smoke(root, host, version):
                    cwd=root, env=env, check=True)
     subprocess.run([sys.executable, '-B', src/'integrations/test_contract.py', bin_dir/'swarmctl'],
                    cwd=root, env=env, check=True)
+    installed = installed_commands(root, bin_dir.parent, version, env)
+    check_packaged_diagnostic(root, bin_dir.parent, installed)
     trial = root/'quickstart'
     summary = json.loads(run(sys.executable, '-B', adapter_dir/'quickstart.py',
-                             '--bin', bin_dir/'swarmctl', '--output', trial))
+                             '--bin', installed/'swarmctl', '--output', trial))
     if (summary['counts'] != [1, 2, 1] or
             run(sys.executable, '-B', adapter_dir/'quickstart.py', '--verify', trial) != '3 checks passed'):
         raise ValueError('Packaged CLI Demo failed replay')

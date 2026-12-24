@@ -22,12 +22,12 @@ func requestDecision(ctx context.Context, c Config, r *Run, a *Attempt, commande
 		return nil, nil, e
 	}
 	catalogPath := filepath.Join(h, "models.json")
-	if e = writeCatalog(ctx, c, proxy.addr, catalogPath); e != nil {
+	if e = writeCatalog(catalogPath); e != nil {
 		return nil, nil, e
 	}
 	b, e := commander.Decide(ctx, adapter.DecisionRequest{Directory: dir, Catalog: catalogPath, Group: c.ControllerGroup, Relay: proxy.addr, Token: proxy.token, Prompt: prompt})
 	routes := proxy.snapshot()
-	enrich(ctx, c, routes)
+
 	if e == nil {
 		e = verifyRoutes(routes, routing.ControllerModel)
 	}
@@ -40,11 +40,11 @@ func requestDecision(ctx context.Context, c Config, r *Run, a *Attempt, commande
 func (codexCommanderAdapter) Decide(ctx context.Context, req adapter.DecisionRequest) ([]byte, error) {
 	dir := req.Directory
 	h := filepath.Dir(req.Catalog)
-	toml := fmt.Sprintf(`model_provider = "magpie"
+	toml := fmt.Sprintf(`model_provider = "swarm_native"
 web_search = "disabled"
 model_catalog_json = %q
 model = %q
-[model_providers.magpie]
+[model_providers.swarm_native]
 name = "Swarm"
 base_url = %q
 wire_api = "responses"

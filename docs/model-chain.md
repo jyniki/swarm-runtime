@@ -1,120 +1,71 @@
-# SW-022 / SW-023 · 双组预检与隔离验证
+# 原生模型路由与交付验收
 
-入口只允许 Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`，Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`。两组各一个模型，`routing=order`、`stays=turn`、`effort=auto`、`classifier=jevgo/jev-latest`。只用已有的外管组。配置中 `controller_group` 和 `worker_group` 必填；旧版 `group`、`codex_profile`、`isolated_routing` 与 `--routing` 不再接受。Python 节点拒绝模型执行，须使用通过同一预检的 Go 节点。
+Runtime 独立处理分类、生成和证据。工作台只提交授权的目标，模型服务的密钥由执行节点管理。未配置模型时，可以先运行[无需模型账号的 Demo](../README.md#五分钟试用)。
 
-`swarmctl route-check` 对照本机 Magpie CLI 的版本、模型组和分类器清单，以及所配 loopback `/v1/models` 的组、模型与可用档位。`route_available=true` 仅表示这些声明通过检查；CLI 版本不等于服务版本，不能证明上游账号、余额、判档效果或模型在线。状态为 `missing group` 或 `unverified binding` 时，模型任务在创建 Run 前即拒绝；已启动的 Run 在每个模型尝试开始前核对原策略指纹。纯固定动作的手动测试不请求模型。预检只支持同节点同一配置下的 CLI 和服务，不证明独立隧道与本机配置相同。无法核对时不要放行该节点。
+## 配置三个端点
 
-## 模型请求与失败判定
+在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址；不要替换整份配置。保留 `provider_profile: native` 和两个固定的组名。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
 
-总控、Worker 和只读侧问统一检查响应中的 `X-Magpie-Classifier-Status`。如果网关提供该字段，只接受单个 `ok`、`success` 或 `succeeded`（不区分大小写）。超时、失败、回退、空值、重复或未知值均记为 `classification failed`，拒绝把正文作为结果，中继也拒绝本回合继续生成。这个检查发生在收到响应头时，不能阻止网关已经发出的请求。没有该字段时，没有分类状态证据；不能把 HTTP 成功当作分类成功。
-
-HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.completed`、完成状态、同一响应标识和非空文本。Worker 的 Chat Completions 须有响应标识，且 `stop` 对应有效文本，`tool_calls` 对应具名工具调用。正常工具轮次可继续；只有 `[DONE]`、空结果、截断、显式失败、模型或标识冲突都不能证明成功。单个 SSE 帧与普通 JSON 的上限均为 16 MiB。
-
-同一回合已有未确认或失败的请求时，中继拒绝重复生成（409），不重复计数。`quota_exhausted` 表示网关明确报告额度耗尽，`rate_limited` 表示明确限流。仅有 HTTP 429、通用 `rate_limit_error` 或额度与限流信号相互矛盾时记为 `limit_unspecified`，先核对账户额度和请求频率。诊断不依赖错误文案、零用量或进程退出码。
-
-`response_truncated` 表示未收到可验证的终态，先核销原请求，不自动重放。`response_empty`、`response_incomplete`、`response_invalid`、`response_failed` 分别表示空输出、未完成、回执无效和明确失败。
-
-工作台按快照 `blocking_attempt` 关联当前修订、当前代次的失败尝试；不从历史尝试推断阻塞原因。`result.routes[]` 的 `status` 为上游 HTTP 状态（0 表示未收到），`failure` 为失败分类，不提供原始请求或响应标识。`swarmctl evidence` 中对应字段为 `http_status` 和 `failure`。真实模型验收要求每次 HTTP 200、无失败分类，另核对模型、策略指纹、交付哈希与检查结果。
-
-## 复验
-
-在 Runtime 仓库运行，需要当前版 Runtime、Magpie、Codex、Jcode、Python 3.10+ 和 Git；Studio 另需 Swift 与对应检出，T3 另需本机 `t3` 和 Python `websocket-client`。下列命令仅连接合成测试的本机地址，使用临时 HOME、临时实例、合成 Git 仓库和模拟模型端点。测试完成后自动删除临时目录。
-
-```sh
-make build
-python3 -B integrations/benchmark.py --replay-only
-python3 -B integrations/test_model_chain.py bin/swarmctl
-python3 -B integrations/test_model_chain.py bin/swarmctl --studio-dir ../swarm-studio
-python3 -B integrations/test_model_chain.py bin/swarmctl --t3
+```json
+{
+  "controller": "https://controller.example/v1",
+  "worker": "https://worker.example/v1",
+  "classifier": "https://classifier.example/v1"
+}
 ```
 
-- `benchmark.py` 通过实际隔离 Magpie，回放两个组、每组四种模拟判档。它不启动 Agent。
-- `test_model_chain.py` 的 CLI、Studio 和 T3 分别独立执行相同目标。Studio 使用 Swift 产品桥的 `BridgeTests`，不操纵用户桌面。三次都调用真实 Codex 和 Jcode 可执行文件；模拟的 Jev、Astra 和 Flash 在本机返回固定结果。两项写入要在模拟上游同时到达才能继续，隔离工作树集成后重新跑检查并复算补丁哈希。Studio 还要单独确认验收。
-- `--t3` 实测 T3 v0.1.16、Python `websocket-client` 1.9.2。使用独立目录、仅回环的原生 T3 服务，不启动浏览器。临时配对码限编排读写、有效期 1 分钟。在临时线程用通用 ACP `--project demo --allow-runs` 发起 `/new 区间规范化与序列化`；核实原生单次授权前无 Run，授权后回传两个 Worker 的启动事件。首轮和原线程 `/status` 都必须返回同一 Run 的 `ready`、Worktree 和交付哈希，查询前后尝试记录不变。此项不代表桌面 GUI 交互已验证。
-- 2026-12-19 本机开发构建、Magpie `0.1.6649`：三次各 1 Run、2 成功 Worker、1 次集成。每端 4 次模拟分类、6 次生成；同一 Worker 的工具续轮未重复判档。观测到总控两轮 `low` / `xhigh`，两个 Worker 分别 `max` / `low`；三次交付 SHA-256 均为 `595a15d8716c0be22ad8b3c87147acb4f26b30b1048a06e2322496849271f90a`。仅证明宿主程序、协议、隔离、映射、回执和交付路径；不计为真实模型 SW-024，不证明正式网关可用。
+Studio 新建本机项目时，可从本机候选选择、手填地址，或把上面的三字段对象单独保存到项目外的 `providers.json`。命令行使用 `swarmctl studio setup --project /absolute/path/to/demo --name sample --providers /absolute/path/to/providers.json`，也可以同时传 `--controller-url`、`--worker-url` 和 `--classifier-url`。两种输入不能混用。核对预览后带相同参数和 `--confirm` 指纹确认。端点变化需要重新预览；已有实例不自动迁移。
+
+| 用途 | 环境变量 | 追加路径 | 请求模型 |
+| --- | --- | --- | --- |
+| 每轮任务判档 | `SWARM_CLASSIFIER_KEY` | `/chat/completions` | `jev-latest` |
+| Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | `gpt-6.3-astra` |
+| Jcode 并行任务 | `SWARM_WORKER_KEY` | `/chat/completions` | `deepseek-flash` |
+
+在运行 Runtime 的进程环境中提供三把密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
+
+## 预检诊断与冷启动复验
+
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/1`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+
+两条命令都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
+
+## 每轮推理强度
+
+分类器只接收当前任务描述，不接收生成请求里的完整对话、仓库快照或工具输出。规划、评审、每个 Worker 任务和侧问独立分类；同一轮的工具续调复用首个决定。`choices[0].message.content` 必须是单个数字字符串。分类失败、超时或格式不符时，本轮不发生成请求。不会切换模型重试。
+
+| 分类结果 | 建议档位 | Controller 出口 | Worker 出口 |
+| --- | --- | --- | --- |
+| `1` | low | low | low |
+| `2` | medium | medium | high |
+| `3` | high | high | high |
+| `4` | xhigh | xhigh | max |
 
 ## 观测边界
 
-在该版本 Magpie 上，组级 `effort=auto` 要求客户端请求推理。省略请求或把请求字段写成字面量 `auto` 的对照试验未触发分类。Runtime 不按角色写死档位；以隔离的 Magpie 目录给 Codex 提供对应模型元数据，使用 Jcode 原生请求，交给 Magpie 按任务轮次改写。缺少有效请求或显式关闭推理时拒绝转发。每次转发前保守预留生成和分类两个请求额度；工具续轮可能复用判档，预留数不能视为实际计费次数。
+`swarmctl evidence RUN_ID` 的 `requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、分类建议和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。首轮预留分类和生成两次请求，工具续调每次预留一次。预留数不等于实际生成次数。
 
-`swarmctl evidence RUN_ID` 的 `schema=swarm/4` 绑定目标 ID、目标修订、计划修订、Git 基线和交付哈希。未核验的交付哈希为空。`calls` 同时包含总控与执行端。按节点、任务与尝试序号、尝试内轮次和请求序号区分。请求档位、分类建议、实际发送、可验证的供应商生效档位、路由及服务模型、费用分列。只用无歧义的请求或响应 ID 关联本机用量；不按相邻行或时间猜测分类建议和费用。CLI 用量未提供能可靠关联的 Jev 建议时为 `unknown`；不得由出口倒推。未观测的供应商生效档位和成本保留 `unknown`/`null`，不能用入口默认值补齐。若网关内部静默回退且缺少分类状态标识，Runtime 会阻断本回合；仍必须单独验证网关异常路径后再放行正式模型验收。
+## 正式模型验收前的故障检查
 
-## 其他入口
-
-`python3 -B integrations/test_model_chain.py --orca` 实测项目授权、MCP、重投及交付，Bot 与聊天为合成身份。`python3 -B integrations/multica/lab.py /path/to/multica --goal` 通过专用 Multica 授权和临时原生 Profile 验证交付与重派。二者均使用同一隔离模型夹具。
-
-### 总控额度与限流对照
-
-Runtime 在每个决策尝试的临时 Codex 配置里关闭内置网页搜索。规划和评审使用已授权的项目上下文，不需要搜索供应商。隔离对照中，Magpie 0.1.7271 在带网页搜索工具的请求上把两种 429 都转换为通用 `rate_limit_error`。关闭该工具后，网关保留了两种结构化错误码。Runtime 不改个人 Codex 配置，不解析报错文案，也不重写工具列表。
-
-在专用 Magpie 配置中用 `magpie provider openai` 核对 `errors pass`。仅在独立实例中，由该实例的管理员执行 `magpie provider set openai errors=pass`。这是提供商级设置，会影响同一实例中使用该提供商的其他客户端。Runtime 不写网关配置。收到请求前无法确认这一声明时，`controller_errors` 报 `controller_errors_unverified`，不生成策略指纹、不创建模型 Run。该设置不能证明网关一定保留上游错误码，也不能证明分类故障已被阻断。
-
-运行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`，分别在两个隔离的 Demo 中返回 `insufficient_quota` 和 `rate_limit_exceeded`。两次均使用 HTTP 429 与相同文案。只请求一次分类、一次规划生成，规划失败后不派工、不验证、不交付，才记录 `stopped_once=true`。网关保留了足以正确区分两种原因的结构化信号时，对应行才有 `cause_confirmed=true`。任何一行未确认都会返回非零退出码；两项单列，不抵扣下面七项检查。
-
-### 正式模型验收前的故障检查
+从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，覆盖两条路径各四档正常分类及 503、空值、越界、非法文本共 16 例。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。
 
 ```sh
+make build
+python3 -B integrations/test_native_routes.py bin/swarmctl
+```
+
+```sh
+python3 -B integrations/test_model_chain.py bin/swarmctl
+python3 -B integrations/test_model_chain.py bin/swarmctl --repair
 python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 ```
 
-每个场景使用独立的临时目录、合成提供商和回环 Magpie 进程。网关中断仅停止该场景启动的子进程。命令输出七行 JSON，全部满足才返回 0。上游尝试次数与 Runtime 请求次数分开核对，不能用前者当作 Worker 派工次数。此项依赖实际安装的 Magpie、Codex 和 Jcode，独立于不安装这些工具的离线 CI。对固定提交做含正常对照的完整复验时使用[本机网关检查](stability-gate.md#本机网关检查)。
+正常链路核对 1 个 Run、2 个 Worker、1 次集成、4 轮分类、6 次生成、检查回执、交付哈希和原检出干净。返工专项注入一次评审拒绝，核对只复用输入未变的任务并重新验证。故障专项覆盖分类超时、三个阶段的分类失败、分类连接中断及两条生成路径不可用。
 
-| 注入故障 | 通过要求 |
-|---|---|
-| Jev 返回 503 或不响应 | 规划受阻；没有向任何生成模型发请求 |
-| 仅两个 Worker 的 Jev 请求返回 503 | 已完成规划；两个任务都命中故障，无 Worker 生成、集成或评审 |
-| 仅最终评审的 Jev 请求返回 503 | 已完成规划、两个 Worker 和一次集成；无评审生成或已验证交付 |
-| 总控模型返回 503 | 只尝试指定总控；没有 Worker |
-| Worker 模型返回 503 | 只尝试指定 Worker 模型；没有集成或评审 |
-| 网关在分类时中断 | 规划受阻；没有后续生成或派工 |
+## 总控额度与限流对照
 
-所有故障均须有对应阶段的失败回执、无已验证交付且原检出干净。下表只记录隔离测试覆盖的故障，不推断其他版本或未测场景。
-
-| Magpie（macOS arm64） | 分类失败后观察到的行为 |
-|---|---|
-| `0.1.6649`、`0.1.7180` | Jev 返回 503 或超时后仍生成。 |
-| `0.1.7191` | 持续 503 后仍生成。只在 Worker 或评审阶段分类失败时仍交付。 |
-| `0.1.7194` | 正常对照通过；连续五次分类失败后仍生成一次并返回 HTTP 200。 |
-| `0.1.7208`、`0.1.7214`、`0.1.7220`、`0.1.7236`、`0.1.7254` | 规划阶段分类 503、超时、仅 Worker 或仅评审阶段分类 503，四项均仍交付。 |
-
-`0.1.7236` + Runtime `7a5487f` 和 `0.1.7254` + Runtime `a810208` 的正常对照各完成 1 个 Run、2 个 Worker、1 次集成（4 次分类、6 次生成）。每批故障项仅 **3/7** 通过：总控模型、Worker 模型、网关不可用时正确阻塞。未启动真实模型验收。
-
-`0.1.7220` 的独立回环记录中，连续分类 503 后仍有一次生成请求返回 HTTP 200。分类用量行无会话 ID，且与生成请求的路由 ID 不同。Runtime 未收到可关联的分类失败信号。请求与出口档位相等也不能单独证明降级。需要网关在分类失败时拒绝生成，并重新运行检查；不能用固定档位、其他模型或相邻用量记录替代。稳定性批次在连接远端前强制执行此检查。
+执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`。两次模拟 429 都应只尝试一次。`swarmctl inspect RUN_ID` 中 `model_failure=quota_exhausted` 表示额度耗尽，`rate_limited` 表示限流；原因不确定时记录 `limit_unspecified`。`classification_failed` 表示该轮未生成，先核对分类服务。`responses_required` 表示需核对总控账户的 Responses 工具调用能力。
 
 ## 显式使用真实上游的隔离测试
 
-每条命令须使用新输出目录，一次只测一个入口。脚本先用本次选定的 Runtime、隔离的 Magpie 进程和合成上游运行正常对照、七项故障检查和两项 429 对照。任何一项失败都会停止，真实模型 Demo 服务不会启动。全部通过后才使用本机已配置的 Magpie，可能实际计费。默认限定两个任务、五次执行尝试、16 个推理请求预算及 210 秒运行上限。保留交付补丁、复验脚本和证据；临时实例退出时回收。不得把有失败尝试的记录算作正常基线。
-
-```sh
-python3 -B integrations/live.py --execute --entry cli --output /new/cli
-python3 -B integrations/live.py --execute --entry studio --studio-dir ../swarm-studio --output /new/studio
-python3 -B integrations/live.py --execute --entry t3 --output /new/t3
-python3 -B integrations/live.py --execute --entry orca --output /new/orca
-python3 -B integrations/multica/lab.py /path/to/isolated-multica --live-goal /new/multica
-```
-
-检查 `<输出目录>/gateway/summary.json` 的 `passed`、`gateway.failed` 和 `limits.failed`，对照 `control.json`、`gateway.jsonl` 和 `limits.jsonl` 排查。它们只记录本次合成检查，不是模型交付证明。不得复用以前的检查结果。提交前和交付复核时，脚本分别比对 Runtime 程序摘要、工具版本、路由报告的 Magpie CLI 版本和四个检查文件（含汇总）的摘要。正式样本须同时检查进程退出 0、`evidence.json` 的 `gateway_rechecked=true`、`verified_routes=true`、`client_ok=true` 和 `gateway_summary_sha256`。检查不修改用户网关，无法证明外部服务在运行期间不会发生静默降级。
-
-Studio 可显式追加 `--question`：仅给临时 Demo 授权一次侧问测试，检查回答引用 `check:verify`、原始问答关联、修订及 Attempt 不变，整轮请求上限 20。
-
-前四条可指定 `--bin`，Multica 使用 `SWARM_TEST_BIN`。Orca 为模拟宿主身份，Studio 使用原生连接层。生产宿主未接入。`python3 -B integrations/test_model_chain.py --repair` 单独验证合成上游评审拒绝、自动修复和不变任务复用。
-
-区间 Demo 在每个修订中要求两个 Worker 各调用一次 `write`，分别产出 `intervals.py` 和 `serialize.py`。独立 Jcode 仅开放 `write` 时，Runtime 按调用 ID 核对 `tool_start → tool_exec → tool_done` 顺序、工具名和明确的空错误值。进程成功且候选通过后，管理端 `inspect` 与总控快照中的 `attempts[].result.jcode_write_calls` 仅保存完整的成功调用数。它不是文件系统写操作次数。缺失表示未知；事件不完整、重复 ID、工具报错、共享执行和复用结果都不能提供新的写入证明。不能用生成请求数或 Worker 自述补齐。
-
-本机真实验收的 `evidence.json` 外层按成功 Worker 的尝试顺序列出 `worker_write_calls`。`failed_checks` 记录失败修订和固定检查名，例如 `single_list_to_tuple`。无法识别的输出只记 `unknown`。有检查名不代表交付成功，仍要核对检查回执、评审、路由和补丁摘要。
-
-`python3 -B integrations/live.py --execute --entry repair --output /new/repair` 为独立的真实模型返工专项（另计费，9 次执行尝试、28 个推理请求预算）。可信检查多验证一个可选分隔符参数。首次缺失时输出明确约束；只有重规划的总控收到集成缺口，各 Worker 仅执行自己的修订任务。要求同一 Run、4 次成功 Worker、两次集成、一次返工，且第 2 次修订通过验证。若首轮直接满足要求，不计为返工测试通过。
-
-### 预检诊断与冷启动复验
-
-`classifier_missing` 表示在 `magpie provider jevgo` 的已公开模型列表中无法唯一核实 `jevgo/jev-latest`。检查模型条目数与 `models N exposed` 是否一致，仅在说明文字中出现不算。`magpie group` 的模型行应只列一个固定模型，允许 CLI 的显示名称和标准判档说明；组名、路由、持续范围、强度和分类器均不允许附加策略或第二个值。无法解析的格式按绑定不匹配处理。组内只有一个模型也不能排除提供商级备用模型。
-
-在专用实例中分别执行 `magpie provider fallback openai`、`magpie provider fallback deepseek` 和 `magpie provider fallback jevgo`，只读查询时不要追加模型。三项均须明确返回对应提供商的 `has no fallback` 声明。`fallback_unverified` 表示存在备用模型或无法核实输出，`cli_failed` 表示命令执行失败。两种情况均拒绝生成策略指纹，不创建模型任务。此检查仅核对本机 Magpie 的显式配置，不能证明上游内部行为，也不能替代分类器故障注入。
-
-`swarmctl route-check` 先核对回环目录，再并行只读查询版本、分类器、总控错误策略、三个提供商的备用模型设置与两个组，所有步骤共用 6 秒时限。`route_checks` 按固定顺序列出 `stage`、`code` 和 `elapsed_ms`；耗时不进入 `routing.policy_fingerprint`。`timeout`、`cli_failed`、`missing_group`、`binding_mismatch` 分别表示超时、命令失败、目录缺组、组策略与预期不符。目录失败时只返回 `catalog` 一项，不发起 CLI 查询；目录通过后，九项探测结果全部返回，其中 `controller_errors` 后依次是 `fallback/openai`、`fallback/deepseek`、`fallback/jevgo`，再检查两个组。任何一项失败都不生成策略指纹、不会降级派工。
-
-`invalid_levels` 表示目标模型或组的 `reasoning_levels` 中存在重复项、空字符串或首尾空白。即使组与模型都列出同一组错误档位，也会拒绝。请修正目录声明，再运行 `swarmctl route-check`。档位顺序无关；缺少模型档位报 `missing_model_levels`，组和模型的档位集合不同报 `inconsistent_levels`。预检通过只说明配置一致，不能证明某次请求已成功分类。
-
-构建后运行 `python3 -B integrations/preflight_sweep.py --rounds 20`。脚本使用临时配置、真实 Magpie 进程和拒绝推理的回环上游。每次重启进程后立即测一次，再测一次热启动，共用同一策略。每次检查单独输出 JSON 行，任一失败、指纹漂移或上游收到生成请求均不通过。这里的冷启动指网关进程重启，不清理系统文件缓存，也不重启个人服务。
-
-`usage --csv` 首次读取失败或尚未找到记录时，仅对已成功响应、有请求或响应标识、实际模型仍未知的条目，在 200 ms 后再读一次（每次最多 4 秒，总计最多 8 秒，服从外层截止时间）。不会重发推理请求。第一次已匹配或有歧义的条目不参加补查；未获得唯一匹配时保留未知，真实模型验收仍要求逐条核实。
+仅在有授权且具备可用模型环境时运行。将三端点对象保存到各主机自己的 `~/.config/swarm/providers.json`，由当前用户持有，组和其他用户不可写，密钥仍来自本机进程环境。使用全新的输出目录：`python3 -B integrations/live.py --execute --output /new/evidence`。脚本先做本机模拟检查，再使用独立 Demo。分别保留模型实测、各工作台和[远端专项](stability-gate.md)的回执，不把模拟结果算成实测。

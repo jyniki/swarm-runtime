@@ -66,7 +66,7 @@ def check(exe):
                     task_index=1, attempt_index=2, revision=1, attempt_status='done', attempt_ms=None,
                     policy_fingerprint='a' * 64, requested_model='group/swarm-worker',
                     sent_model='deepseek/deepseek-flash', served_model='deepseek-flash',
-                    requested_effort='auto', target_effort='unknown', sent_effort='medium',
+                    requested_effort='auto', target_effort='unknown', sent_effort='high',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
         for key, bad in [('http_status', '200'), ('request_index', 0), ('effective_effort', None),
@@ -82,13 +82,11 @@ def check(exe):
             reject('remote without mandatory SSH', dict(report, checks=optional))
         if report.get('route_available') is False:
             reject('failed route with fingerprint', dict(report, routing=dict(report['routing'], policy_fingerprint='a'*64)))
-            if len(report['route_checks']) == 1:
-                reject('catalog success without CLI probes', dict(report, route_checks=[dict(report['route_checks'][0], code='ok')]))
         if report['check'] != 'doctor' or not report['ok']:
             return
         reject('missing tool path field', {k: v for k, v in report.items() if k != 'git'})
         route = report['routing']
-        for key, value in [('classifier_configured', False), ('magpie_cli_version', ''),
+        for key, value in [('classifier_configured', False), ('provider_version', ''),
                            ('effort', 'high'), ('stays', 'session'), ('classifier', 'other')]:
             reject(key, dict(report, routing=dict(route, **{key: value})))
         for role in ('controller', 'worker'):
@@ -99,7 +97,7 @@ def check(exe):
                 reject(f'{role}.{key}={value!r}', dict(report, routing=dict(route, **{role: binding})))
         probes = report['route_checks']
         reject('incomplete probes', dict(report, route_checks=probes[:-1]))
-        reject('missing provider fallback policy', dict(report, route_checks=probes[:4]+probes[-2:]))
+        reject('duplicate provider probe', dict(report, route_checks=[*probes[:-1], probes[0]]))
         reject('reordered probes', dict(report, route_checks=probes[::-1]))
         for key, value in [('elapsed_ms', -1), ('code', 'cli_failed'), ('debug', 'sentinel')]:
             reject(key, dict(report, route_checks=[*probes[:-1], dict(probes[-1], **{key: value})]))

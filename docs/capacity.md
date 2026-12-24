@@ -6,7 +6,7 @@
 python3 -B integrations/benchmark.py --bin bin/swarmctl --skip-replay --modes independent --workspaces git layerfs --sizes 2 4 8 --rounds 3 --stop-on-plateau
 ```
 
-每档任务数与配置的调度槽数一致。每轮 Git 与 LayerFS 串行交替，各用新建 Demo，实际 Jcode 独立会话与实际 Git 或 LayerFS 工作区；Magpie CLI 和推理接口均为本机夹具。每任务两次模拟请求，每次固定延迟 120 ms，写一个小文件。固定手工计划，不含 Codex 规划、模型质量、真实推理费用或人工验收。达到 8 任务即按本次上限停止，未测更高档或共享会话模式。
+每档任务数与配置的调度槽数一致。每轮 Git 与 LayerFS 串行交替，各用新建 Demo，实际 Jcode 独立会话与实际 Git 或 LayerFS 工作区；分类与生成服务均为回环夹具。每任务两次模拟请求，每次固定延迟 120 ms，写一个小文件。固定手工计划，不含 Codex 规划、模型质量、真实推理费用或人工验收。达到 8 任务即按本次上限停止，未测更高档或共享会话模式。
 
 |工作区|任务|合格任务/秒|任务 P95，秒|最大在途模拟请求|子进程 RSS 峰值 MiB|目录峰值 MiB|增量峰值 MiB|
 |---|---:|---:|---:|---:|---:|---:|---:|

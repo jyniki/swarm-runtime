@@ -4,8 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import stability_gate
 from fixture import git_env
-from release_check import digest
+from release_check import digest, snapshot
 from release_inventory import inventory, release_tag
 from release_verify import check_files, check_inventories
 from release_notices import render_notices
@@ -112,6 +114,36 @@ class DownloadedAssetsTests(unittest.TestCase):
         self.seal()
         with self.assertRaises(ValueError):
             check_files(self.root, self.source, self.pin)
+
+    def test_stability_gate_requires_complete_native_release_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)/'repo'
+            scripts = repo/'integrations'
+            scripts.mkdir(parents=True)
+            (scripts/'demo.py').write_text('pass\n')
+            for args in [('init', '-q'), ('add', 'integrations'),
+                         ('-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid', 'commit', '-qm', 'fixture')]:
+                subprocess.run(['git', '-C', repo, '-c', 'core.hooksPath=/dev/null', *args],
+                               env=git_env(), timeout=10, check=True)
+            source = snapshot(Path(tmp)/'snapshot', repo)
+            self.info.update(source)
+            manifest = self.seal()
+            with patch.object(stability_gate, 'ROOT', scripts):
+                pin = stability_gate.frozen(self.root)
+                for field, value in [('inputs_sha256', 'e'*64), ('unpacked_smoke_host', 'darwin-arm64')]:
+                    with self.subTest(field=field):
+                        old = self.info[field]
+                        self.info[field] = value
+                        self.seal()
+                        with self.assertRaises(ValueError):
+                            stability_gate.frozen(self.root)
+                        self.info[field] = old
+                self.seal()
+                (self.root/'swarm-native-demo.tar.gz').unlink()
+                with self.assertRaises(ValueError):
+                    stability_gate.frozen(self.root)
+                self.assertEqual(pin['checksums_sha256'], manifest)
+                self.assertEqual(pin['inputs_sha256'], source['inputs_sha256'])
 
     def test_reject_wrong_source_or_unverified_build(self):
         for key, value in [('head', 'e'*40), ('inputs_sha256', 'b'*64), ('preflight_only', True),

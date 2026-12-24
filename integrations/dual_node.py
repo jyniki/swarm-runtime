@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from fixture import binary
+from fixture import binary, demo_providers, without_provider_keys
 from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
@@ -76,6 +77,7 @@ if op not in ('node-probe','node-exec','node-receipt'):raise SystemExit(2)
 env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
 if job.get('model_policy'):
     env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin')
+    env.update(demo_providers(home)[1])
 _,reply=checked(op,input=raw,env=env,cwd=base)
 if op=='node-exec' and not job.get('model_policy') and job['Task']['id']=='lost':
     if not (base/'state/node-jobs'/job['ID']/'receipt.json').is_file():raise SystemExit(99)
@@ -199,7 +201,7 @@ def check_delivery(cli, git, remote_script, root, sha, live, studio, env, eviden
             + """
 import subprocess
 def hub(*args):
-    return subprocess.check_output(['git','-C',root/'hub.git',*args],text=True).strip()
+    return subprocess.check_output(['git','-C',root/'hub.git',*args],env={'PATH':'/usr/bin:/bin'},text=True).strip()
 assert hub('for-each-ref','--format=%(objectname) %(refname)')==expected+' '+ref
 hub('update-ref','-d',ref,expected)
 assert not hub('for-each-ref')
@@ -291,7 +293,7 @@ assert not hub('for-each-ref')
         assert (work / "verify.py").read_text() == VERIFY
         assert (
             subprocess.check_output(
-                [sys.executable, "-B", work / "verify.py"], text=True, cwd=work
+                [sys.executable, "-B", work / "verify.py"], text=True, cwd=work, env=without_provider_keys()
             ).strip()
             == "verified"
         )
@@ -314,13 +316,13 @@ def peer_runner(release, expected):
         raise ValueError("expected a 7-40 digit lowercase Git revision")
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("expected full binary SHA-256")
-    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER
+    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER + inspect.getsource(demo_providers)
 
 
 def verify_peer(candidate, evidence, policy):
     if (evidence['baseline_sha'] != candidate['baseline'] or policy != candidate['routing']
             or evidence['local_tools'] != candidate['local_tools']
-            or any(evidence['peer_tools'][k] != candidate['tools'][k] for k in ('jcode', 'magpie', 'git'))):
+            or any(evidence['peer_tools'][k] != candidate['tools'][k] for k in ('jcode', 'git'))):
         raise RuntimeError('hybrid baseline, policy or tools changed before submission')
 
 
@@ -333,7 +335,7 @@ def main(argv=None, *, candidate=None, studio=None):
     parser.add_argument(
         "--git", action="store_true", help="Use only a new, disposable bare repo on the peer"
     )
-    parser.add_argument("--models", action="store_true", help="Compare Magpie policies, no inference")
+    parser.add_argument("--models", action="store_true", help="Compare native policies, no inference")
     parser.add_argument("--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl on the Linux peer")
     parser.add_argument("--peer-sha256", required=True, help="Expected installed Linux swarmctl SHA-256")
     args = parser.parse_args(argv)
@@ -378,7 +380,7 @@ def main(argv=None, *, candidate=None, studio=None):
     ]
 
     def remote_script(source):
-        return subprocess.check_output(ssh_args, input=header + source, text=True, timeout=25).strip()
+        return subprocess.check_output(ssh_args, env=without_provider_keys(), input=header + source, text=True, timeout=25).strip()
 
     installed = False
     evidence = {"passed": False}
@@ -387,7 +389,7 @@ def main(argv=None, *, candidate=None, studio=None):
         remote_script("root.mkdir(mode=0o700)\n(root/'marker').write_text(root.name)\n")
         installed = True
         wrapper = "#!/usr/bin/python3 -I\n" + runner + NODE_WRAPPER
-        setup = runner + f"VERIFY={VERIFY!r}\nWRAPPER={wrapper!r}\nACTION={IDENTIFY!r}\nCHANNEL={args.git!r}\n"
+        setup = runner + f"VERIFY={VERIFY!r}\nWRAPPER={wrapper!r}\nACTION={IDENTIFY!r}\nCHANNEL={args.git!r}\nMODELS={args.models!r}\n"
         result = json.loads(
             remote_script(
                 setup
@@ -399,6 +401,8 @@ sha256,_=checked('init','--project',repo,env=dict(HOME=str(root),SWARM_HOME=str(
 cmd=[sys.executable,'-I','-B',str(root/'identify.py')]
 cfg=root/'state/config.json';c=json.loads(cfg.read_text())
 c.update(roots=[],workspace='git',worktrees=str(root/'trees'),actions={'identify':cmd},jcode_tools='write')
+if MODELS:
+    c['providers'] = demo_providers(home)[0]
 if CHANNEL:
     git('init','-q','--bare',str(root/'hub.git'))
     git('remote','add','hub',str(root/'hub.git'))
@@ -446,16 +450,15 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
             if os.getenv("SSH_AUTH_SOCK"):
                 env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
 
+            keys = {}
             if args.models:
                 env["HOME"] = os.environ["HOME"]
-                for k in ("XDG_CONFIG_HOME", "SWARM_MAGPIE_KEY"):
-                    if k in os.environ:
-                        env[k] = os.environ[k]
+                providers, keys = demo_providers(Path.home())
 
             def cli(*argv, body=None, expect=0):
                 p = subprocess.run(
                     [exe, *argv],
-                    env=env,
+                    env=env | keys if argv[0] in ("route-check", "nodes") else env,
                     cwd=repo,
                     input=body,
                     text=True,
@@ -498,6 +501,8 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                 worktrees=str(root / "trees"),
                 timeout_seconds=35,
             )
+            if args.models:
+                c["providers"] = providers
             if args.git:
                 git("remote", "add", "hub", args.host + ":" + remote + "/hub.git")
                 c["nodes"]["peer"]["candidate_fetch_remote"] = {"demo": "hub"}
@@ -539,7 +544,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     capture_output=True,
                     check=True,
                 )
-            proc = subprocess.Popen([exe, "serve"], env=env, cwd=root)
+            proc = subprocess.Popen([exe, "serve"], env=env | keys, cwd=root)
             try:
                 for _ in range(100):
                     if proc.poll() is not None:
@@ -573,7 +578,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     evidence["local_tools"] = {
                         key: subprocess.check_output([key,"--version"], env=env, cwd=root, timeout=8,
                                                      text=True).strip().splitlines()[0][:96]
-                        for key in ("codex", "jcode", "magpie", "git")
+                        for key in ("codex", "jcode", "git")
                     }
                     evidence["peer_tools"] = json.loads(remote_script("""
 import os, json, subprocess
@@ -581,7 +586,7 @@ home = Path.home()
 env = dict(HOME=str(home), PATH=str(home/'.local/bin')+':/usr/bin:/bin')
 print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=True,
                                              timeout=8).strip().splitlines()[0][:96]
-                  for k in ('jcode','magpie','git')}))
+                  for k in ('jcode','git')}))
 """))
                 if args.models:
                     policy = cli("route-check")["routing"]
@@ -632,7 +637,7 @@ jobs=list((root/'state/node-jobs').iterdir())
 log=root/'invocations'
 print(json.dumps(dict(calls=log.read_text().splitlines() if log.exists() else [],
                       trees=len(list((root/'trees').glob('**/.git'))),
-                      clean=not subprocess.check_output(['git','-C',str(root/'demo'),'status','--porcelain']),
+                      clean=not subprocess.check_output(['git','-C',str(root/'demo'),'status','--porcelain'],env={'PATH':'/usr/bin:/bin'}),
                       receipts=sum((x/'receipt.json').is_file() for x in jobs))))
 """)
                 )

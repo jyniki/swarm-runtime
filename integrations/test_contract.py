@@ -2,6 +2,7 @@
 
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import re
@@ -9,10 +10,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
 import route_fixture
 from fixture import binary, fixture_env, git_env
@@ -27,6 +28,54 @@ def snapshot(root):
         else None
         for p in root.rglob("*")
     }
+
+
+def check_project_registration(exe):
+    with tempfile.TemporaryDirectory(prefix='swarm-registration-') as tmp:
+        root = Path(tmp).resolve()
+        state, repo, alias = root/'state', root/'sample', root/'link'
+        repo.mkdir()
+        alias.symlink_to(repo, target_is_directory=True)
+
+        def run(*args, home=state, cwd=root, ok=True):
+            result = subprocess.run([exe, *args], cwd=cwd, env=fixture_env(root, home, 8741),
+                                    capture_output=True, timeout=10)
+            assert (result.returncode == 0) == ok, (args[0], result.stderr)
+            return result.stdout
+
+        def git(path, *args):
+            return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=demo',
+                                            '-c', 'user.email=demo@example.invalid', *args],
+                                           env=git_env(), cwd=path, timeout=10).decode().strip()
+
+        for path in (root/'missing', repo):
+            run('init', '--project', path, ok=False)
+            assert not state.exists(), 'Rejected project created instance state'
+        git(repo, 'init', '-q')
+        state.mkdir()
+        for args in [('--name', 'sample'), ('--project', ''), ('--project', repo),
+                     ('--project', repo, '--name', 'bad/name')]:
+            run('init', *args, ok=False)
+            assert not list(state.iterdir()), 'Rejected registration reserved the empty directory'
+        git(repo, 'commit', '--allow-empty', '-qm', 'base')
+        run('init', '--project', repo, home=alias/'nested'/'state', ok=False)
+        assert not (repo/'nested').exists()
+        run('init', '--project', alias, '--name', 'sample')
+        project = json.loads(run('project', 'resolve', 'sample'))
+        assert project['root'] == str(repo) and project['head'] == git(repo, 'rev-parse', 'HEAD')
+        extra = root/'extra'
+        extra.mkdir()
+        git(extra, 'init', '-q')
+        before = snapshot(state)
+        run('project', 'add', 'extra', extra, ok=False)
+        run('project', 'add', 'implicit', '', cwd=repo, ok=False)
+        run('init', '--project', repo, ok=False)
+        assert snapshot(state) == before
+        git(extra, 'commit', '--allow-empty', '-qm', 'base')
+        added = json.loads(run('project', 'add', 'extra', extra))
+        assert added == json.loads(run('project', 'resolve', 'extra'))
+        assert not git(repo, 'status', '--porcelain') and not git(extra, 'status', '--porcelain')
+    print('PASS: invalid project leaves no state, retry with alias succeeds, failed add preserves configuration')
 
 
 def check_install(exe):
@@ -112,9 +161,11 @@ def check_diagnostics(exe, *, validate=None):
         subprocess.run([exe, "init"], cwd=root, env=env, check=True, capture_output=True)
         path = state / "config.json"
         cfg = json.loads(path.read_text())
-        cfg["magpie"] = route_fixture.controller(stack)
-        route_fixture.install(root, env)
-        tools = root / "mock-magpie"
+        upstream = stack.enter_context(route_fixture.Loopback(route_fixture.Provider))
+        cfg["providers"] = route_fixture.endpoints(upstream.url)
+        env.update(route_fixture.KEYS)
+        tools = root / "tools"
+        tools.mkdir()
         env["PATH"] = str(tools)
         for name in ["git", "codex", "jcode"]:
             (tools / name).symlink_to("/usr/bin/false")
@@ -135,20 +186,15 @@ def check_diagnostics(exe, *, validate=None):
             return report
 
         baseline = check()["routing"]["policy_fingerprint"]
-        reordered = route_fixture.catalog()
-        reordered["data"][0]["reasoning_levels"].reverse()
-        reordered["data"].append({"id": "unrelated", "reasoning_levels": ["", "low", "low"]})
-        with patch.object(route_fixture, "catalog", return_value=reordered):
-            assert check("route-check")["routing"]["policy_fingerprint"] == baseline
-        malformed = route_fixture.catalog()
-        for entry in malformed["data"]:
-            if entry["id"] in ("group/swarm-worker", route_fixture.MODELS["group/swarm-worker"]):
-                entry["reasoning_levels"] = ["low", "high", "low"]
-        with patch.object(route_fixture, "catalog", return_value=malformed):
+        assert check("route-check")["routing"]["policy_fingerprint"] == baseline
+        for role, key in route_fixture.KEYS.items():
+            del env[role]
             for command in ("doctor", "route-check"):
                 denied = check(command, "unavailable")
-                assert not denied["route_available"] and "policy_fingerprint" not in denied["routing"]
-                assert [(p["stage"], p["code"]) for p in denied["route_checks"]] == [("catalog", "invalid_levels")]
+                assert not denied["route_available"] and not denied["routing"].get("policy_fingerprint")
+                assert [(p["stage"], p["code"]) for p in denied["route_checks"] if p["code"] != "ok"] == [
+                    (role.split("_")[1].lower(), "missing_key")]
+            env[role] = key
         (tools / "jcode").unlink()
         (root / "jcode").symlink_to("/usr/bin/false")
         env["PATH"] += os.pathsep + "."
@@ -164,15 +210,10 @@ def check_diagnostics(exe, *, validate=None):
         assert remote["route_available"] and next(c for c in remote["checks"] if c["name"] == "ssh")["required"]
         assert check("route-check")["route_available"]
         cfg["nodes"] = {}
-        shim = tools / "magpie"
-        shim.write_text(shim.read_text().replace("effort auto", "effort high"))
-        for command in ("doctor", "route-check"):
-            drift = check(command, "unavailable")
-            assert not drift["route_available"] and not drift["routing"].get("policy_fingerprint")
-            assert drift["route_checks"][-1]["code"] == "binding_mismatch"
+        assert not upstream.records
         cfg["PRIVATE_SENTINEL"] = True
         check("route-check", "contract_mismatch")
-        print("PASS: CLI diagnostics, strict install, tool discovery and dual-group drift without dispatch")
+        print("PASS: CLI diagnostics, strict install, tool discovery and native credentials without dispatch")
 
 
 def check_coordinator(exe):
@@ -303,7 +344,7 @@ def check_client(exe, control):
         coordinator = health["coordinator"]
         assert set(coordinator) == {"owner", "generation", "boot_id"}
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
-        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="magpie")
+        assert health["adapters"] == dict(commander="codex", worker="jcode", provider="native")
         assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
             controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
             stays="turn", effort="auto", routing="order")
@@ -521,6 +562,39 @@ def check_quickstart(exe, script):
         print('PASS: CLI quickstart, nested Git isolation, repeatable offline replay and altered evidence rejection')
 
 
+def check_wait_failures(exe, state, health):
+    requests = []
+
+    class Snapshot(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(health if self.path == '/v1/health' else snapshot).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.HTTPServer(('127.0.0.1', 0), Snapshot) as server:
+        env = fixture_env(state.parent, state, server.server_port)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for failure in ('classification_failed', 'quota_exhausted', 'rate_limited', None):
+                requests.clear()
+                snapshot = dict(id='demo', event_cursor=17, state='cancelled', reason='cancelled')
+                if failure:
+                    snapshot.update(state='blocked', reason='plan failed', blocking_attempt='plan1', model_failure=failure)
+                result = subprocess.run([exe, 'wait', 'demo', '2'], env=env, capture_output=True, timeout=5)
+                assert result.returncode != 0 and snapshot['state'] + ':' in result.stderr.decode(), result.stderr
+                assert json.loads(result.stdout) == snapshot, failure
+                assert requests == ['/v1/health', '/v1/runs/demo'], requests
+        finally:
+            server.shutdown()
+            thread.join()
+    print('PASS: wait preserves blocked and cancelled snapshots from one read')
+
+
 def check_cli(exe):
     with demo(exe) as (state, _repo, run):
         req = demo_request("L2")
@@ -530,11 +604,13 @@ def check_cli(exe):
         def cli(*args):
             return json.loads(run(exe, *args).stdout)
 
+        check_wait_failures(exe, state, cli('health'))
         rid = cli("submit", file, "--key", "cli-demo")["id"]
         created = cli("receipt", "cli-demo")
         assert created["run_id"] == rid and created["turn_id"] == cli("turns", rid)["items"][0]["id"]
         wait = cli("wait", rid, "20")
         assert wait["state"] == "waiting", wait["state"]
+        assert wait == cli('inspect', rid) and wait['event_cursor'] > 0
         assert len(wait["attempts"]) == 2
         cli(
             "decide",
@@ -546,6 +622,7 @@ def check_cli(exe):
         )
         row = cli("wait", rid, "20")
         assert row["goal"]["verified"] and not row["goal"]["accepted"]
+        assert row == cli('inspect', rid) and row['event_cursor'] > wait['event_cursor']
         assert len(row["attempts"]) == 3 and row["state"] == "ready"
         assert (
             cli("submit", file, "--key", "cli-demo")["id"] == rid
@@ -559,6 +636,7 @@ def check_cli(exe):
 
 if __name__ == "__main__":
     exe = binary(sys.argv[1] if len(sys.argv) > 1 else None)
+    check_project_registration(exe)
     check_install(exe)
     check_diagnostics(exe)
     check_coordinator(exe)

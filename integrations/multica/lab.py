@@ -25,7 +25,7 @@ t3 = shutil.which('t3') if options.interop else None
 if options.interop and not t3:
     parser.error('Install T3 Code or omit --interop for the standalone Multica check')
 if goal_lab:
-    missing = [name for name in ('magpie', 'codex', 'jcode') if not shutil.which(name)]
+    missing = [name for name in ('codex', 'jcode') if not shutil.which(name)]
     if missing:
         parser.error('Missing Goal tools: ' + ', '.join(missing) + '; omit the Goal option for the fixed check')
 mcroot = options.source.resolve()

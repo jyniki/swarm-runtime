@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -23,46 +24,29 @@ func newStudioHome(root string) (string, error) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return "", bad
 	}
-	parent := filepath.Dir(path)
-	for {
-		if info, err := os.Lstat(parent); err == nil {
-			if !info.IsDir() {
-				return "", bad
-			}
-			break
-		} else if !os.IsNotExist(err) || parent == filepath.Dir(parent) {
-			return "", bad
-		}
-		parent = filepath.Dir(parent)
-	}
-	real, err := filepath.EvalSymlinks(parent)
-	if err != nil || real != parent {
+	parent, real, err := instanceAncestor(path)
+	if err != nil || real != parent || !outsideProject(real, root) {
 		return "", bad
-	}
-	project, err := os.Stat(root)
-	if err != nil {
-		return "", bad
-	}
-	for p := parent; ; p = filepath.Dir(p) {
-		if info, err := os.Stat(p); err != nil || os.SameFile(project, info) {
-			return "", bad
-		}
-		if p == filepath.Dir(p) {
-			break
-		}
 	}
 	return path, nil
 }
 
 func studioSetup(ctx context.Context, args []string) error {
+	return studioSetupOutput(ctx, args, os.Stdout)
+}
+
+func studioSetupOutput(ctx context.Context, args []string, output io.Writer) error {
 	fs := flag.NewFlagSet("studio setup", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var providers studioProviderFlags
+	providers.register(fs)
 	project := fs.String("project", "", "Git root")
 	name := fs.String("name", "", "project name")
 	control := fs.Bool("control", false, "allow local execution")
 	check := fs.String("check", "", "go-test or npm-test")
 	confirm := fs.String("confirm", "", "exact preview fingerprint")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return errors.New("invalid studio setup arguments; provide --providers FILE or all three provider URLs")
 	}
 	checks := map[string][]string{"go-test": {"go", "test", "./..."}, "npm-test": {"npm", "test"}}
 	if fs.NArg() != 0 || !safeID.MatchString(*name) || !filepath.IsAbs(*project) || strings.IndexFunc(*project, unicode.IsControl) >= 0 || (*control && checks[*check] == nil) || (!*control && *check != "") {
@@ -86,6 +70,10 @@ func studioSetup(ctx context.Context, args []string) error {
 	if err != nil || strings.IndexFunc(root, unicode.IsControl) >= 0 {
 		return errors.New("select a Git root")
 	}
+	c.Providers, err = providers.resolve(root)
+	if err != nil {
+		return err
+	}
 	dir, err := newStudioHome(root)
 	if err != nil {
 		return err
@@ -97,10 +85,13 @@ func studioSetup(ctx context.Context, args []string) error {
 	}
 	grant := Grant{Client: "studio", Project: *name, Root: root, Base: base, Origin: origin(probe, root), Control: *control}
 	plan := object{"protocol": Protocol, "version": Version, "project": *name, "path": *project, "root": root, "home": dir, "address": address(), "base": base, "origin": grant.Origin, "control": *control, "check": *check, "command": checks[*check]}
+	if providers.supplied() {
+		plan["providers"] = c.Providers
+	}
 	pin := digest(jsonBytes(plan))
 	if *confirm == "" {
 		plan["fingerprint"] = pin
-		return json.NewEncoder(os.Stdout).Encode(plan)
+		return json.NewEncoder(output).Encode(plan)
 	}
 	if *confirm != pin || !grant.valid(probe, c) {
 		return errors.New("setup changed; review a new preview")

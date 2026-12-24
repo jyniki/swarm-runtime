@@ -7,17 +7,33 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/jyniki/swarm-runtime/internal/routing"
 )
 
 type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(status int, body io.Reader) string {
-	var rejected struct{ Error *gatewayError }
-	if json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&rejected) == nil && rejected.Error != nil {
+func rejectedFailure(status int, body io.Reader, group string) string {
+	var rejected struct {
+		Error *struct {
+			gatewayError
+			Message json.RawMessage
+		}
+	}
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err == nil && len(data) <= limit && json.Unmarshal(data, &rejected) == nil && rejected.Error != nil {
 		if failure := rejected.Error.failure(); failure != "response_failed" {
 			return failure
+		}
+		if status == http.StatusBadRequest && group == routing.ControllerGroup && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
+			var message string
+			model := strings.TrimPrefix(routing.ControllerModel, "openai/")
+			if json.Unmarshal(rejected.Error.Message, &message) == nil && message == "OpenAI: "+model+" requires Responses for tool calls; this account only supports Chat Completions" {
+				return "responses_required"
+			}
 		}
 	}
 	if status == http.StatusTooManyRequests {

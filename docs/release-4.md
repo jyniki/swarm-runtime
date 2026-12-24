@@ -4,7 +4,7 @@
 
 ## PR #5 验收范围
 
-[PR #5](https://github.com/jyniki/swarm-runtime/pull/5) 分两批核对：`7a5487f` 验证 macOS 与 Linux 独立构建、跨机 Git 交付及 Studio 配对；`a810208` 仅修改工作流，四项托管检查通过。详见[各批次证据](release-4-evidence.md)。这些检查未覆盖正式 Orca Bot、真实模型或发布签名。
+[PR #5](https://github.com/jyniki/swarm-runtime/pull/5) 分两批核对：`7a5487f` 验证 macOS 与 Linux 独立构建、跨机 Git 交付及 Studio 配对；`a810208` 仅修改工作流，四项托管检查通过。详见[各批次证据](release-evidence.md)。这些检查未覆盖正式 Orca Bot、真实模型或发布签名。
 
 ## 历史批次与验证范围
 
@@ -16,7 +16,7 @@
 | Runtime `40a41d5` | macOS arm64 与 Linux amd64 独立原生重建。两端程序分别与上述成品逐字节一致，均通过回环冒烟。没有重复计入真实模型样本。 |
 | Runtime `b2f8ddb` + Studio `1f20aff` | 后续本地候选，增加 Orca 状态诊断与远端重启验收脚本。macOS 发布检查、Studio 实连和真实模型 Demo 通过。Linux 仅交叉编译，Orca 使用模拟身份。 |
 
-同一版本字符串不能区分这些成品。按 [验收证据摘要](release-4-evidence.md) 核对提交、构建主机、`local-check.json` 和 `SHA256SUMS`。Studio 另核对 `pair.json` 和内置程序摘要。配对包仅供本机使用，采用 ad hoc 签名。
+同一版本字符串不能区分这些成品。按 [验收证据摘要](release-evidence.md) 核对提交、构建主机、`local-check.json` 和 `SHA256SUMS`。Studio 另核对 `pair.json` 和内置程序摘要。配对包仅供本机使用，采用 ad hoc 签名。
 
 ## 历史双机与真实模型基线（`87a670b`）
 

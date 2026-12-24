@@ -23,7 +23,7 @@ func TestAdminFence(t *testing.T) {
 				}
 				if r.URL.Path == "/v1/health" {
 					version, id, capability := "swarm/4", r.Header.Get("X-Swarm-Instance"), "admin"
-					bindings := `{"commander":"codex","worker":"jcode","provider":"magpie"}`
+					bindings := `{"commander":"codex","worker":"jcode","provider":"native"}`
 					policy := `{"controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"openai/gpt-6.3-astra","worker_model":"deepseek/deepseek-flash","classifier":"jevgo/jev-latest","stays":"turn","effort":"auto","routing":"order"}`
 					switch mode {
 					case "policy":
@@ -31,7 +31,7 @@ func TestAdminFence(t *testing.T) {
 					case "missing":
 						bindings = `null`
 					case "drift":
-						bindings = strings.Replace(bindings, "magpie", "ollama", 1)
+						bindings = strings.Replace(bindings, "native", "ollama", 1)
 					case "protocol":
 						version = "swarm/3"
 					case "instance":

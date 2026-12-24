@@ -259,7 +259,7 @@ func TestAPIAuth(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil {
 		t.Fatal(err)
 	}
-	if health.Adapters["commander"] != "codex" || health.Adapters["worker"] != "jcode" || health.Adapters["provider"] != "magpie" {
+	if health.Adapters["commander"] != "codex" || health.Adapters["worker"] != "jcode" || health.Adapters["provider"] != "native" {
 		t.Fatalf("unexpected adapter bindings: %#v", health.Adapters)
 	}
 }
@@ -313,7 +313,7 @@ func TestSSHReceiptAndCandidate(t *testing.T) {
 	must(t, e)
 	originHash := origin(ctx, repo)
 	a := &Attempt{ID: uid(), Task: "work", Node: "x"}
-	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "magpie", ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15, Requests: 1}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15, Requests: 1}
 	raw := jsonBytes(job)
 	if _, e = node(ctx, c, raw, false); e == nil {
 		t.Fatal("write not opted in")
