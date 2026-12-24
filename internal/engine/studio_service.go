@@ -63,9 +63,9 @@ func studioBinding(c Config) (string, string, error) {
 
 func studioServiceCLI(ctx context.Context, args []string) error {
 	withoutBoot := len(args) == 3 && one(args[0], "restore", "status", "providers")
-	stop := len(args) == 4 && args[0] == "stop" && validInstance(args[3])
-	if !(withoutBoot || stop) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
-		return errors.New("expected restore|status|providers INSTANCE BINDING or stop INSTANCE BINDING BOOT_ID")
+	withBoot := len(args) == 4 && one(args[0], "stop", "catalog") && validInstance(args[3])
+	if !(withoutBoot || withBoot) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
+		return errors.New("expected restore|status|providers INSTANCE BINDING or stop|catalog INSTANCE BINDING BOOT_ID")
 	}
 	c, err := config()
 	if err != nil {
@@ -86,13 +86,16 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(object{"instance": c.Instance, "binding": binding, "providers": c.Providers})
 	}
-	if stop || args[0] == "status" {
+	if withBoot || args[0] == "status" {
 		s := studioService{Instance: c.Instance, Binding: binding}
-		if stop {
+		if withBoot {
 			s.Boot = args[3]
 		}
+		if args[0] == "catalog" && (!c.Grants[0].Control || !validStudioProviders(c.Providers)) {
+			return errProviders
+		}
 		err := s.request(args[0])
-		if !stop && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
+		if !withBoot && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
 			if e := json.NewEncoder(os.Stdout).Encode(object{"status": "offline"}); e != nil {
 				return e
 			}
@@ -185,11 +188,18 @@ func (s studioService) request(action string) error {
 	if err := json.NewEncoder(conn).Encode(studioControl{s, action}); err != nil {
 		return err
 	}
+	if action == "catalog" {
+		var result catalogReceipt
+		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || len(result.Checks) != 3 {
+			return errors.New("model catalog check unavailable")
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	var result struct {
 		Status string `json:"status"`
 		Boot   string `json:"boot_id"`
 	}
-	if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&result) != nil || !validInstance(result.Boot) || (action == "stop" && result.Boot != s.Boot) ||
+	if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&result) != nil || !validInstance(result.Boot) || (action != "status" && result.Boot != s.Boot) ||
 		!(action == "status" && result.Status == "running" || action == "stop" && one(result.Status, "busy", "stopped")) {
 		return errors.New("local service state unconfirmed")
 	}
@@ -217,6 +227,7 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 	defer cancel()
 	var stopping net.Conn
 	done := make(chan struct{})
+	catalog := make(chan struct{}, 1)
 	err = serveBound(child, c, claim.owner, ln, s.Boot, func(en *Engine) func() {
 		go func() {
 			defer close(done)
@@ -227,13 +238,25 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 				}
 				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 				var req studioControl
-				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) != nil || req.Instance != s.Instance || req.Binding != s.Binding || !one(req.Action, "status", "stop") || (req.Action == "stop" && req.Boot != s.Boot) {
+				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) != nil || req.Instance != s.Instance || req.Binding != s.Binding || !one(req.Action, "status", "stop", "catalog") || (req.Action != "status" && req.Boot != s.Boot) {
 					conn.Close()
 					continue
 				}
 				if req.Action == "status" {
 					_ = json.NewEncoder(conn).Encode(object{"status": "running", "boot_id": s.Boot})
 					conn.Close()
+					continue
+				}
+				if req.Action == "catalog" {
+					select {
+					case catalog <- struct{}{}:
+						go func() {
+							defer func() { <-catalog }()
+							s.serveCatalog(child, conn, c)
+						}()
+					default:
+						conn.Close()
+					}
 					continue
 				}
 				if en.stopIfIdle() {

@@ -6,6 +6,7 @@
 
 - **证据格式变化**：分类服务返回非 200 响应时，`inspect` 路由和 `evidence` 调用新增 `classifier_status`，生成 HTTP 状态保持 `0`。额度耗尽、限流和原因不明的 429 分别记录。严格解析回执的客户端须使用[当前 Schema](docs/swarm-4-schema.json)。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
+- **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
 - **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。
 - **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/2` 和 Controller、Worker、Classifier 三个显式服务地址及对应模型名（可共用同一网关）。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
 - **固定职责**：Codex 负责 `group/swarm-controller`，Jcode 负责 `group/swarm-worker`；分类器只决定当前任务的推理强度。请求模型、分类建议、实际模型、有效档位和费用分别记录，未知值不推断。

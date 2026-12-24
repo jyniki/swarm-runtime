@@ -41,6 +41,8 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 
 在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/2`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
+本机 Swarm Studio 还能在项目、实例启动标识、程序、授权和策略均核对后，由用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID`。运行中的 Studio 服务使用其原环境向每个唯一地址的 `/models` 发起认证 GET。未授权或读写请求不执行目录核验；该操作不进入任务引擎、不发送任务内容，不发出分类或生成请求。输出仅含三个角色、模型名和目录状态，不含 URL、密钥、模型目录原文或响应正文。相同地址与凭据合并为一次请求，不同凭据分开。目录不支持、模型未列出、认证失败、无权限、429、重定向、超时与未知响应分别标记。它只能检查目录，不能确认推理能力、费用或额度。
+
 两条命令都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
 ## 每轮推理强度
