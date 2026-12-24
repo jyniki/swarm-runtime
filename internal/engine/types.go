@@ -245,6 +245,7 @@ type Request struct {
 type Command = protocol.Command
 
 type Route struct {
+	ClassifierStatus  int     `json:"classifier_status,omitempty"`
 	Kind              string  `json:"kind"`
 	Turn              int     `json:"turn"`
 	Effective         string  `json:"effective_effort"`

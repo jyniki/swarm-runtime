@@ -14,6 +14,7 @@ import time
 import uuid
 
 ROLES = ('classifier', 'controller', 'worker')
+CLASSIFIER_LIMITS = {'insufficient_quota': 'quota_exhausted', 'rate_limit_exceeded': 'rate_limited', 'unclassified': 'limit_unspecified'}
 KEYS = {f'SWARM_{role.upper()}_KEY': f'PRIVATE_SENTINEL_{role}' for role in ROLES}
 EFFORTS = {'controller': ('low', 'medium', 'high', 'xhigh'), 'worker': ('low', 'high', 'high', 'max')}
 MODELS = {
@@ -51,6 +52,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         self.server.records.append((model, effort))
+        if model == 'jev-latest' and self.server.level in CLASSIFIER_LIMITS:
+            self.send_response(429)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps({'error': {'code': self.server.level, 'message': 'PRIVATE_SENTINEL'}}).encode())
+            return
         if model == 'jev-latest' and self.server.level is None:
             self.send_response(503)
             self.send_header('Content-Type', 'application/json')
@@ -149,7 +156,7 @@ else:
 '''
 
 
-def replay(exe):
+def replay(exe, *, classifier_limits=False):
     rows, failures = [], []
     with tempfile.TemporaryDirectory(prefix='swarm-replay-') as tmp, Loopback(Provider) as server:
         root = Path(tmp).resolve()
@@ -178,7 +185,8 @@ def replay(exe):
         version = json.loads(cmd(exe, 'route-check'))['routing']['provider_version']
         with service([exe, 'serve'], env, root, env['SWARM_ADDR']):
             for role, efforts in EFFORTS.items():
-                for level in (1, 2, 3, 4, None, '', '99', '1 extra'):
+                levels = CLASSIFIER_LIMITS if classifier_limits else (1, 2, 3, 4, None, '', '99', '1 extra')
+                for level in levels:
                     index = len(rows) + 1
                     server.records.clear()
                     server.level = level
@@ -204,6 +212,17 @@ def replay(exe):
                     code = int(status.read_text()) if status.is_file() else 0
                     ok = (version == 'native/1' and server.records == expected
                           and (code == 200 if valid else code >= 400 and run['state'] == 'blocked'))
+                    if classifier_limits:
+                        evidence = json.loads(cmd(exe, 'evidence', rid))
+                        call, = evidence['calls']
+                        attempt, = run['attempts']
+                        route, = attempt['result']['routes']
+                        ok = (ok and run['blocking_attempt'] == attempt['id']
+                              and run['model_failure'] == call['failure'] == route['failure'] == CLASSIFIER_LIMITS[level]
+                              and call['classifier_status'] == route['classifier_status'] == 429
+                              and call['http_status'] == route['status'] == 0 and call['kind'] == role
+                              and all(call[k] == 'unknown' for k in ('sent_model', 'served_model', 'target_effort', 'sent_effort', 'effective_effort'))
+                              and 'PRIVATE_SENTINEL' not in json.dumps([run, evidence]))
                     rows.append(dict(role=role, level=level, passed=ok, status=code, calls=len(server.records)))
                     if not ok:
                         failures.append(f'{role}:{level!r}')

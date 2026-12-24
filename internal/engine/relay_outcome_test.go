@@ -220,6 +220,59 @@ func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
 	}
 }
 
+func TestClassifierLimitStopsBeforeGeneration(t *testing.T) {
+	t.Setenv("SWARM_HOME", t.TempDir())
+	for _, tc := range []struct {
+		status        int
+		body, failure string
+	}{
+		{429, `{"error":{"code":"insufficient_quota","message":"PRIVATE"}}`, "quota_exhausted"},
+		{429, `{"error":{"type":"rate_limit_exceeded"}}`, "rate_limited"},
+		{429, `{"error":{"type":"rate_limit_exceeded","code":"quota_exhausted"}}`, "limit_unspecified"},
+		{429, `PRIVATE`, "limit_unspecified"},
+		{503, `PRIVATE`, "classification failed"},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				body, _ := io.ReadAll(req.Body)
+				if !strings.Contains(string(body), `"jev-latest"`) {
+					t.Error("unexpected generation")
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer up.Close()
+			c := defaults()
+			c.Providers = nativeEndpoints(t, up.URL)
+			r := &Run{ID: uid(), Request: Request{Goal: "demo"}}
+			must(t, os.MkdirAll(runDir(r.ID), 0700))
+			a := &Attempt{ID: uid(), Kind: "plan"}
+			proxy, err := serveRelay(t.Context(), c, r, a)
+			must(t, err)
+			defer proxy.close()
+			for _, status := range []int{502, 409} {
+				q, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/responses", strings.NewReader(`{"model":"group/swarm-controller"}`))
+				must(t, err)
+				q.Header.Set("Authorization", "Bearer "+proxy.token)
+				res, err := http.DefaultClient.Do(q)
+				must(t, err)
+				data, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				must(t, err)
+				if res.StatusCode != status || strings.Contains(string(data), "PRIVATE") {
+					t.Fatalf("unexpected relay reply: %d", res.StatusCode)
+				}
+			}
+			rows := proxy.snapshot()
+			if calls.Load() != 1 || len(rows) != 1 || rows[0].Failure != tc.failure || rows[0].Status != 0 || rows[0].ClassifierStatus != tc.status || rows[0].Sent != "unknown" || strings.Contains(string(jsonBytes(rows)), "PRIVATE") {
+				t.Fatalf("incorrect classification evidence: %+v", rows)
+			}
+		})
+	}
+}
+
 func TestGenerationRejectionsAfterClassification(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
 	for _, tc := range []struct {

@@ -12,28 +12,29 @@ import (
 // Evidence is a local projection of completed attempts, never a feedback loop.
 // It deliberately excludes prompts, repo paths, replies and raw request IDs.
 type evidenceRow struct {
-	Kind      string   `json:"kind"`
-	Node      string   `json:"node"`
-	Turn      int      `json:"turn"`
-	Sequence  int      `json:"request_index"`
-	Retry     int      `json:"attempt_for_task"`
-	Effective string   `json:"effective_effort"`
-	Routed    string   `json:"sent_model"`
-	Failure   string   `json:"failure,omitempty"`
-	Task      int      `json:"task_index"`
-	Attempt   int      `json:"attempt_index"`
-	Revision  int      `json:"revision"`
-	Result    string   `json:"attempt_status"`
-	Duration  *int64   `json:"attempt_ms"`
-	Policy    string   `json:"policy_fingerprint"`
-	Group     string   `json:"requested_model"`
-	Model     string   `json:"served_model"`
-	Requested string   `json:"requested_effort"`
-	Target    string   `json:"target_effort"`
-	Sent      string   `json:"sent_effort"`
-	HTTP      int      `json:"http_status"`
-	Tokens    *int     `json:"reported_tokens"`
-	Cost      *float64 `json:"reported_usd"`
+	ClassifierStatus int      `json:"classifier_status,omitempty"`
+	Kind             string   `json:"kind"`
+	Node             string   `json:"node"`
+	Turn             int      `json:"turn"`
+	Sequence         int      `json:"request_index"`
+	Retry            int      `json:"attempt_for_task"`
+	Effective        string   `json:"effective_effort"`
+	Routed           string   `json:"sent_model"`
+	Failure          string   `json:"failure,omitempty"`
+	Task             int      `json:"task_index"`
+	Attempt          int      `json:"attempt_index"`
+	Revision         int      `json:"revision"`
+	Result           string   `json:"attempt_status"`
+	Duration         *int64   `json:"attempt_ms"`
+	Policy           string   `json:"policy_fingerprint"`
+	Group            string   `json:"requested_model"`
+	Model            string   `json:"served_model"`
+	Requested        string   `json:"requested_effort"`
+	Target           string   `json:"target_effort"`
+	Sent             string   `json:"sent_effort"`
+	HTTP             int      `json:"http_status"`
+	Tokens           *int     `json:"reported_tokens"`
+	Cost             *float64 `json:"reported_usd"`
 }
 
 type evidenceReport struct {
@@ -88,6 +89,7 @@ func evidenceFor(r *Run) evidenceReport {
 			if route.CostKnown {
 				v.Cost = &route.Estimate
 			}
+			v.ClassifierStatus = route.ClassifierStatus
 			out.Rows = append(out.Rows, v)
 		}
 	}

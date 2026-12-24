@@ -34,6 +34,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "target_effort", "sent_effort", "effective_effort", "http_status", "reported_tokens", "reported_usd"],
+      "if": {"required": ["classifier_status"]},
+      "then": {
+        "required": ["failure"],
+        "properties": {
+          "http_status": {"const": 0},
+          "failure": {"enum": ["classification failed", "quota_exhausted", "rate_limited", "limit_unspecified"]},
+          "sent_model": {"const": "unknown"}, "served_model": {"const": "unknown"},
+          "sent_effort": {"const": "unknown"}, "target_effort": {"const": "unknown"}, "effective_effort": {"const": "unknown"}
+        }
+      },
       "properties": {
         "kind": {"$ref": "#/$defs/text"},
         "node": {"$ref": "#/$defs/text"},
@@ -54,6 +64,7 @@
         "sent_effort": {"$ref": "#/$defs/text"},
         "effective_effort": {"$ref": "#/$defs/text"},
         "http_status": {"type": "integer", "minimum": 0, "maximum": 599},
+        "classifier_status": {"type": "integer", "minimum": 100, "maximum": 599, "not": {"const": 200}},
         "failure": {"$ref": "#/$defs/text"},
         "reported_tokens": {"type": ["integer", "null"], "minimum": 1},
         "reported_usd": {"type": ["number", "null"], "minimum": 0}

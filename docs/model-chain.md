@@ -47,6 +47,8 @@ Studio 新建本机项目时，可从本机候选选择、手填地址，或把�
 
 ## 观测边界
 
+分类服务返回非 200 HTTP 响应时，`inspect` 的路由记录与 `evidence` 的调用记录保留 `classifier_status`。此时生成请求尚未发送，生成状态分别为 `status=0` 和 `http_status=0`，发送模型与档位为 `unknown`。分类服务的额度耗尽、限流及未明确原因的 429 分别记为 `quota_exhausted`、`rate_limited`、`limit_unspecified`。仅看 `model_failure` 不能确定受限的是哪个服务。用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在隔离回环中复验两条路径各三种 429。
+
 `swarmctl evidence RUN_ID` 的 `requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、分类建议和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。首轮预留分类和生成两次请求，工具续调每次预留一次。预留数不等于实际生成次数。
 
 ## 正式模型验收前的故障检查

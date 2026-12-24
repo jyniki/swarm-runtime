@@ -69,6 +69,12 @@ def check(exe):
                     requested_effort='auto', target_effort='unknown', sent_effort='high',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
+        rejected = dict(call, classifier_status=429, http_status=0, failure='quota_exhausted',
+                        sent_model='unknown', served_model='unknown', target_effort='unknown', sent_effort='unknown')
+        validator.validate(dict(evidence, calls=[rejected]))
+        for key, bad in [('classifier_status', 200), ('classifier_status', '429'), ('http_status', 429),
+                         ('sent_model', 'worker'), ('target_effort', 'low'), ('failure', 'response_empty')]:
+            reject(key, dict(evidence, calls=[dict(rejected, **{key: bad})]))
         for key, bad in [('http_status', '200'), ('request_index', 0), ('effective_effort', None),
                          ('raw_request_id', 'sentinel'), ('reported_tokens', -1)]:
             reject(key, dict(evidence, calls=[dict(call, **{key: bad})]))

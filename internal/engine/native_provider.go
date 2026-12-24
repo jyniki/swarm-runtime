@@ -15,6 +15,15 @@ import (
 )
 
 var errClassification = errors.New("classification failed")
+
+type classifierRejection struct {
+	status  int
+	failure string
+}
+
+func (e *classifierRejection) Error() string { return errClassification.Error() }
+func (e *classifierRejection) Unwrap() error { return errClassification }
+
 var nativeHTTP = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func nativePost(ctx context.Context, stage, endpoint, path, accept string, body []byte) (*http.Response, error) {
@@ -51,7 +60,11 @@ func (m nativeProviderAdapter) classify(ctx context.Context, task string) (strin
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", errClassification
+		failure := rejectedFailure(res.StatusCode, res.Body, "classifier")
+		if !one(failure, "quota_exhausted", "rate_limited", "limit_unspecified") {
+			failure = errClassification.Error()
+		}
+		return "", &classifierRejection{status: res.StatusCode, failure: failure}
 	}
 	const limit = 64 << 10
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -129,7 +142,10 @@ func (r *Route) recordDecision(d adapter.Decision, res *http.Response, err error
 	r.Served, r.Effective = "unknown", "unknown"
 	if err != nil {
 		r.Failure = "gateway unavailable"
-		if errors.Is(err, errClassification) {
+		var rejected *classifierRejection
+		if errors.As(err, &rejected) {
+			r.ClassifierStatus, r.Failure = rejected.status, rejected.failure
+		} else if errors.Is(err, errClassification) {
 			r.Failure = errClassification.Error()
 		}
 		return

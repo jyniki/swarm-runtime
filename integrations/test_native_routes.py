@@ -42,6 +42,9 @@ def check(exe):
             cfg['providers'][role] = upstream.url
     report = fixture.replay(exe)
     assert report['passed'] and report['offline_routing'], report
+    limits = fixture.replay(exe, classifier_limits=True)
+    assert limits['passed'] and len(limits['offline_routing']) == 6, limits
+    print('PASS: six classifier 429 cases; one classification, no generation, matching inspect and evidence')
     print('PASS: offline native diagnostics, per-provider keys and fail-closed loopback replay')
 
 
