@@ -10,7 +10,7 @@
 |---|---|
 | [7a5487f](https://github.com/jyniki/swarm-runtime/commit/7a5487f126633f5fcc65d547adaa0e597101ed12) | Go 1.27.5，两端独立执行 `make release-check`。两个程序、两个平台归档、Demo 及两份 SBOM 的 SHA-256 逐项一致。`local-check.json` 按构建主机分别保留。 |
 | macOS arm64 | 程序 `c5454ce29fdf607f28e947a61c39c312cf4961c91d6c5ee5e13c378e193d1a74`；本机 `SHA256SUMS` 摘要 `2cff53996211f4c6ff75ae7408745ba6384e7409244fea287adad9a45ab4a120`。 |
-| Linux amd64 | 程序 `648dffaf8611217f7b54566e408ecf4dde62a003674574ace7cf282d06bc6ce8`；独立节点验证和[双机固定动作](remote-acceptance.md)通过，保留首次策略预检超时记录。 |
+| Linux amd64 | 程序 `648dffaf8611217f7b54566e408ecf4dde62a003674574ace7cf282d06bc6ce8`；独立节点验证和[双机固定动作](remote-acceptance-pre-native.md)通过，保留首次策略预检超时记录。 |
 | Studio `7ee904db6ae20b89470ac651c45a7a63013ea15b` + Runtime `7a5487f` | 0.10.0-alpha.5 Build 7，本地临时签名。身份、安装移动、卸载重装及 12 个实连场景通过。257 条事件重连未增加 Run 或尝试。 |
 | [a810208](https://github.com/jyniki/swarm-runtime/commit/a8102085125831eea16a446b8b661734f216f461) | 仅修改三份工作流。[macOS、Ubuntu](https://github.com/jyniki/swarm-runtime/actions/runs/51393422724) 与[两项安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51393422656)通过。本机 `make release-check` 通过，7 项成品摘要与 `7a5487f` 一致；本批 Linux 仅交叉构建。 |
 | Studio `e251be341c3e1dcd0b20a25ac2136ab505217aec` + Runtime `a810208` | 本机临时签名配对。41 项 Swift 测试、21 个回放场景和 12 个实连场景通过。离屏验证两版行意见定位、返回位置和重放去重，不代表前台辅助功能验收。 |
@@ -37,7 +37,7 @@
 - 本机 `make verify`：Go race、边界检查、静态检查、依赖校验通过。
 - 本机 `make acceptance`、`make release-check`、SBOM、解包冒烟和协议负例通过。
 - [GitHub PR #4](https://github.com/jyniki/swarm-runtime/pull/4)：源提交的 Ubuntu、macOS、Go 漏洞扫描、Secret pattern 四项检查通过。
-- `rt_dev`：同一 Git 提交的 Linux amd64 原生构建、安装、节点核验和本地检查通过。[双平台复现参数与摘要](remote-acceptance.md)包含 VCS 和链接器设置。
+- `rt_dev`：同一 Git 提交的 Linux amd64 原生构建、安装、节点核验和本地检查通过。[双平台复现参数与摘要](remote-acceptance-pre-native.md)包含 VCS 和链接器设置。
 - Mac arm64 与 Linux amd64 的二进制、归档、Demo 包和 CycloneDX 清单按可信 `SHA256SUMS` 逐项核对。Mac 复验保留 Linux 原始清单摘要。
 
 ## 真实模型与入口
