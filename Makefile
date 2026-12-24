@@ -22,12 +22,12 @@ darwin:
 	GOOS=darwin GOARCH=arm64 $(SWARM_BUILD) -o bin/swarmctl-darwin-arm64 ./cmd/swarmctl
 install uninstall: export BIN := $(BIN)
 install:
-	python3 -B integrations/install.py env $(SWARM_BUILD)
+	python3 -B integrations/install.py build --bin="$$BIN" env $(SWARM_BUILD)
 uninstall:
 ifneq ($(origin BIN),command line)
 	$(error Specify the original install directory with BIN=/path/to/bin)
 endif
-	python3 -B integrations/install.py --uninstall
+	python3 -B integrations/install.py uninstall --bin="$$BIN"
 
 .PHONY: acceptance demo-acp demo-t3 demo-multica release-check schema-check
 schema-check: build

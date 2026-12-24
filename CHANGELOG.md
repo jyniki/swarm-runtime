@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **平台包安装**：macOS arm64 和 Linux amd64 归档附带 `install.py`、`package.json` 和双语 `INSTALL.md`。安装、卸载及同版重装只需 Python 3.11+，与源码安装共用文件核验和防覆盖逻辑。
+
 - 总控账户明确拒绝 Responses 工具调用时返回 `responses_required`，与一般网关拒绝、额度耗尽和限流分开。
 
 - **CLI 等待结果**：`swarmctl wait` 保留与 `inspect` 相同的事件游标和当前阻塞诊断。阻塞和取消仍返回非零退出码，客户端可直接读取标准输出中的快照。

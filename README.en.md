@@ -26,7 +26,18 @@ The demo starts a real coordinator in a temporary Git repository. Two fixed acti
 
 To try session recovery, run `make demo-acp` without a desktop app, or `make demo-t3` if the T3 Code CLI is installed. The first restarts the ACP provider and loads the saved conversation. The second restarts a temporary T3 server and queries the same thread. Look for `"restored": true` and `"counts": [1, 1, 1]`: one run, one fixed verification task and one integration, still awaiting human review. Neither demo uses a model account.
 
-`make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
+## Install the CLI
+
+**From a platform archive:** verify its source and SHA-256, then enter the extracted `swarm-runtime` directory. Run `./bin/swarmctl version` directly or install the four commands with Python 3.11+ (no Go or Make required):
+
+```sh
+python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"
+"$HOME/.local/opt/swarm/current-build/bin/swarmctl" version
+```
+
+Stop services that use these commands before running `python3 -I -B install.py uninstall --bin "$HOME/.local/opt/swarm/current-build/bin"` from the original package. See the [platform installation guide](docs/INSTALL.md).
+
+**From source:** `make build` also creates the `swarm`, `swarmd` and `swarm-mcp` aliases in `bin/`. Add that directory to your `PATH` or install all four commands in a dedicated directory:
 
 ```sh
 make install BIN="$HOME/.local/opt/swarm/current-build/bin"
@@ -42,7 +53,7 @@ To uninstall, stop services using these commands, return to the same source revi
 make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
 ```
 
-`make install` reserves `.swarm-install.json` beside the four commands. Uninstall removes only those commands and their matching receipt. It preserves the directory, other tools, instance state and delivery worktrees. Even for a default install, pass `BIN="$HOME/.local/bin"`. A missing receipt, a replaced command or a symlinked directory stops removal. Avoid concurrent edits. If the command reports `preserved files`, inspect the listed recovery directory. To reinstall, repeat the install command. This does not manage `go install`, extracted archives or older installations without a receipt.
+`make install` reserves `.swarm-install.json` beside the four commands. Uninstall removes only those commands and their matching receipt. It preserves the directory, other tools, instance state and delivery worktrees. Even for a default install, pass `BIN="$HOME/.local/bin"`. A missing receipt, a replaced command or a symlinked directory stops removal. Avoid concurrent edits. If the command reports `preserved files`, inspect the listed recovery directory. To reinstall, repeat the install command. This does not manage `go install`, portable directories without a receipt or older installations without a receipt.
 
 ## Architecture
 

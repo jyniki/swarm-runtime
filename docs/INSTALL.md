@@ -1,0 +1,32 @@
+# Swarm Runtime · 平台包安装 / Install a platform build
+
+适用 macOS Apple Silicon 或 Linux x86-64。先核对所用平台归档的来源及 SHA-256，再解压到新目录。在解压出的 `swarm-runtime` 目录执行以下命令。仅查看版本可直接运行 `./bin/swarmctl version`。
+
+Use the macOS Apple Silicon or Linux x86-64 archive for your host. Verify the archive against a trusted SHA-256 before extracting into a fresh directory. Run these commands from the extracted `swarm-runtime` directory. For a portable version check, run `./bin/swarmctl version` directly.
+
+## 安装 / Install
+
+```sh
+swarm_bin="$HOME/.local/opt/swarm/current-build/bin"
+python3 -I -B install.py install --bin "$swarm_bin"
+"$swarm_bin/swarmctl" version
+export PATH="$swarm_bin:$PATH"
+```
+
+安装器需要 Python 3.11+，不需要 Go 或 Make。`package.json` 用来核对平台和程序摘要，不能替代来源核验。安装器创建 `swarmctl`、三个相对链接 `swarm`、`swarmd`、`swarm-mcp` 及 `.swarm-install.json`。任何同名文件已存在时请选择新目录。不会创建实例、修改 shell 启动文件或启动服务。使用项目仍需 Git；模型任务另需配置 Codex、Jcode 和 Magpie。
+
+Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and Magpie.
+
+## 卸载和同版重装 / Remove and reinstall the same build
+
+先停止使用这些命令的服务。保留原包，明确指定原安装目录。程序、链接或记录改变时请先核对现场；不要并发修改该目录。
+
+Stop services that use these commands first. Keep the original package. Specify the same destination explicitly. If the binary, aliases or receipt changed, inspect them before proceeding. Avoid concurrent changes to that directory.
+
+```sh
+python3 -I -B install.py uninstall --bin "$HOME/.local/opt/swarm/current-build/bin"
+```
+
+仅移除匹配记录的命令和记录本身，保留其他文件、实例及交付工作树。重装时重复安装命令。只支持全新实例和同版恢复。再分发时请保留 `LICENSE` 和 `THIRD_PARTY_NOTICES.txt`。
+
+Removal preserves other files, instance data and delivery worktrees. Repeat the install command for a same-build reinstall. Only fresh instances and same-version recovery are supported. Keep `LICENSE` and `THIRD_PARTY_NOTICES.txt` with redistributions.

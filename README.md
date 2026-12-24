@@ -72,7 +72,16 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 ## 安装与 Studio 试用
 
-从源码安装全部四个入口，建议给本次构建单独的目录：
+**已有本版平台包**：先核对归档来源和 SHA-256，解压后进入 `swarm-runtime`。只想试用可直接执行 `./bin/swarmctl version`。要将四个入口安装到独立目录，只需 Python 3.11+，无需 Go 或 Make：
+
+```sh
+python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"
+"$HOME/.local/opt/swarm/current-build/bin/swarmctl" version
+```
+
+卸载前先停止使用这套命令的服务，然后在原包内运行 `python3 -I -B install.py uninstall --bin "$HOME/.local/opt/swarm/current-build/bin"`。详见[平台包安装和重装](docs/INSTALL.md)。
+
+**从源码安装**：建议给本次构建单独的目录：
 
 ```sh
 make install BIN="$HOME/.local/opt/swarm/current-build/bin"
@@ -88,7 +97,7 @@ swarmctl version
 make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
 ```
 
-`make install` 在同一目录独占创建 `.swarm-install.json`。卸载只移除与记录一致的程序、三个别名和该记录，保留目录、其他文件、实例与交付 Worktree。默认安装也要明确传入 `BIN="$HOME/.local/bin"`。程序或别名被替换、记录缺失、目录是软链时停止。不要在安装或卸载时并发修改目录；若提示 `preserved files`，请先核对提示目录中的保留文件。同版重装可再次使用上面的安装命令。此流程不接管 `go install`、解压包或无记录的旧安装。
+`make install` 在同一目录独占创建 `.swarm-install.json`。卸载只移除与记录一致的程序、三个别名和该记录，保留目录、其他文件、实例与交付 Worktree。默认安装也要明确传入 `BIN="$HOME/.local/bin"`。程序或别名被替换、记录缺失、目录是软链时停止。不要在安装或卸载时并发修改目录；若提示 `preserved files`，请先核对提示目录中的保留文件。同版重装可再次使用上面的安装命令。此流程不接管 `go install`、仅解压的目录或无记录的旧安装。
 
 源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
 

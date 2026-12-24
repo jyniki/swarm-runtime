@@ -1,4 +1,7 @@
 import filecmp
+import hashlib
+import json
+import sys
 import os
 from pathlib import Path
 import shutil
@@ -36,6 +39,73 @@ class InstallTest(unittest.TestCase):
     def uninstall(self, target=None):
         return subprocess.run(['make', 'uninstall', f'BIN={target or self.bin}'], cwd=ROOT,
                               capture_output=True, text=True, timeout=15)
+
+    def package(self):
+        folder = self.root/'unpacked runtime'
+        (folder/'bin').mkdir(parents=True)
+        shutil.copyfile(ROOT/'integrations/install.py', folder/'install.py')
+        shutil.copy2(self.reference, folder/'bin/swarmctl')
+        target = {'Darwin': 'darwin-arm64', 'Linux': 'linux-amd64'}[os.uname().sysname]
+        manifest = dict(platform=target, sha256=hashlib.sha256(self.reference.read_bytes()).hexdigest())
+        (folder/'package.json').write_text(json.dumps(manifest))
+        return folder
+
+    def packaged(self, folder, *args):
+        env = dict(PATH=str(self.root/'no tools'), HOME=str(self.root), BIN=str(self.bin))
+        return subprocess.run([sys.executable, '-I', '-B', folder/'install.py', *args], env=env,
+                              cwd=self.root, capture_output=True, text=True, timeout=12)
+
+    def test_package_lifecycle_without_build_tools(self):
+        folder = self.package()
+        self.bin.mkdir()
+        state = self.bin/'state'
+        state.write_text('keep')
+        for _ in range(2):
+            result = self.packaged(folder, 'install', '--bin', self.bin)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(filecmp.cmp(self.bin/'swarmctl', self.reference, shallow=False))
+            self.assertFalse((self.bin/'swarmctl').samefile(folder/'bin/swarmctl'))
+            for alias in ALIASES:
+                self.assertEqual((self.bin/alias).readlink(), Path('swarmctl'))
+            self.assertNotEqual(self.packaged(folder, 'install', '--bin', self.bin).returncode, 0)
+            self.assertNotEqual(self.packaged(folder, 'uninstall').returncode, 0)
+            self.assertEqual(self.packaged(folder, 'uninstall', '--bin', self.bin).returncode, 0)
+            self.assertEqual(list(self.bin.iterdir()), [state])
+            self.assertEqual(state.read_text(), 'keep')
+
+    def test_package_uninstall_requires_one_unambiguous_directory(self):
+        folder = self.package()
+        for args in [('--b', self.bin), ('--bin', self.root/'other', '--bin', self.bin),
+                     ('--bin', self.bin, '--force'), ('--bin', '')]:
+            with self.subTest(args=args):
+                if not (self.bin/'swarmctl').exists():
+                    self.assertEqual(self.packaged(folder, 'install', '--bin', self.bin).returncode, 0)
+                result = self.packaged(folder, 'uninstall', *args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertTrue((self.bin/'swarmctl').is_file())
+
+    def test_package_rejects_wrong_platform_replaced_binary_and_occupied_name(self):
+        folder = self.package()
+        manifest = folder/'package.json'
+        original = manifest.read_bytes()
+        manifest.write_text(json.dumps(dict(json.loads(original), platform='other')))
+        result = self.packaged(folder, 'install', '--bin', self.bin)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('platform', result.stderr)
+        manifest.write_bytes(original)
+        binary = folder/'bin/swarmctl'
+        binary.write_bytes(b'changed')
+        self.assertNotEqual(self.packaged(folder, 'install', '--bin', self.bin).returncode, 0)
+        binary.unlink()
+        binary.symlink_to(self.reference)
+        self.assertNotEqual(self.packaged(folder, 'install', '--bin', self.bin).returncode, 0)
+        binary.unlink()
+        shutil.copy2(self.reference, binary)
+        self.bin.mkdir(exist_ok=True)
+        (self.bin/'swarm').symlink_to('missing')
+        self.assertNotEqual(self.packaged(folder, 'install', '--bin', self.bin).returncode, 0)
+        self.assertEqual(list(self.bin.iterdir()), [self.bin/'swarm'])
+        self.assertEqual((self.bin/'swarm').readlink(), Path('missing'))
 
     def test_dangling_alias_is_occupied(self):
         self.bin.mkdir()
