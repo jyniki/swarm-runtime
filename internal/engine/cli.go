@@ -220,15 +220,19 @@ func diagnosticCLI(ctx context.Context, op string) error {
 	return nil
 }
 func current(ctx context.Context, id string) (Run, error) {
+	r, _, err := readRunSnapshot(ctx, id)
+	return r, err
+}
+func readRunSnapshot(ctx context.Context, id string) (Run, []byte, error) {
 	var r Run
 	if !safeID.MatchString(id) {
-		return r, errors.New("invalid id")
+		return r, nil, errors.New("invalid id")
 	}
 	b, e := call(ctx, "runs/"+id, nil, "")
 	if e == nil {
 		e = json.Unmarshal(b, &r)
 	}
-	return r, e
+	return r, b, e
 }
 func sendCommand(ctx context.Context, id string, cmd Command, key string) ([]byte, error) {
 	r, e := current(ctx, id)
@@ -439,12 +443,14 @@ func RunCLI(ctx context.Context, args []string) error {
 			}
 			until := time.Now().Add(time.Duration(seconds) * time.Second)
 			for {
-				r, err := current(ctx, id)
+				r, snapshot, err := readRunSnapshot(ctx, id)
 				if err != nil {
 					return err
 				}
 				if one(r.State, "blocked", "paused", "ready", "cancelled", "choosing", "awaiting_review", "waiting") && !r.working() {
-					printJSON(r)
+					if _, err := os.Stdout.Write(snapshot); err != nil {
+						return err
+					}
 					if r.State == "blocked" || r.State == "cancelled" {
 						return errors.New(r.State + ": " + r.Reason)
 					}

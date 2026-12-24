@@ -2,6 +2,7 @@
 
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -569,6 +571,39 @@ def check_quickstart(exe, script):
         print('PASS: CLI quickstart, nested Git isolation, repeatable offline replay and altered evidence rejection')
 
 
+def check_wait_failures(exe, state, health):
+    requests = []
+
+    class Snapshot(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(health if self.path == '/v1/health' else snapshot).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.HTTPServer(('127.0.0.1', 0), Snapshot) as server:
+        env = fixture_env(state.parent, state, server.server_port)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for failure in ('classification_unverified', 'quota_exhausted', 'rate_limited', None):
+                requests.clear()
+                snapshot = dict(id='demo', event_cursor=17, state='cancelled', reason='cancelled')
+                if failure:
+                    snapshot.update(state='blocked', reason='plan failed', blocking_attempt='plan1', model_failure=failure)
+                result = subprocess.run([exe, 'wait', 'demo', '2'], env=env, capture_output=True, timeout=5)
+                assert result.returncode != 0 and snapshot['state'] + ':' in result.stderr.decode(), result.stderr
+                assert json.loads(result.stdout) == snapshot, failure
+                assert requests == ['/v1/health', '/v1/runs/demo'], requests
+        finally:
+            server.shutdown()
+            thread.join()
+    print('PASS: wait preserves blocked and cancelled snapshots from one read')
+
+
 def check_cli(exe):
     with demo(exe) as (state, _repo, run):
         req = demo_request("L2")
@@ -578,11 +613,13 @@ def check_cli(exe):
         def cli(*args):
             return json.loads(run(exe, *args).stdout)
 
+        check_wait_failures(exe, state, cli('health'))
         rid = cli("submit", file, "--key", "cli-demo")["id"]
         created = cli("receipt", "cli-demo")
         assert created["run_id"] == rid and created["turn_id"] == cli("turns", rid)["items"][0]["id"]
         wait = cli("wait", rid, "20")
         assert wait["state"] == "waiting", wait["state"]
+        assert wait == cli('inspect', rid) and wait['event_cursor'] > 0
         assert len(wait["attempts"]) == 2
         cli(
             "decide",
@@ -594,6 +631,7 @@ def check_cli(exe):
         )
         row = cli("wait", rid, "20")
         assert row["goal"]["verified"] and not row["goal"]["accepted"]
+        assert row == cli('inspect', rid) and row['event_cursor'] > wait['event_cursor']
         assert len(row["attempts"]) == 3 and row["state"] == "ready"
         assert (
             cli("submit", file, "--key", "cli-demo")["id"] == rid

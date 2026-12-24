@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **CLI 等待结果**：`swarmctl wait` 保留与 `inspect` 相同的事件游标和当前阻塞诊断。阻塞和取消仍返回非零退出码，客户端可直接读取标准输出中的快照。
+
 - **源码卸载**：`make install` 新增同目录 `.swarm-install.json`，名称已占用时拒绝安装。`make uninstall BIN=原目录` 仅移除本次安装且仍匹配的四个入口和记录，保留其他文件与实例数据。无记录的安装不自动接管。
 
 - **工作台阻塞诊断**：`inspect`、授权快照、Orca 和 T3 返回本次阻塞尝试的 `model_failure`。Multica 通过原生错误事件报告原因，不写成功评论。合成模型链在阻塞时输出 `BLOCKED` 并以非零码退出。见[错误码和复验](docs/model-chain.md#工作台阻塞诊断)。

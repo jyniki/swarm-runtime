@@ -49,7 +49,9 @@ python3 -B integrations/benchmark.py --replay-only
 
 ## 工作台阻塞诊断
 
-`swarmctl inspect RUN_ID` 和授权范围内的 Run 快照只在当前修订、当前执行代次的失败尝试与阻塞原因匹配时返回 `blocking_attempt`。同一任务已有更新的有效尝试时，不再引用旧失败。只有该尝试最后一条模型调用记录明确失败时才返回 `model_failure`。这些字段不创建尝试、不恢复任务，也不代表交付。
+`swarmctl wait RUN_ID` 在停止等待时向标准输出写入当次查询的完整快照，与 `swarmctl inspect RUN_ID` 使用同一格式。按 `event_cursor` 续读事件即可。`blocked` 和 `cancelled` 仍以非零码退出；超时仅结束等待，不取消任务，也不输出完成快照。
+
+CLI 和授权范围内的 Run 快照只在当前修订、当前执行代次的失败尝试与阻塞原因匹配时返回 `blocking_attempt`。同一任务已有更新的有效尝试时，不再引用旧失败。只有该尝试最后一条模型调用记录明确失败时才返回 `model_failure`。这些字段不创建尝试、不恢复任务，也不代表交付。
 
 | 原入口 | 在哪里核对 |
 |---|---|
