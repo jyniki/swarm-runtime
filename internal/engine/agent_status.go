@@ -65,6 +65,9 @@ func agentProbe(parent context.Context, name string, args ...string) string {
 	status := ""
 	for _, provider := range report.Providers {
 		if provider.ID == "deepseek" {
+			if provider.Status == "available" {
+				provider.Status = "configured"
+			}
 			if status != "" || !one(provider.Status, "configured", "not_configured") {
 				return "unknown"
 			}
