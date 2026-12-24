@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **派工前诊断**：两个平台归档新增独立 `gateway_check.py`。与正式放行共用双组 24 例分类检查，不需要源码、项目或真实模型账号。缺少 Magpie 或检查失败时输出 JSON 并以非零状态退出。
+- **派工前诊断**：安装后可直接运行 `swarmctl gateway-check`。命令内置平台归档的 `gateway_check.py`，使用 Python 3.11+ 和 Magpie 执行双组 24 例隔离回放。无需项目或模型账号。缺少工具或检查失败时输出 JSON 并以非零状态退出。结果只供诊断，不授权真实派工。
 
 - **平台包安装**：macOS arm64 和 Linux amd64 归档附带 `install.py`、`package.json` 和双语 `INSTALL.md`。安装、卸载及同版重装只需 Python 3.11+，与源码安装共用文件核验和防覆盖逻辑。
 

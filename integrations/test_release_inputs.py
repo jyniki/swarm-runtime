@@ -64,7 +64,8 @@ def check_archives(root):
 def main():
     if not __debug__:
         raise SystemExit('Do not disable checks')
-    required = ('deploy/swarm-node.py', 'cmd/swarmctl/main.go', 'pkg/protocol/protocol.go', 'integrations/multica/test_receipts.py')
+    required = ('deploy/swarm-node.py', 'cmd/swarmctl/main.go', 'pkg/protocol/protocol.go', 'integrations/multica/test_receipts.py',
+                'integrations/diagnostic.go', 'integrations/gateway_check.py')
     with tempfile.TemporaryDirectory(prefix='release-inputs-') as tmp:
         root = Path(tmp).resolve()
         outer = root/'outer'

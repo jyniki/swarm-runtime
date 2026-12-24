@@ -17,7 +17,7 @@
 
 ## 从平台包安装
 
-核对来源和归档摘要后，在解压出的 `swarm-runtime` 目录查看 `INSTALL.md`。无需编译，Python 3.11+ 可直接运行 `python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"`。`package.json` 记录目标平台和 `bin/swarmctl` 的 SHA-256，仅用于一致性检查。安装器不启动服务。模型派工前，在同一目录运行 `python3 -I -B gateway_check.py`。发布冒烟只验证缺少 Magpie 时能明确报告失败；真实网关的双组 24 例须另行检查。卸载前先停止相关服务，再在原包内以 `uninstall` 替代 `install` 子命令，明确传入相同的 `--bin`。仅解压试用的目录没有安装记录。
+核对来源和归档摘要后，在解压出的 `swarm-runtime` 目录查看 `INSTALL.md`。无需编译，Python 3.11+ 可直接运行 `python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"`。`package.json` 记录目标平台和 `bin/swarmctl` 的 SHA-256，仅用于一致性检查。安装器不启动服务。模型派工前，执行 `swarmctl gateway-check` 或在解压目录运行 `python3 -I -B gateway_check.py`。发布冒烟只验证缺少 Magpie 时能明确报告失败；真实网关的双组 24 例须另行检查。卸载前先停止相关服务，再在原包内以 `uninstall` 替代 `install` 子命令，明确传入相同的 `--bin`。仅解压试用的目录没有安装记录。
 
 原生复验会在不提供外部构建工具的环境下安装、卸载、同版重装，逐一检查四个命令及相邻文件，再用重装后的程序运行合成 CLI Demo。跨平台归档必须分别在对应主机原生复验。
 

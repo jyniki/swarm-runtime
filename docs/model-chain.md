@@ -20,6 +20,8 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 
 ## 单独检查 Magpie
 
+安装 `swarmctl` 后可直接运行 `swarmctl gateway-check`，包括通过 `go install` 安装的用户。无需初始化实例。命令从 PATH 选择 `python3` 和 `magpie`，在独立临时目录执行内置的同版脚本。总时限为 210 秒。`python_unavailable` 时检查 `python3 --version`；`invalid_report` 表示输出超限、报告结构或退出状态异常；`timeout` 和 `cancelled` 分别表示超时和取消。结果只说明独立回放的行为，不能证明当前服务进程身份，不能用于授权。
+
 平台包用户在解压出的 `swarm-runtime` 目录执行 `python3 -I -B gateway_check.py`。源码用户在仓库根目录执行下方命令。两种方式只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。
 
 ```sh

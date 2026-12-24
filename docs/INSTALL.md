@@ -19,9 +19,9 @@ Installation requires Python 3.11+, without Go or Make. The bundled `package.jso
 
 ## 模型任务前检查 / Before model tasks
 
-在解压目录运行。只需要 Python 3.11+ 和 PATH 中的 Magpie。使用临时配置和本地模拟上游，无需下载源码或登录模型账号。不会启动负载测试或创建 Run。
+安装后从任意目录执行 `swarmctl gateway-check`。也可以在解压目录直接运行下面的脚本。只需要 Python 3.11+ 和 PATH 中的 Magpie。使用临时配置和本地模拟上游，无需下载源码或登录模型账号。不会启动负载测试或创建 Run。
 
-From the extracted directory, use Python 3.11+ with Magpie on PATH. This uses temporary settings and synthetic loopback providers. No checkout, model account, load test or Run is involved.
+After installation run `swarmctl gateway-check` from any directory, or run the script below from the extracted directory. Use Python 3.11+ with Magpie on PATH. This uses temporary settings and synthetic loopback providers. No checkout, model account, load test or Run is involved.
 
 ```sh
 python3 -I -B gateway_check.py

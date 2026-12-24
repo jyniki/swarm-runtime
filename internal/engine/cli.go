@@ -32,7 +32,7 @@ const usage = `Swarm Runtime
   swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
-  swarmctl doctor | route-check | nodes | serve | health | version
+  swarmctl doctor | route-check | gateway-check | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
@@ -287,6 +287,9 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	if op == "mcp" {
 		return mcp(ctx)
+	}
+	if op == "gateway-check" {
+		return gatewayCheckCLI(ctx, args)
 	}
 	if one(op, "doctor", "route-check") {
 		return diagnosticCLI(ctx, op)

@@ -116,7 +116,7 @@ def installed_commands(root, package, version, env):
     return destination
 
 
-def check_packaged_diagnostic(root, package):
+def check_packaged_diagnostic(root, package, installed):
     probe = subprocess.run([sys.executable, '-I', '-B', package/'gateway_check.py'], cwd=root,
                            env={'PATH': str(root/'no-build-tools')}, capture_output=True, timeout=15)
     if probe.returncode != 1 or probe.stderr:
@@ -125,7 +125,14 @@ def check_packaged_diagnostic(root, package):
     if (report['passed'] is not False or report['offline_routing'] != [] or
             report['failures'] != ['probe_unavailable'] or report['error'] != 'FileNotFoundError'):
         raise ValueError('Packaged diagnostic did not identify missing Magpie')
-    print('PASS: standalone gateway diagnostic detects missing Magpie (no model verification)')
+    tools = root/'diagnostic-tools'
+    tools.mkdir()
+    (tools/'python3').symlink_to(sys.executable)
+    result = subprocess.run([installed/'swarmctl', 'gateway-check'], cwd=root,
+                            env={'PATH': str(tools), 'HOME': str(root)}, capture_output=True, timeout=15)
+    if result.returncode != 1 or json.loads(result.stdout) != report:
+        raise ValueError('Installed gateway-check differs from the packaged diagnostic')
+    print('PASS: installed and standalone gateway diagnostics detect missing Magpie (no model verification)')
 
 
 def smoke(root, host, version):
@@ -145,8 +152,8 @@ def smoke(root, host, version):
                    cwd=root, env=env, check=True)
     subprocess.run([sys.executable, '-B', src/'integrations/test_contract.py', bin_dir/'swarmctl'],
                    cwd=root, env=env, check=True)
-    check_packaged_diagnostic(root, bin_dir.parent)
     installed = installed_commands(root, bin_dir.parent, version, env)
+    check_packaged_diagnostic(root, bin_dir.parent, installed)
     trial = root/'quickstart'
     summary = json.loads(run(sys.executable, '-B', adapter_dir/'quickstart.py',
                              '--bin', installed/'swarmctl', '--output', trial))
