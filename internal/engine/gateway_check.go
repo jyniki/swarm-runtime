@@ -125,12 +125,21 @@ func parseGatewayReport(raw []byte, exit int) *gatewayReport {
 }
 
 func gatewayCheckCLI(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: swarmctl gateway-check")
+	configured := len(args) == 1 && args[0] == "--configured"
+	if len(args) != 0 && !configured {
+		return errors.New("usage: swarmctl gateway-check [--configured]")
 	}
 	fail := func(reason string) error {
 		printJSON(object{"models": "synthetic", "passed": false, "failures": []string{reason}, "offline_routing": []gatewaySample{}})
 		return fmt.Errorf("gateway-check: %s", reason)
+	}
+	var before gatewayIdentity
+	if configured {
+		var reason string
+		before, reason = configuredGateway(ctx)
+		if reason != "" {
+			return fail(reason)
+		}
 	}
 	root, err := os.MkdirTemp("", "swarm-gateway-")
 	if err != nil {
@@ -164,6 +173,12 @@ exec(compile(sys.stdin.buffer.read(), 'gateway_check.py', 'exec'))`)
 	report := parseGatewayReport(out.Bytes(), exit)
 	if out.overflow || report == nil || err != nil && exit == 0 {
 		return fail("invalid_report")
+	}
+	if configured {
+		after, reason := configuredGateway(ctx)
+		if reason != "" || after != before || !before.matches(report) {
+			return fail("gateway_changed")
+		}
 	}
 	printJSON(report)
 	if exit != 0 {

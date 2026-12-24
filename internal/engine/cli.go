@@ -32,7 +32,7 @@ const usage = `Swarm Runtime
   swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
-  swarmctl doctor | route-check | gateway-check | nodes | serve | health | version
+  swarmctl doctor | route-check | gateway-check [--configured] | nodes | serve | health | version
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]

@@ -22,6 +22,10 @@ HTTP 200 只表示已收到响应头。总控的 Responses 流须有 `response.c
 
 安装 `swarmctl` 后可直接运行 `swarmctl gateway-check`，包括通过 `go install` 安装的用户。无需初始化实例。命令从 PATH 选择 `python3` 和 `magpie`，在独立临时目录执行内置的同版脚本。总时限为 210 秒。`python_unavailable` 时检查 `python3 --version`；`invalid_report` 表示输出超限、报告结构或退出状态异常；`timeout` 和 `cancelled` 分别表示超时和取消。结果只说明独立回放的行为，不能证明当前服务进程身份，不能用于授权。
 
+已有实例时，用 `swarmctl gateway-check --configured` 验证回放前后环境一致。每次核对另设 10 秒时限：读取实例、双组路由指纹、PATH 中 Magpie CLI 的 SHA-256 和 `magpie status --json` 返回的运行标志、进程号、启动时间、版本、角色、监听地址。状态命令退出 0 仍须确认 `running=true`。配置网关只用于读取目录和状态，24 例生成请求仅发往独立模拟环境。
+
+`configuration_unavailable`：先核对 `SWARM_HOME` 和实例格式。`routing_unavailable`：先运行 `swarmctl route-check`。`gateway_identity_unavailable`：核对本机工具和服务状态、地址、版本。`gateway_changed`：前后检查不一致、后置检查失败或回放版本不符，本次结果已丢弃。此检查比较两次快照，不证明运行进程与 CLI 的二进制相同，也不能检测两次快照之间已还原的改动。不会缓存授权或替代每次推理的回执。
+
 平台包用户在解压出的 `swarm-runtime` 目录执行 `python3 -I -B gateway_check.py`。源码用户在仓库根目录执行下方命令。两种方式只需要 Python 3.11+ 和 PATH 里的 Magpie。脚本用临时 HOME 启动隔离的 Magpie，分类和生成均指向回环模拟上游。无需 Go、Codex、Jcode、真实模型额度、项目或 SSH。
 
 ```sh
