@@ -4,6 +4,8 @@
 
 只需本机原生 `make release-check` 的结果目录、同一干净提交和已安装的 Codex、Jcode、Magpie。`REPORT` 指向仓库外的验收目录，`$REPORT/gateway` 必须未使用。此命令不需要 SSH、远端节点或真实上游账号，拒绝 `--execute`、`--host` 和 `--node-version`。
 
+`CANDIDATE` 必须是完整的构建目录，报告放在目录外。启动前核对干净 Git 快照、原生冒烟平台、两个程序、两份 SBOM、三个归档、`local-check.json` 和 `SHA256SUMS`。文件缺失、多出、用软链代替或摘要不符时，在启动网关前停止。`summary.json` 中的 `candidate.inputs_sha256` 和 `candidate.checksums_sha256` 分别标识源码输入和本批清单；后续复核时任一变化都不能放行。这里核对本地一致性，外部下载仍须先[独立核验来源和成品](release.md#复验同一批成品)。
+
 ```sh
 python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"
 ```

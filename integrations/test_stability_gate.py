@@ -22,6 +22,20 @@ from stability_gate import evaluate
 
 
 class GateTests(unittest.TestCase):
+    def candidate_dir(self, root):
+        release = Path(root) / 'release'
+        release.mkdir()
+        return str(release)
+
+    def test_report_cannot_modify_candidate(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / 'report'
+            argv = ['gate', '--series', 'gateway', '--candidate', root, '--output', str(out)]
+            with patch.object(sys, 'argv', argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                gate.main()
+            self.assertEqual(exc.exception.code, 2)
+            self.assertFalse(out.exists())
+
     def limits(self):
         return [dict(fault=code, models='synthetic', gateway='m', run=code, state='blocked',
                      verified=False, delivered=False, attempts=[['plan', 'failed']], injected=[code],
@@ -47,7 +61,7 @@ class GateTests(unittest.TestCase):
                 else:
                     rows.reverse()
                 out = Path(folder)/'report'
-                argv = ['gate', '--series', 'hybrid-once', '--candidate', folder, '--output', str(out),
+                argv = ['gate', '--series', 'hybrid-once', '--candidate', self.candidate_dir(folder), '--output', str(out),
                         '--execute', '--host', 'fixture.invalid', '--node-version', 'v26.15.0']
                 pin = dict(head='a'*40, linux='l', mac='m', host='darwin-arm64')
                 with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
@@ -89,7 +103,8 @@ class GateTests(unittest.TestCase):
     def test_standalone_gateway_never_starts_remote_or_billed_series(self):
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / 'report'
-            argv = ['gate', '--series', 'gateway', '--candidate', root, '--output', str(out)]
+            release = self.candidate_dir(root)
+            argv = ['gate', '--series', 'gateway', '--candidate', release, '--output', str(out)]
             pin = dict(head='a'*40, linux='l', mac='m', host='linux-amd64')
             with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                  patch.object(gate, 'local_tools', return_value={'magpie': 'm'}), \
@@ -100,7 +115,7 @@ class GateTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     gate.main()
                 remote.assert_not_called()
-                control.assert_called_once_with(Path(root).resolve()/'swarmctl-linux-amd64')
+                control.assert_called_once_with(Path(release).resolve()/'swarmctl-linux-amd64')
             summary = json.loads((out/'summary.json').read_text())
             self.assertTrue(summary['passed'] and summary['gateway']['passed'])
             self.assertNotIn('active', summary)
@@ -181,7 +196,7 @@ esac
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root/'report'
-                argv = ['gate','--candidate',tmp,'--output',str(out),'--execute','--host','demo',
+                argv = ['gate','--candidate',self.candidate_dir(tmp),'--output',str(out),'--execute','--host','demo',
                         '--node-version','v26.15.0','--series',{'changed':'offline', 'dirty-peer':'hybrid'}.get(mode,mode)]
                 if mode == 'hybrid-once':
                     (root/'Package.swift').touch()
@@ -310,7 +325,7 @@ esac
         for series in ('hybrid', 'offline', 'hybrid-once', 'offline-once', 'restart-once'):
             with self.subTest(series=series), tempfile.TemporaryDirectory() as root:
                 out = Path(root) / 'report'
-                argv = ['gate', '--execute', '--series', series, '--candidate', root, '--output', str(out),
+                argv = ['gate', '--execute', '--series', series, '--candidate', self.candidate_dir(root), '--output', str(out),
                         '--host', 'example.invalid', '--node-version', 'v26.15.0']
                 if series == 'hybrid-once':
                     (Path(root) / 'Package.swift').touch()

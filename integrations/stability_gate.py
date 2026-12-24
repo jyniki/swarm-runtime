@@ -7,9 +7,12 @@ import multiprocessing
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 
 from interval_demo import verify_routes
+from release_check import digest, snapshot
+from release_verify import check_files
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
 
@@ -18,24 +21,18 @@ WINDOWS = {"gateway": (), "hybrid": (0,) * 10, "offline": (120,) * 3 + (300,) * 
            "hybrid-once": (0,), "offline-once": (54,), "restart-once": (54,)}
 
 
-def digest(file):
-    return hashlib.sha256(file.read_bytes()).hexdigest()
-
-
 def frozen(release):
-    info = json.loads((release / 'local-check.json').read_text())
-    revision = info['head']
-    if (info['preflight_only'] is not False or info['host'] not in ('darwin-arm64', 'linux-amd64')
-            or not re.fullmatch('[0-9a-f]{40}', revision)):
-        raise ValueError('requires a pinned release-check candidate')
-    for name in ['swarmctl-darwin-arm64', 'swarmctl-linux-amd64']:
-        if digest(release / name) != info['sha256'][name]:
-            raise ValueError('candidate binary changed')
-    def git(*args):
-        return subprocess.check_output(['git', '-C', ROOT.parent, *args], text=True).strip()
-    if git('rev-parse', 'HEAD') != revision or git('status', '--porcelain', '--untracked-files=all'):
+    sums = release / 'SHA256SUMS'
+    if sums.is_symlink() or not sums.is_file():
+        raise ValueError('requires a complete release-check directory with SHA256SUMS')
+    manifest = digest(sums)
+    with tempfile.TemporaryDirectory() as tmp:
+        source = snapshot(Path(tmp) / 'src', ROOT.parent)
+    if source['preflight_only'] or not re.fullmatch('[0-9a-f]{40}', source['head']):
         raise ValueError('use a clean checkout at the release revision')
-    return dict(head=revision, host=info['host'], mac=info['sha256']['swarmctl-darwin-arm64'],
+    info = check_files(release, source, manifest)
+    return dict(head=info['head'], host=info['host'], inputs_sha256=source['inputs_sha256'],
+                checksums_sha256=manifest, mac=info['sha256']['swarmctl-darwin-arm64'],
                 linux=info['sha256']['swarmctl-linux-amd64'],
                 scripts={p.name: digest(p) for p in sorted(ROOT.glob('*.py'))})
 
@@ -297,6 +294,8 @@ def main():
         p.error('use --offline-seconds with offline-once or restart-once (restart: 54 or 120)')
     out = args.output.resolve()
     release = args.candidate.resolve(strict=True)
+    if out.is_relative_to(release):
+        p.error('keep the report outside the release directory')
     pin = frozen(release)
     hybrid = args.series in ('hybrid', 'hybrid-once')
     if hybrid and pin['host'] != 'darwin-arm64':
