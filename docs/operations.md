@@ -38,6 +38,8 @@ swarmctl studio restore INSTANCE BINDING
 
 `status`、`stop` 和 `restore` 都先检查本机绑定、Git 来源和基线。`status` 通过私有控制套接字查询：运行时返回 `running` 和 `boot_id`；绑定有效但套接字不存在或拒绝连接时返回 `{"status":"offline"}` 并以非零码退出。这只说明本机控制通道离线，不保证端口可用。其他校验失败不能当作离线。`stop` 返回 `busy` 时也以非零码退出。
 
+`swarmctl studio providers INSTANCE BINDING` 在恢复前核对本机实例、项目和程序绑定。仅已配置模型地址的控制实例可查询，返回实例标识、绑定与三个服务地址，不需要密钥，服务停止时也可使用。查询不调用模型或启动服务。
+
 `restore` 只恢复原实例，沿用原项目、状态库和授权，成功后会生成新的 `boot_id`，但实例、地址和绑定保持不变。旧 `boot_id` 的停止请求会被拒绝。不要重新执行 `setup`，也不要同时启动两套协调器处理同一状态库。若服务被强制终止，先用 `restore`，再从 Studio 重连；普通 `swarmctl serve` 不提供这个控制通道，不能替代 `studio restore`。关窗与关机后续跑是两个不同场景；该命令不安装系统启动项。
 
 ## 连接排查

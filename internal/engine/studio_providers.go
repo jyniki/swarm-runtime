@@ -50,12 +50,14 @@ func (p studioProviderFlags) resolve(root string) (adapter.Endpoints, error) {
 			return empty, errors.New("providers file must contain only controller, worker and classifier URLs")
 		}
 	}
-	for _, url := range []string{endpoints.Controller, endpoints.Worker, endpoints.Classifier} {
-		if routing.ValidateEndpoint(url) != nil {
-			return empty, errors.New("all three providers require an HTTPS or loopback HTTP /v1 URL without credentials")
-		}
+	if !validStudioProviders(endpoints) {
+		return empty, errors.New("all three providers require an HTTPS or loopback HTTP /v1 URL without credentials")
 	}
 	return endpoints, nil
+}
+
+func validStudioProviders(endpoints adapter.Endpoints) bool {
+	return routing.ValidateEndpoint(endpoints.Controller) == nil && routing.ValidateEndpoint(endpoints.Worker) == nil && routing.ValidateEndpoint(endpoints.Classifier) == nil
 }
 
 func readStudioProviders(path, root string) ([]byte, error) {

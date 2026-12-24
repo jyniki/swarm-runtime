@@ -29,7 +29,7 @@ const usage = `Swarm Runtime
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL] [--confirm FINGERPRINT]
-  swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
+  swarmctl studio restore|status|providers INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
@@ -273,7 +273,7 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "studio" && len(args) > 0 && args[0] == "setup" {
 		return studioSetup(ctx, args[1:])
 	}
-	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status") {
+	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status", "providers") {
 		return studioServiceCLI(ctx, args)
 	}
 	if one(op, "studio", "multica", "orca") {

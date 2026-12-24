@@ -53,7 +53,9 @@ def verify_setup(exe):
         commit()
         run(*setup, '--confirm', view['fingerprint'], ok=False)
         assert not state.parent.exists() and not (root/'other').exists()
-        for args, write in [(setup, False), (control, True)]:
+        endpoints = {role: 'https://gateway.example/v1' for role in ('controller', 'worker', 'classifier')}
+        flags = [part for name, url in endpoints.items() for part in ('--'+name+'-url', url)]
+        for args, write in [(setup, False), (control + flags, True)]:
             target = state.parent / ('control' if write else 'reader')
             session = dict(env, SWARM_HOME=str(target))
             plan = json.loads(run(*args, environment=session))
@@ -92,8 +94,16 @@ def verify_setup(exe):
                     restore = [exe, 'studio', 'restore', data['instance'], binding]
                     stop = [exe, 'studio', 'stop', data['instance'], binding]
                     status = [exe, 'studio', 'status', data['instance'], binding]
+                    providers = [exe, 'studio', 'providers', data['instance'], binding]
+                    if write:
+                        expected = dict(instance=data['instance'], binding=binding, providers=endpoints)
+                        assert json.loads(run(*providers, environment=session)) == expected
+                    else:
+                        assert not run(*providers, ok=False, environment=session)
+                    assert not run(*providers[:-1], '0'*64, ok=False, environment=session)
                     assert json.loads(run(*status, environment=session)) == dict(status='running',boot_id=reply['boot_id'])
                     run('git', 'remote', 'add', 'origin', 'https://example.invalid/drift.git')
+                    assert not run(*providers, ok=False, environment=session)
                     assert not run(*status, ok=False, environment=session)
                     run(*stop, reply['boot_id'], ok=False, environment=session)
                     run('git', 'remote', 'remove', 'origin')
@@ -110,7 +120,10 @@ def verify_setup(exe):
             run(exe, 'coordinator', 'status', environment=session)
             cfg = target/'config.json'
             original = cfg.read_bytes()
+            if write:
+                assert json.loads(run(*providers, environment=session)) == expected
             cfg.write_bytes(original + b' ')
+            assert not run(*providers, ok=False, environment=session)
             run(*restore, ok=False, environment=session)
             cfg.write_bytes(original)
             with socket.socket() as occupied:

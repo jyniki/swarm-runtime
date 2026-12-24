@@ -22,7 +22,7 @@ Studio 新建本机项目时，可从本机候选选择、手填地址，或把�
 | Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | `gpt-6.3-astra` |
 | Jcode 并行任务 | `SWARM_WORKER_KEY` | `/chat/completions` | `deepseek-flash` |
 
-在运行 Runtime 的进程环境中提供三把密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
+若同一网关支持表内全部模型和接口，三个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。命令行仍需明确提供三个环境变量，不会自动借用其他用途的密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
 
 ## 预检诊断与冷启动复验
 

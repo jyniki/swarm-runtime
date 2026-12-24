@@ -62,10 +62,10 @@ func studioBinding(c Config) (string, string, error) {
 }
 
 func studioServiceCLI(ctx context.Context, args []string) error {
-	withoutBoot := len(args) == 3 && one(args[0], "restore", "status")
+	withoutBoot := len(args) == 3 && one(args[0], "restore", "status", "providers")
 	stop := len(args) == 4 && args[0] == "stop" && validInstance(args[3])
 	if !(withoutBoot || stop) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
-		return errors.New("expected restore|status INSTANCE BINDING or stop INSTANCE BINDING BOOT_ID")
+		return errors.New("expected restore|status|providers INSTANCE BINDING or stop INSTANCE BINDING BOOT_ID")
 	}
 	c, err := config()
 	if err != nil {
@@ -79,6 +79,12 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 	defer cancel()
 	if !c.Grants[0].valid(check, c) {
 		return errors.New("Studio project identity changed")
+	}
+	if args[0] == "providers" {
+		if !c.Grants[0].Control || !validStudioProviders(c.Providers) {
+			return errors.New("no configured Studio providers")
+		}
+		return json.NewEncoder(os.Stdout).Encode(object{"instance": c.Instance, "binding": binding, "providers": c.Providers})
 	}
 	if stop || args[0] == "status" {
 		s := studioService{Instance: c.Instance, Binding: binding}
