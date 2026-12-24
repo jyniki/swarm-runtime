@@ -89,10 +89,10 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 | Agent | Runtime group | Example model |
 | --- | --- | --- |
-| Codex controller | `group/swarm-controller` | `openai/gpt-6.3-astra` |
-| Jcode workers | `group/swarm-worker` | `deepseek/deepseek-flash` |
+| Codex controller | `group/swarm-controller` | Explicit model selected per instance |
+| Jcode workers | `group/swarm-worker` | Explicit model selected per instance |
 
-This example uses `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
+The instance explicitly selects controller, worker and classifier models. This example uses `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
 After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace all three URLs and model names. `native/2` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker and classifier use Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
@@ -102,9 +102,9 @@ After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and reta
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "classifier": "https://classifier.example/v1",
-    "controller_model": "openai/gpt-6.3-astra",
-    "worker_model": "deepseek/deepseek-flash",
-    "classifier_model": "jevgo/jev-latest"
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model",
+    "classifier_model": "your-provider/your-classifier-model"
   }
 }
 ```

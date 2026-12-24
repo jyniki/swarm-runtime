@@ -1,5 +1,11 @@
 # Swarm Runtime 4.0.0-alpha.1 · 当前发布记录
 
+## 最新未发布的本机候选
+
+Runtime `fa4254275183e795ed957b2ab9efdc2bec0945c7` 与 Studio `4b9fd53c8b2987fd8ab9dd3c8ad8295145a79ee7` 已独立构建，Runtime `make release-check`、Studio `make verify`、`make package`、配对身份和合成集成通过。Runtime GitHub CI 的 Ubuntu、macOS、漏洞和秘密模式检查通过。Runtime PR #17 仍为 OPEN；以下本机 ad hoc 包不是 GitHub Release、没有公证：ZIP SHA-256 `dc75a02ce422cd5b4086eb64150aaa7f971fdd8dd3b7c477155975230b3058f6`。
+
+本机目录回环验收覆盖 401、403、429、目录不支持、损坏/超大结果、重定向、超时、不同密钥、绑定/启动/授权漂移及零派工。257 条 SSE 重连未新增 Run 或 Attempt。只验证合成目录服务和真实 Runtime/Studio 进程，不宣称真实服务商支持目录、真实模型推理或真实模型交付。配对身份详见 Studio 构建记录与 `pair.json`；Linux amd64 仍仅交叉编译。
+
 当前协议是 `swarm/4`。Runtime 与 Studio 独立构建、独立发版；当前实现只支持全新空目录安装和同版恢复。协议、配置、状态库、授权、证据或模型绑定不匹配时直接拒绝业务访问和派工，不迁移、不覆盖、不隐式降级。
 
 ## 本机配对候选

@@ -121,9 +121,9 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "classifier": "https://classifier.example/v1",
-    "controller_model": "openai/gpt-6.3-astra",
-    "worker_model": "deepseek/deepseek-flash",
-    "classifier_model": "jevgo/jev-latest"
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model",
+    "classifier_model": "your-provider/your-classifier-model"
   }
 }
 ```

@@ -36,9 +36,9 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
     "policy_version": "native/2",
     "controller_group": "group/swarm-controller",
     "worker_group": "group/swarm-worker",
-    "controller_model": "openai/gpt-6.3-astra",
-    "worker_model": "deepseek/deepseek-flash",
-    "classifier": "jevgo/jev-latest",
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model",
+    "classifier": "your-provider/your-classifier-model",
     "effort": "auto",
     "routing": "order",
     "stays": "turn"
@@ -72,9 +72,9 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 以下为一份配置示例，模型名由实例指定：
 
 ```text
-Codex → group/swarm-controller → openai/gpt-6.3-astra
-Jcode → group/swarm-worker    → deepseek/deepseek-flash
-两组：classifier=jevgo/jev-latest, effort=auto, stays=turn
+Codex → group/swarm-controller → instance-selected controller model
+Jcode → group/swarm-worker    → instance-selected worker model
+Classifier → instance-selected classifier model; effort=auto, stays=turn
 ```
 
 分类器 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。

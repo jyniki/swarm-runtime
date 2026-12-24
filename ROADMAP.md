@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-22（上海）｜Runtime 4.0.0-alpha.1 产品化阶段｜[当前发布记录](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
+2026-12-25（上海）｜Runtime 4.0.0-alpha.1 产品化与开源候选｜[当前正式发布记录](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。`swarm/4` 正在独立验收，历史证据不计入放行。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
@@ -8,9 +8,9 @@
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/4`、[持久对话、原回执、受限侧问及审查](docs/turns.md)、新实例、项目授权、Goal 单活、请求预算、重规划、审批、证据与同版恢复已接入 Go Engine。本机已验证 Studio 本机服务绑定、空闲停止和同版恢复。真实模型、托管 CI 和 Linux 记录须按[对应批次](docs/release-4.md)核对。|正式公证、正式宿主窗口、未观测的供应商生效档位和维护者 PR 审阅。|
-|工作台|真实模型通过 Studio 桥、T3 临时 ACP、Multica 隔离服务；Orca MCP 用模拟身份复测通过。|Orca 真实宿主聊天身份和各端正式发布仍需独立原生窗口/宿主放行。|
-|Studio|同级 `swarm-studio` 独立 Git、SwiftUI、macOS 打包脚本与恢复测试。|正式分发、公证和中文输入/VoiceOver/减少动效的前台全量回归；V2 HTML 仅供设计追溯。|
+|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、本机受授权模型目录检查已实现。最新候选 `fa42542` 的 macOS `make release-check` 与本机全量验收通过；Linux 仅交叉编译。|最新真实模型自主交付、最新 `rt_dev` 原生构建/验收和正式合并发布。|
+|工作台|Studio 模型目录功能用受信任 Runtime、loopback Provider 与合成密钥实连；Orca、T3、Multica 的既有样本与本机已推理服务分别判定。|本轮目录功能的 Orca/T3/Multica 原生操作；Orca 正式宿主身份仍须独立验收。|
+|Studio|最新配对候选 `4b9fd53` 与 Runtime `fa42542`，`make verify`、`make package`、配对身份和目录实连通过；257 条 SSE 重连零新 Run/Attempt。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
 |容量与节点|Git 候选传递、只读节点和回执核销有本地测试；本机 LayerFS 投影与共享专项通过；`rt_dev` 历史 `052ebfe` 批次通过混合 CLI 10/10 和断线 120/300 秒各 3/3，后续构建另验。|并发容量、远端常驻和接管仍需独立专项；关机续跑不由本批断线门禁替代。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
@@ -38,10 +38,10 @@
 
 |职责|原生路由组|生成模型示例|
 |---|---|---|
-|Codex 总控：规划、决策、验收|`group/swarm-controller`|`openai/gpt-6.3-astra`|
-|Jcode 并行：开发、测试、修复|`group/swarm-worker`|`deepseek/deepseek-flash`|
+|Codex 总控：规划、决策、验收|`group/swarm-controller`|每实例显式选择|
+|Jcode 并行：开发、测试、修复|`group/swarm-worker`|每实例显式选择|
 
-示例配置使用 `classifier=jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。三个模型由实例显式指定，Run 执行期间保持不变。分类器 只按当前轮任务判断强度。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。目标模型不可用时明确阻塞。请求档位、分类器 建议、原生路由发送、可核实的生效档位和实际服务模型分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
+模型供应商与模型 ID 由用户按实例显式选择；总控、Worker、分类三个绑定组成 `native/2` 策略，Run 执行期间固定。分类服务只判断当前轮推理强度，不生成代码。模型目录检查只验证服务列出情况，不能替代真实推理。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、分类建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 

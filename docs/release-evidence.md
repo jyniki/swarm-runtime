@@ -10,15 +10,16 @@
 | Native route | `integrations/test_native_routes.py`：端点配置、密钥隔离和 fail-closed 路由通过 |
 | Model chain | 合成服务覆盖正常链、自动返工、分类失败、Controller/Worker 中断、额度耗尽和限流停止 |
 | Public contract | `integrations/test_public_schema.py`：`swarm/4` 六类公开 envelope、诊断顺序和脱敏字段通过 |
-| Studio provider setup | 本机 Codex、Pi、DSH、Jcode 配置发现、三端点手动输入和项目外 JSON 导入通过 |
+| Studio provider setup | 本机 Codex、Pi、DSH、Jcode 配置发现、三端点手动输入和项目外六字段 JSON 导入通过 |
+| Model catalog | 当前配对 Runtime 经授权查询回环服务；旧启动标识、只读和 Git 基线漂移拒绝；不发起任务 |
 
 以上结果使用自建 Demo、回环服务或离线夹具，不代表真实模型账号、真实额度、远端节点或正式签名已经放行。
 
-## 当前 native 绑定
+## 当前路由职责
 
-- Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`
-- Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`
-- Classifier → `jev-latest`
+- Codex → `group/swarm-controller` → 每实例显式选择的总控模型
+- Jcode → `group/swarm-worker` → 每实例显式选择的 Worker 模型
+- Classifier → 每实例显式选择的分类模型
 - 两个生成组使用 `effort=auto`、`stays=turn`
 
 请求档位、分类建议、实际发送档位、服务模型和供应商生效档位分别记录；缺失证据保持 `unknown`，不从配置推断。
