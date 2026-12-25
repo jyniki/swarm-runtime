@@ -1,37 +1,38 @@
-# Runtime 4.0.0-alpha.2 · 前批本地开发验收（不计入 alpha.3）
+# Runtime 4.0.0-alpha.3 · 开发候选验收
 
-本批使用自建 Git Demo、固定动作和回环模型服务，没有验证真实供应商。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
+完整交付使用自建 Git Demo 和回环模型。真实服务只验证了 Worker 的一次生成。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
 ## 验收对象
 
 | 对象 | 标识 | 本批验证范围 |
 | --- | --- | --- |
-| Runtime | [`a5fbabb5c4ba0ff558e17a2bba15780661eb31c7`](https://github.com/jyniki/swarm-runtime/commit/a5fbabb5c4ba0ff558e17a2bba15780661eb31c7) | [双平台 CI](https://github.com/jyniki/swarm-runtime/actions/runs/51789612925)、[安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51789612942)、两台主机各自执行 `make release-check` |
-| Studio | `0.10.0-alpha.22` Build 24 · `2b889ac0166dbf3a90128e4f7daad66f5831d068` | macOS arm64 本机开发签名、配对、隔离安装与重装、回环交付、SSH 恢复 |
+| Runtime | [`602b9f578c7b4678874a8e2507cfec32b6e89f3d`](https://github.com/jyniki/swarm-runtime/commit/602b9f578c7b4678874a8e2507cfec32b6e89f3d) | [双平台 CI](https://github.com/jyniki/swarm-runtime/actions/runs/51808589137)、[安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51808589144)、两台主机各自执行 `make release-check` |
+| Studio | `0.10.0-alpha.25` Build 27 · `b7a625ea9681d665cae834b681f5ac1bae67373f` | macOS arm64 本机开发签名、配对、隔离安装与重装、回环交付、SSH 恢复 |
 
 只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。
 
-- macOS arm64 和 Linux amd64 使用 Go 1.27.5，源码输入摘要 `aa3c0166c4e64fe3ea17b2cf65c8a9a888850d04ed42fa2e3e0cd60c3191ecdf`。两个程序、两个归档、两个 SBOM 和 Demo 共七项成品摘要一致。Linux 端直接从 Git 检出。两端的宿主记录各不相同，详见[远端验收](remote-acceptance.md)。
-- 本批 macOS 构建的 `SHA256SUMS` 文件摘要为 `2ba7cf87426c581234aa3579d12ad4e07cacacc4ff9b88d4f4968fe820776b57`；配对 ZIP 的 SHA-256 为 `47d6bf8da51cb58c005e6595864afbe8120b5d40befe4c8a09e5fe00ae0cedb7`。没有正式 Developer ID 签名、公证或 GitHub Release。
+- macOS arm64 和 Linux amd64 使用 Go 1.27.5，源码输入摘要 `a88f1e0d6c74a9714340875947cf334df06f5a36419206e4c00ddda7fa171a09`。两个程序、两个归档、两个 SBOM 和 Demo 共七项成品摘要一致。Linux 端直接从 Git 检出。两端的宿主记录各不相同，详见[远端验收](remote-acceptance.md)。
+- 本批 macOS 构建的 `SHA256SUMS` 文件摘要为 `df41ceb947fde4378f01b49aea04ef306c25eb60d467fa543047341d27d7b315`；配对 ZIP 的 SHA-256 为 `e7ed2596fdb9fb6aa7d1c0fa11429a4db4b3b57a91ac517d5d7fb66f29518eaa`。没有正式 Developer ID 签名、公证或 GitHub Release。
 - [网关验收](stability-gate.md)正常对照、13 项回放、5 项故障和 2 项 429 对照通过。规划发送 `medium`，两名 Worker 各两次发送 `high`，评审发送 `high`。这是一次合成任务的发送记录，不是固定档位，也不能证明供应商实际生效档位。
 - Studio 的 257 条事件重连没有新增 Run 或尝试。用 `Packaging/managed_live.py --synthetic` 驱动内置程序，两个 Worker 时间重叠，补丁在独立副本通过 Go 测试。移动应用并恢复原实例后，尝试 ID 与交付哈希一致，新增派工与请求均为 0。该项未操作前台窗口。
-- [GitHub 发行预演](https://github.com/jyniki/swarm-runtime/actions/runs/51791200712)在同一提交成功：Ubuntu 构建并测试 Linux 包，Apple Silicon 下载原始制品、复现两份程序、核验两份 SBOM 和 macOS 原生包。事件为 `workflow_dispatch`，发布作业跳过。该预演有独立的制品标识，不复用本机校验清单。
-- 匿名检出公开 PR 分支，使用临时 HOME、空 Go 模块和构建缓存，经单次网络代理下载并验证依赖。成功样本从检出到 Demo 三项检查通过用时 156.2 秒；另验 `go install ./cmd/swarmctl` 和工作树干净。首次直连 TLS 失败，另一次下载超过 180 秒中止。这是维护者复验，不是外部贡献者证据或安装耗时承诺。
+- Studio Swift 核心和配套程序直连 `https://api.deepseek.com/v1`，查询到两个模型。对 `deepseek/deepseek-flash` 发起一次独立生成，固定请求上限为 64 token，结果为 `generated`。未创建实例；缺少总控时仍拒绝建项。该结果不能证明双端任务或原生窗口操作。
+- Studio 的 99 项 Swift 测试通过。实例、版本、协议、绑定和策略共七种异常场景只访问 `/v1/health`。同协议但发行版本不同的服务也没有业务读取、订阅或派工。
+- 评审拒绝专项独立完成 1 次返工，复用 1 项成果，总计 3 次 Worker 执行、2 次集成，不计入下方正常样本。
 - 配对验收中，四次 Worker 请求均为目标 `medium`、发送 `high`、回环服务声明 `low`。两次总控生成没有服务声明，明确记录 `unknown`。重启后按次核对记录。详见[服务声明边界](model-chain.md#服务报告的生效档位)。
 
 ## 能力与复验方式
 
 | 范围 | 已核对的行为 | 复验 |
 | --- | --- | --- |
-| 安装与恢复 | 拒绝旧证据头，原状态库内容不变；同版重启、回执去重、Git 交付 | `make acceptance` |
-| 模型路由 | 两组配置与密钥隔离，旧字段拒绝，策略漂移、任务判档和三类 429；判档零额外请求 | `python3 -B integrations/test_native_routes.py bin/swarmctl` |
+| 安装与恢复 | 拒绝旧版与未绑定发行版本的安装头，原状态库内容不变；同版重启、回执去重、Git 交付 | `make acceptance` |
+| 模型路由 | 两通道配置与模型 API Key 隔离，旧字段拒绝，策略漂移、任务判档和三类 429；判档零额外请求 | `python3 -B integrations/test_native_routes.py bin/swarmctl` |
 | 故障 | 总控、执行、评审、模型错配及连接中断；另测额度、限流和单次返工 | [故障复验](model-chain.md#正式模型验收前的故障检查) |
 | 公开契约 | 六类公开响应结构、错误码和脱敏字段 | [独立 schema 检查](../CONTRIBUTING.md) |
 | Studio 本机配置 | 双服务预览、目录、错误绑定、只读授权与基线变化；核对配置不启动任务 | `python3 -B integrations/test_studio_setup.py bin/swarmctl` 与 Studio `Packaging/integration.py` |
 
 ## CLI 与四个独立工作台
 
-本批以 macOS arm64 的 `swarmctl`（SHA-256 `11b4382b998261ab7a86fcf8ab0c0a6a1ce623b898e27d809938bb10c5686c3b`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
+本批以 macOS arm64 的 `swarmctl`（SHA-256 `64796f8b161d42c4617dc2a393a5d9ccc936447f868d4e35463d379f5c94297c`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
 
 | 入口 | 运行边界 | 复验 |
 | --- | --- | --- |
@@ -39,8 +40,8 @@
 | Studio | 配对应用内置 Runtime，工作区逻辑驱动 | 在 Studio 检出中运行 `python3 -B Packaging/managed_live.py --synthetic --app "$APP" --runtime-source "$RUNTIME_SOURCE" --runtime-commit "$RUNTIME_COMMIT" --output "$REPORT/studio"` |
 | T3 | 临时 T3 ACP 宿主 | `python3 -B integrations/test_model_chain.py bin/swarmctl --t3` |
 | Orca | MCP 与模拟聊天身份 | `python3 -B integrations/test_model_chain.py bin/swarmctl --orca` |
-| Multica | 隔离 v0.16.1 服务、独立工作区与原生 Profile | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
+| Multica | 隔离 v0.16.1 服务、独立工作区与原生 Profile；未授权同名任务零派工，重跑未新增尝试 | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
 
-`CANDIDATE` 指向本机完整发布检查目录；`APP` 指向从配对 ZIP 解压、旁边带 `pair.json` 的应用。`RUNTIME_SOURCE` 和 `RUNTIME_COMMIT` 指向表中 Runtime 的干净检出和完整提交号。`REPORT` 是仓库外的报告目录，子目录必须未使用。
+复核成品时将 `bin/swarmctl` 替换为 `$CANDIDATE/swarmctl-darwin-arm64`。`CANDIDATE` 指向本机完整发布检查目录；`APP` 指向从配对 ZIP 解压、旁边带 `pair.json` 的应用。`RUNTIME_SOURCE` 和 `RUNTIME_COMMIT` 指向表中 Runtime 的干净检出和完整提交号。`REPORT` 是仓库外的报告目录，子目录必须未使用。
 
 Orca 固定动作 Demo 在隔离身份下检查了安装清单和无上下文拒绝。模拟身份与外部终端不能代替实际 Bot 的两次聊天切换。其余放行条件见[当前发布记录](release-4.md#尚未放行)。
