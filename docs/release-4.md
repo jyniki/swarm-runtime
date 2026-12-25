@@ -11,7 +11,7 @@
 
 ## 尚未放行
 
-1. 真实模型服务和真实额度下的 Runtime/Studio 端到端样本。
+1. 供应商来源可独立核实且生效推理强度可观察的 Runtime/Studio 端到端样本。当前已有 `a95187b` + Studio `3d72498` 的 `models: configured` 交付记录，但本机网关的上游归属未核实，`effective_effort` 为 `unknown`；该记录不满足此门槛。
 2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话。
 3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
 4. Developer ID 签名、公证、Gatekeeper、全新安装和卸载。

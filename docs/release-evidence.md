@@ -2,6 +2,12 @@
 
 本批使用自建 Git Demo、`swarm/4`、`native/3` 与本地 `swarm/task-v1`。运行时仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。下列检查不调用外部推理服务。
 
+## 当前候选 · Runtime `a95187b`
+
+- macOS arm64 `make release-check` 和 `rt_dev` Linux amd64 原生构建均通过。两端来自同一 Git 提交，输入摘要为 `6e37256d775c4930942c5cc326ef472995266b866fe1b3617f6543f6252edcfa`，7 项成品 SHA-256 完全一致。rt_dev 直接从 Git 获取源码；未从本机上传构建包。
+- 与 Studio `3d72498` Build 24 的配对包通过签名、身份及 Runtime 摘要检查。Studio 的隔离托管 Demo 使用本机 Jcode Magpie 配置作为总控端点、DeepSeek 服务商 API Key 作为 Worker 端点，完成 1 Run、2 个并行 Worker、1 次集成、8 次已确认请求。Go 检查通过，原检出干净；服务重启后恢复同一交付，新增请求和派工为 0。Run `692f0a0f4ee37a404db3d327` 的交付补丁 SHA-256 为 `985564d19ca7e9626faf986d76616f2c048257a865e955adeecb13bee537a368`。
+- 证据使用 `models: configured`。本机网关的上游模型来源未独立核实；生效推理强度为 `unknown`。这条样本证明指定配置的 Studio 管理链路可以交付，不证明供应商归属、实际推理强度或长期稳定性。
+
 ## 验收对象
 
 | 对象 | 标识 | 适用范围 |
