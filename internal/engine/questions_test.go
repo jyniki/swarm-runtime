@@ -288,6 +288,7 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != "gpt-6.3-astra" || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
 			t.Error("unexpected inference payload")
 		}
+		w.Header().Set("Swarm-Effective-Effort", "medium")
 		switch calls.Add(1) {
 		case 2:
 			http.Error(w, "test", 503)
@@ -306,7 +307,7 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 	must(t, err)
 	result, err := askController(t.Context(), c, p)
 	must(t, err)
-	if result.Answer != insufficientEvidence || result.Route == nil || result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "unknown" || result.Route.Sent != "low" || result.Route.Served != "gpt-6.3-astra" {
+	if result.Answer != insufficientEvidence || result.Route == nil || result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "medium" || result.Route.Sent != "low" || result.Route.Served != "gpt-6.3-astra" {
 		t.Fatal(result)
 	}
 	if _, err = askController(t.Context(), c, p); !errors.Is(err, errQuestionUnknown) || calls.Load() != 2 {
@@ -314,7 +315,7 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 	}
 	for _, failure := range []string{"quota_exhausted"} {
 		got, err := askController(t.Context(), c, p)
-		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Failure != failure {
+		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Effective != "unknown" || got.Route.Failure != failure {
 			t.Errorf("expected %s with no answer, got %+v %v", failure, got.Route, err)
 		}
 	}

@@ -377,6 +377,9 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             try:
                 verify_routes(attempts, evidence["calls"], policy)
                 summary["verified_routes"] = True
+                summary["service_effort_reports"] = sum(
+                    c["effective_effort"] != "unknown" for c in evidence["calls"]
+                )
                 stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
                 summary["gateway_rechecked"] = True
             finally:

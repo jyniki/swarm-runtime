@@ -158,7 +158,8 @@ class ConfiguredRunTests(unittest.TestCase):
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.probe = self.enterContext(patch.object(route_fixture, 'replay', return_value={
-            'passed': True, 'offline_routing': [dict(role=role, case=case, calls=1, requests=1, passed=True, run=role+case)
+            'passed': True, 'offline_routing': [dict(role=role, case=case, calls=1, requests=1, passed=True, run=role+case,
+                    effective='low' if case == 'acceptance' else 'unknown')
                 for role, case in route_fixture.REPLAY_CASES], 'failures': []}))
 
     def test_replay_blocks_before_streaming_fault_runs_and_live_submission(self):
@@ -430,7 +431,7 @@ esac
         rows = valid['offline_routing']
         for bad in ([], rows[:-1], rows[1:] + rows[:1], rows + rows[:1]):
             self.assertFalse(route_fixture.replay_passed(dict(valid, offline_routing=bad)))
-        for change in (dict(calls=0), dict(calls=2), dict(calls=True), dict(requests=2), dict(passed=False), dict(run=rows[1]['run'])):
+        for change in (dict(effective='unknown'), dict(effective=None), dict(calls=0), dict(calls=2), dict(calls=True), dict(requests=2), dict(passed=False), dict(run=rows[1]['run'])):
             self.assertFalse(route_fixture.replay_passed(dict(valid, offline_routing=[dict(rows[0], **change), *rows[1:]])))
 
     def test_failures_verify_upstream_attempts_and_injected_faults(self):
@@ -648,7 +649,7 @@ esac
             role = 'worker' if idx in (2,3) else 'controller'
             expected = policy[role]
             calls.append(dict(attempt_index=idx, node=attempts[idx-1]['node'], kind=role, request_index=1,
-                              turn=1, target_effort='low', sent_effort='low', effort_reason='bounded',
+                              turn=1, target_effort='low', sent_effort='low', effort_reason='bounded', effective_effort='unknown',
                               http_status=200, policy_fingerprint='p', requested_model=expected['group'],
                               sent_model=expected['expected_model'], served_model=expected['expected_model'].split('/')[-1]))
         evidence = dict(schema='swarm/4', calls=calls, run_id='a', configured_checks_passed=True, state='ready', revision=1, goal_id='g', goal_revision=1, base='b'*40, delivery_hash='d'*64)
@@ -662,7 +663,12 @@ esac
         verify_routes(attempts, calls, policy)
         with self.assertRaisesRegex(AssertionError, 'coverage'):
             verify_routes(attempts, calls[:-1], policy)
-        continued = dict(calls[1], request_index=2)
+        missing = calls[0].copy()
+        del missing['effective_effort']
+        for invalid in [missing, *(dict(calls[0], effective_effort=v) for v in [None, 'auto', 'LOW', [], ''])]:
+            with self.assertRaisesRegex(AssertionError, 'effective_effort'):
+                verify_routes(attempts, [invalid, *calls[1:]], policy)
+        continued = dict(calls[1], request_index=2, effective_effort='medium')
         verify_routes(attempts, [*calls[:2], continued, *calls[2:]], policy)
         for change in [dict(effort_reason='acceptance', target_effort='medium', sent_effort='high'),
                        dict(turn=2), dict(request_index=3), dict(request_index=1)]:
@@ -719,7 +725,7 @@ esac
                 attempts[i-1]['jcode_write_calls'] = 1
             route = pin['routing'][role]
             calls.append(dict(attempt_index=i, node=attempts[i-1]['node'], kind=role, request_index=1,
-                              turn=1, target_effort='low', sent_effort='low', effort_reason='bounded',
+                              turn=1, target_effort='low', sent_effort='low', effort_reason='bounded', effective_effort='unknown',
                               http_status=200, policy_fingerprint='p', requested_model=route['group'],
                               sent_model=route['expected_model'], served_model=route['expected_model'].split('/')[-1]))
         live = dict(run='x', attempts=attempts, workers=2, integrations=1, nodes=['local','peer'], parallel=True,
@@ -767,7 +773,7 @@ esac
                 evaluate(dict(offline, worker_write_calls=[1,count]), 120, pin)
         for fault in [dict(http_status=429), dict(failure='response_failed'), dict(attempt_index=True),
                       dict(kind='worker'), dict(served_model='other'), dict(policy_fingerprint='old'), dict(node='peer'),
-                      dict(effort_reason='other'), dict(sent_effort='xhigh'), dict(target_effort='unknown')]:
+                      dict(effective_effort='auto'), dict(effort_reason='other'), dict(sent_effort='xhigh'), dict(target_effort='unknown')]:
             invalid = deepcopy(offline)
             invalid['evidence']['calls'][0].update(fault)
             with self.assertRaises(AssertionError):

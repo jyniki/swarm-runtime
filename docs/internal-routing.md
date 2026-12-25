@@ -19,7 +19,7 @@
 
 文本分别去除首尾空白，再按 Unicode 码点计数。总控读取 Run 的目标、验收和检查项，并汇总当前计划的写范围条目、依赖边及候选标志。Worker 只依据自己的原任务和计划修订。远端执行准备时可能已展开依赖，判档仍用原任务，协调器在收取结果时复算。侧问只用本次问题本身。
 
-例如，短目标带一项检查时，规划的目标档位是 `medium`。两个各写一个文件的独立任务也得到 `medium`；Worker 通道映射到 `high`。评审看到两个写范围条目时得到 `high`。`sent_effort` 是发送值；没有上游明确观测时，`effective_effort` 仍为 `unknown`。
+例如，短目标带一项检查时，规划的目标档位是 `medium`。两个各写一个文件的独立任务也得到 `medium`；Worker 通道映射到 `high`。评审看到两个写范围条目时得到 `high`。`sent_effort` 是发送值；若回环服务返回 `Swarm-Effective-Effort: low`，该 Worker 的目标、发送、服务报告分别是 `medium`、`high`、`low`；未报告则 `effective_effort` 为 `unknown`。这只是[服务声明](model-chain.md)，不改变判档、模型绑定或后续请求。
 
 ## 契约和恢复
 

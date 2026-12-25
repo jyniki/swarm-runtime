@@ -117,7 +117,7 @@ func TestScopedCandidateEvidence(t *testing.T) {
 func TestRemoteWorkerReceiptMatchesRun(t *testing.T) {
 	r := &Run{ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
 	a := &Attempt{Task: "read"}
-	row := Route{Model: "group/swarm-worker", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "low", Sent: "low", Reason: "bounded", Turn: 1}
+	row := Route{Model: "group/swarm-worker", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "low", Sent: "low", Reason: "bounded", Turn: 1, Effective: "unknown"}
 	check := func(rows ...Route) error {
 		return receiveCandidate(t.Context(), Node{}, r, a, &Result{Passed: true, Routes: rows})
 	}

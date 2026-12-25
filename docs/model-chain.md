@@ -83,6 +83,14 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID --confirm
 
 `swarmctl evidence RUN_ID` 中 `effort_reason` 是规则命中原因。`requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、内建目标和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。每次本机生成请求预留一次，判档不发请求。
 
+### 服务报告的生效档位
+
+`Swarm-Effective-Effort` 是供模型服务选择实现的 HTTP **响应头**，并非 OpenAI 或 DeepSeek 标准字段。它只表示所连服务的声明，不能独立证明供应商身份或内部执行。普通服务无需修改配置，不需要额外密钥。Runtime 不把响应正文的 `reasoning.effort`、`reasoning_effort`、用量或模型名当作生效证据。
+
+仅当 HTTP 200、生成完成、响应 ID 非空、响应模型与发送模型匹配且响应头唯一时，才记录以下小写值之一：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`、`persistent`。缺失、重复、逗号列表、其他值或失败时，Runtime 写入 `unknown`。JSON 与 SSE 使用同一规则。流式生成必须收到成功结束事件，后续错误会使报告失效。
+
+`swarm/4` 的 `effective_effort` 字段始终必填。工具续调沿用同一目标与发送档位，服务声明逐请求记录，可以不同。缺字段或矛盾的回执不能作为交付证据，不做旧格式转换。
+
 ## 正式模型验收前的故障检查
 
 从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，覆盖总控三档、Worker 四档和两条路径各三类 429，共 13 例。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。

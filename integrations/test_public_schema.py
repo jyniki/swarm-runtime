@@ -81,6 +81,11 @@ def check(exe):
                     requested_effort='auto', target_effort='medium', sent_effort='high', effort_reason='acceptance',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
+        validator.validate(dict(evidence, calls=[dict(call, effective_effort='low')]))
+        for change in (dict(effective_effort='private'), dict(effective_effort='auto'),
+                       dict(effective_effort='low', http_status=429), dict(effective_effort='low', failure='response_empty'),
+                       dict(effective_effort='low', sent_model='unknown'), dict(effective_effort='low', served_model='unknown')):
+            reject('invalid service effort receipt', dict(evidence, calls=[dict(call, **change)]))
         reject('missing effort reason', dict(evidence, calls=[{k:v for k,v in call.items() if k != 'effort_reason'}]))
         for reason, target, sent in [('bounded', 'low', 'low'), ('acceptance', 'medium', 'high'),
                                      ('wide_scope', 'xhigh', 'max'), ('dependencies', 'high', 'high'),

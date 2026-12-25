@@ -427,7 +427,7 @@ def observe_fault(ctl, cmd, rid, check, server):
                injected=[r['injected'] for r in server.records if 'injected' in r],
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
                calls=[{k: c.get(k) for k in ('kind', 'requested_effort', 'sent_effort', 'target_effort',
-                                             'effort_reason', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
+                                             'effort_reason', 'effective_effort', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
     return row
 
 

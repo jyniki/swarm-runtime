@@ -166,5 +166,6 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if !p.validAnswer(result) {
 		return result, errQuestionConflict
 	}
+	row.observeEffort(res.Header)
 	return result, nil
 }

@@ -39,6 +39,8 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def reply(self, data):
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
+        if self.server.effective is not None:
+            self.send_header('Swarm-Effective-Effort', self.server.effective)
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
@@ -79,6 +81,7 @@ class Loopback(http.server.ThreadingHTTPServer):
     def __init__(self, handler):
         super().__init__(('127.0.0.1', 0), handler)
         self.fault = None
+        self.effective = None
         self.records = []
         self.url = f'http://127.0.0.1:{self.server_port}/v1'
         threading.Thread(target=self.serve_forever, kwargs={'poll_interval': .03}, daemon=True).start()
@@ -171,6 +174,7 @@ def replay_passed(report):
             and [(r.get('role'), r.get('case')) for r in rows] == REPLAY_CASES
             and len({r.get('run') for r in rows}) == len(rows)
             and all(r.get('run') and r.get('passed') is True and type(r.get('calls')) is int
+                    and r.get('effective') == ('low' if r['case'] == 'acceptance' else 'unknown')
                     and r['calls'] == 1 and type(r.get('requests')) is int and r['requests'] == 1 for r in rows))
 
 
@@ -206,6 +210,7 @@ def replay(exe):
         with service([exe, 'serve'], env, root, env['SWARM_ADDR']):
             for role, case in REPLAY_CASES:
                 server.records.clear()
+                server.effective = 'low' if case == 'acceptance' else None
                 server.fault = case if case in LIMITS else None
                 status = root/'status'
                 status.unlink(missing_ok=True)
@@ -245,7 +250,7 @@ def replay(exe):
                       and call['effort_reason'] == route['effort_reason'] == reason
                       and call['target_effort'] == route['target_effort'] == target
                       and call['sent_effort'] == route['sent_effort'] == sent
-                      and call['effective_effort'] == route['effective_effort'] == 'unknown'
+                      and call['effective_effort'] == route['effective_effort'] == (server.effective or 'unknown')
                       and 'PRIVATE_SENTINEL' not in json.dumps([run, evidence]))
                 if server.fault:
                     attempt, = run['attempts']
@@ -258,7 +263,7 @@ def replay(exe):
                           and call['served_model'] == route['served_model'] == model.split('/')[1])
                 rows.append(dict(role=role, case=case, passed=ok, run=rid, status=code, calls=len(server.records),
                                  state=run['state'], requests=run['inference_requests'], reason=call['effort_reason'],
-                                 target=call['target_effort'], sent=call['sent_effort']))
+                                 target=call['target_effort'], sent=call['sent_effort'], effective=call['effective_effort']))
                 if not ok:
                     failures.append(key)
     return dict(passed=not failures, failures=failures, offline_routing=rows)

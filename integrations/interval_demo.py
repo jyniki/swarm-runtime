@@ -93,6 +93,7 @@ def verify_routes(attempts, calls, policy):
     targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='xhigh',
                    complex_goal='high', revision='high', candidate='high')
     worker_levels = dict(low='low', medium='high', high='high', xhigh='max')
+    effective_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
     decisions = {}
     requests = {}
     for role in ("controller", "worker"):
@@ -121,6 +122,7 @@ def verify_routes(attempts, calls, policy):
         target = targets[reason]
         sent = worker_levels[target] if role == 'worker' else target
         assert c.get('target_effort') == target and c.get('sent_effort') == sent, f"{label}: effort mismatch"
+        assert c.get('effective_effort') in effective_levels, f"{label}: effective_effort"
         assert decisions.setdefault(index, reason) == reason, f"{label}: changed decision across tool requests"
         requests[index] = requests.get(index, 0) + 1
         assert type(c.get('request_index')) is int and c['request_index'] == requests[index], f"{label}: request order"

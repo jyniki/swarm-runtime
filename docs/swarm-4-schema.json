@@ -40,6 +40,13 @@
         {"properties": {"effort_reason": {"enum": ["dependencies", "cross_file", "complex_goal", "revision", "candidate"]}, "target_effort": {"const": "high"}}},
         {"properties": {"effort_reason": {"const": "wide_scope"}, "target_effort": {"const": "xhigh"}}}
       ],
+      "allOf": [{
+        "if": {"properties": {"effective_effort": {"not": {"const": "unknown"}}}},
+        "then": {
+          "not": {"required": ["failure"]},
+          "properties": {"http_status": {"const": 200}, "sent_model": {"$ref": "#/$defs/modelName"}, "served_model": {"not": {"const": "unknown"}}}
+        }
+      }],
       "if": {"properties": {"http_status": {"const": 0}}},
       "then": {
         "required": ["failure"],
@@ -77,7 +84,7 @@
         "effort_reason": {"$ref": "#/$defs/text"},
         "target_effort": {"$ref": "#/$defs/text"},
         "sent_effort": {"$ref": "#/$defs/text"},
-        "effective_effort": {"$ref": "#/$defs/text"},
+        "effective_effort": {"enum": ["unknown", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]},
         "http_status": {"type": "integer", "minimum": 0, "maximum": 599},
         "failure": {"$ref": "#/$defs/text"},
         "reported_tokens": {"type": ["integer", "null"], "minimum": 1},

@@ -237,6 +237,59 @@ func TestGatewayJSON(t *testing.T) {
 	}
 }
 
+func TestEffectiveEffortRequiresCompleteMatchingReceipt(t *testing.T) {
+	const worker = `{"id":"w","model":"deepseek-flash","reasoning_effort":"high","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`
+	const controller = `{"id":"c","model":"gpt-6.3-astra","reasoning":{"effort":"high"},"status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}]}`
+	completed := `data: {"type":"response.completed","response":` + controller + "}\n\n"
+	delta := `data: {"id":"w","model":"deepseek-flash","choices":[{"delta":{"content":"ok"}}]}` + "\n\n"
+	finish := `data: {"id":"w","choices":[{"finish_reason":"stop"}]}` + "\n\n"
+	for _, tc := range []struct {
+		name, body string
+		values     []string
+		want       string
+	}{
+		{"controller", controller, []string{"medium"}, "medium"},
+		{"worker", worker, []string{"low"}, "low"},
+		{"stream controller", completed, []string{"low"}, "low"},
+		{"stream worker", delta + finish, []string{"max"}, "max"},
+		{"request echo", controller, nil, "unknown"},
+		{"worker echo", worker, nil, "unknown"},
+		{"ambiguous", worker, []string{"low", "high"}, "unknown"},
+		{"duplicate", worker, []string{"low", "low"}, "unknown"},
+		{"list", worker, []string{"low, high"}, "unknown"},
+		{"private", worker, []string{"PRIVATE"}, "unknown"},
+		{"wrong model", strings.Replace(worker, "deepseek-flash", "other", 1), []string{"low"}, "unknown"},
+		{"no model", strings.Replace(worker, "deepseek-flash", "", 1), []string{"low"}, "unknown"},
+		{"no ID", strings.Replace(worker, `"id":"w"`, `"id":""`, 1), []string{"low"}, "unknown"},
+		{"incomplete", delta, []string{"high"}, "unknown"},
+		{"late error", delta + finish + "data: {\"type\":\"error\"}\n\n", []string{"high"}, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := Route{Status: 200, Kind: "worker", Failure: "response_truncated", Sent: "high", Effective: "unknown", Routed: testWorkerModel}
+			if strings.Contains(tc.body, "gpt-6.3-astra") {
+				row.Kind, row.Routed = "controller", testControllerModel
+			}
+			header := make(http.Header)
+			if strings.HasPrefix(tc.body, "data:") {
+				header.Set("Content-Type", "text/event-stream")
+			}
+			for _, v := range tc.values {
+				header.Add("Swarm-Effective-Effort", v)
+			}
+			last := row
+			relayResponse(httptest.NewRecorder(), &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(tc.body))}, &row, row.Routed, func() {
+				if row.Failure != "" && row.Effective != "unknown" {
+					t.Fatal("premature effort publication")
+				}
+				last = row
+			})
+			if row.Effective != tc.want || last.Effective != tc.want || row.Sent != "high" {
+				t.Fatalf("receipt: %+v, published %q", row, last.Effective)
+			}
+		})
+	}
+}
+
 func TestGatewayLimitEvidence(t *testing.T) {
 	for _, tc := range []struct{ raw, failure string }{
 		{`{"error":{"type":"rate_limit_error","code":null,"message":"insufficient_quota"}}`, "limit_unspecified"},

@@ -14,7 +14,7 @@ import (
 
 func TestRoutingEvidence(t *testing.T) {
 	key := digest([]byte("synthetic"))
-	r := Run{ID: "abc", Revision: 1, Path: "PRIVATE", Request: Request{Goal: "PRIVATE", Checks: []string{"verify"}}, State: "awaiting_review", Attempts: []*Attempt{{Kind: "worker", Task: "PRIVATE", Revision: 1, Status: "failed", Error: "PRIVATE", Result: Result{Text: "PRIVATE", Routes: []Route{{Request: "PRIVATE", Status: 502}}}}, {Kind: "worker", Task: "PRIVATE", Status: "done", Revision: 1, Result: Result{Routes: []Route{{Response: "PRIVATE", PolicyFingerprint: key, Estimate: 0.02, Tokens: 80, Status: 200, Sent: "high"}}}}, {Kind: "integration", Task: "@integration", Revision: 1, Status: "done", Result: Result{Passed: true}}}}
+	r := Run{ID: "abc", Revision: 1, Path: "PRIVATE", Request: Request{Goal: "PRIVATE", Checks: []string{"verify"}}, State: "awaiting_review", Attempts: []*Attempt{{Kind: "worker", Task: "PRIVATE", Revision: 1, Status: "failed", Error: "PRIVATE", Result: Result{Text: "PRIVATE", Routes: []Route{{Request: "PRIVATE", Effective: "unknown", Status: 502}}}}, {Kind: "worker", Task: "PRIVATE", Status: "done", Revision: 1, Result: Result{Routes: []Route{{Response: "PRIVATE", Effective: "unknown", PolicyFingerprint: key, Estimate: 0.02, Tokens: 80, Status: 200, Sent: "high"}}}}, {Kind: "integration", Task: "@integration", Revision: 1, Status: "done", Result: Result{Passed: true}}}}
 	v := evidenceFor(&r)
 	if strings.Contains(string(jsonBytes(v)), "PRIVATE") || len(v.Rows) != 2 || !v.ChecksPassed || v.Rows[0].Cost != nil || v.Rows[0].Policy != "unknown" || v.Rows[1].Task != v.Rows[0].Task || v.Rows[1].Policy != key || v.Rows[1].Target != "unknown" {
 		t.Fatal(v)
@@ -39,19 +39,29 @@ func TestRoutingEvidence(t *testing.T) {
 	if e := evidenceCLI(context.Background(), []string{"abc"}); e == nil || !strings.Contains(e.Error(), "in-flight") {
 		t.Fatal(e)
 	}
+	r.Attempts[0].Status = "failed"
+	for _, value := range []string{"", "auto", "low"} {
+		r.Attempts[0].Result.Routes[0].Effective = value
+		if e := evidenceCLI(context.Background(), []string{"abc"}); e == nil || !strings.Contains(e.Error(), "invalid effective effort") {
+			t.Fatalf("export accepted inconsistent effort %q: %v", value, e)
+		}
+	}
 }
 
 func TestIndividualModelEvidenceRequired(t *testing.T) {
-	row := Route{Kind: "worker", Turn: 1, PolicyFingerprint: digest([]byte("policy")), Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Reason: "acceptance", Sent: "high", Routed: testWorkerModel, Served: "deepseek-flash"}
+	row := Route{Kind: "worker", Turn: 1, PolicyFingerprint: digest([]byte("policy")), Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Reason: "acceptance", Sent: "high", Effective: "unknown", Routed: testWorkerModel, Served: "deepseek-flash"}
 	must(t, verifyRoutes([]Route{row}, testWorkerModel))
 	next := row
 	next.Requested = "high"
+	next.Effective = "low"
 	must(t, verifyRoutes([]Route{row, next}, testWorkerModel))
 	for name, change := range map[string]func(*Route){
-		"turn":   func(r *Route) { r.Turn++ },
-		"policy": func(r *Route) { r.PolicyFingerprint = digest([]byte("other")) },
-		"kind":   func(r *Route) { r.Kind = "controller" },
-		"reason": func(r *Route) { r.Reason, r.Target = "revision", "high" },
+		"missing effort": func(r *Route) { r.Effective = "" },
+		"invalid effort": func(r *Route) { r.Effective = "auto" },
+		"turn":           func(r *Route) { r.Turn++ },
+		"policy":         func(r *Route) { r.PolicyFingerprint = digest([]byte("other")) },
+		"kind":           func(r *Route) { r.Kind = "controller" },
+		"reason":         func(r *Route) { r.Reason, r.Target = "revision", "high" },
 	} {
 		changed := next
 		change(&changed)

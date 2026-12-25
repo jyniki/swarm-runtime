@@ -141,13 +141,13 @@ class OfflineTests(unittest.TestCase):
             model = policy[role]["expected_model"]
             calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p", node="local",
                               turn=1, request_index=1, effort_reason="bounded", target_effort="low", sent_effort="low",
-                              requested_model=policy[role]["group"], sent_model=model, served_model=model.split("/", 1)[1]))
+                              effective_effort="unknown", requested_model=policy[role]["group"], sent_model=model, served_model=model.split("/", 1)[1]))
         report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k, node="local") for k in kinds],
                       evidence=dict(schema="swarm/4", run_id="r", calls=calls))
         self.assertTrue(live.routes_verified(report))
         for update in (dict(classifier="remote/ranker"), dict(provider_version="native/2"), dict(classifier_configured=True)):
             self.assertFalse(live.routes_verified(dict(report, runtime=dict(policy=dict(policy, **update)))))
-        for change in (dict(effort_reason="arbitrary"), dict(classifier_status=429), dict(turn=2), dict(request_index=3),
+        for change in (dict(effective_effort="auto"), dict(effort_reason="arbitrary"), dict(classifier_status=429), dict(turn=2), dict(request_index=3),
                        dict(turn=True), dict(request_index=True), dict(attempt_index=True),
                        dict(effort_reason="acceptance"), dict(target_effort="medium"), dict(sent_effort="high")):
             with self.subTest(change=change):
@@ -155,7 +155,7 @@ class OfflineTests(unittest.TestCase):
                 altered["evidence"]["calls"][0].update(change)
                 self.assertFalse(live.routes_verified(altered))
         calls[1].update(target_effort="medium", sent_effort="high", effort_reason="acceptance")
-        calls.insert(2, dict(calls[1], request_index=2))
+        calls.insert(2, dict(calls[1], request_index=2, effective_effort="low"))
         self.assertTrue(live.routes_verified(report))
         calls[2].update(target_effort="high", effort_reason="cross_file")
         self.assertFalse(live.routes_verified(report))

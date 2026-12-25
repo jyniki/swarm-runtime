@@ -77,7 +77,9 @@ Jcode → group/swarm-worker    → instance-selected worker model
 Task assessment → swarm/task-v1 (local); effort=auto, stays=turn
 ```
 
-内建策略只判断当前轮推理强度。请求档位、本地判档建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+内建策略只判断当前轮推理强度。请求档位、本地判档建议、原生路由发送、服务报告的生效档位和模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+
+回执必须包含 `effective_effort`。非 `unknown` 值只接受[单一服务响应头](model-chain.md)声明的有效档位，且请求成功、生成完成、模型匹配。客户端拒绝缺字段或矛盾的证据；回环测试不能作为真实供应商证明。
 
 ## 开源接入方式
 
