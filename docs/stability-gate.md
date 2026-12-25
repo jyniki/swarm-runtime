@@ -10,6 +10,15 @@
 python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"
 ```
 
+下载的完整制品目录使用下面的命令。`CHECKSUMS` 来自可信构建记录，或从已按 GitHub 记录核验大小和 SHA-256 的 ZIP 中取得 `SHA256SUMS` 的 SHA-256。不能从待验目录自行生成。准备与发行构建相同的 Go 补丁版本、模块缓存及 [原生复验环境](release.md#复验同一批成品)。
+
+```sh
+python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" \
+  --checksums-sha256 "$CHECKSUMS" --output "$REPORT/gateway"
+```
+
+跨平台或原文件缺少执行权限时必须提供该摘要。提供后即使同平台也先完整复验，随后复制本机程序到临时目录，核对副本摘要后仅给副本执行权限。`summary.json` 的 `candidate.host` 是构建平台，`gateway_host` 是实际执行平台。支持 Apple Silicon 和 Linux x86-64。下载件复验仅适用于合成网关；真实序列仍需本机原生构建。
+
 先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮本地判档、六次生成及补丁。成功时 `control.json` 保留实际观察到的判档与出口。正常对照被阻塞时只保留 Run、网关、脱敏失败Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
 
 正常对照通过后，用同版网关执行 [13 例独立回放](model-chain.md#正式模型验收前的故障检查)。`replay.json` 记录两组的出口映射、额度耗尽、限流及原因不明的 429。`summary.json` 的 `replay` 记录完成数、失败原因和文件摘要；失败时 `gateway.failed=["replay"]`，不再运行故障链或真实服务。回放仅在临时 Demo 中创建 Run。

@@ -38,6 +38,8 @@ Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码�
 
 两份程序均匹配后，检查归档中的程序、别名、权限及 Demo 源码，再用原始归档里的本机程序执行 CLI、授权契约、补丁重放、ACP 会话恢复、MCP 和 Multica 检查。下载目录保持不变。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。重建另一个平台的程序不代表已经在该平台运行过它。
 
+要复验同一批下载件的合成网关，使用[本机网关检查](stability-gate.md#本机网关检查)的 `--checksums-sha256` 入口。它包含上述原生复验，并从临时副本运行宿主平台的程序，无需改动 ZIP 解压后的执行权限。
+
 ### GitHub 双平台预演和发布
 
 在 Actions → Swarm Runtime release → Run workflow 选择包含此工作流的候选分支。手动运行固定到触发时的提交，只执行两个只读验证作业；即使选中 tag 也不发布。核对作业摘要中的提交与 `SHA256SUMS` 摘要，下载同一次运行的 `swarm-release-<attempt>` 制品（保留 7 天）。预演不创建 tag 或 GitHub Release，旧的手动 `tag` 输入已移除。

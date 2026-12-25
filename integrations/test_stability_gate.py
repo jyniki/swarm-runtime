@@ -157,6 +157,8 @@ class ConfiguredRunTests(unittest.TestCase):
 
 class GateTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch('platform.system', return_value='Darwin'))
+        self.enterContext(patch('platform.machine', return_value='arm64'))
         self.probe = self.enterContext(patch.object(route_fixture, 'replay', return_value={
             'passed': True, 'offline_routing': [dict(role=role, case=case, calls=1, requests=1, passed=True, run=role+case,
                     effective='low' if case == 'acceptance' else 'unknown')
@@ -183,6 +185,10 @@ class GateTests(unittest.TestCase):
     def candidate_dir(self, root):
         release = Path(root) / 'release'
         release.mkdir()
+        for host in ('darwin-arm64', 'linux-amd64'):
+            binary = release / ('swarmctl-' + host)
+            binary.write_bytes(host.encode())
+            binary.chmod(0o700)
         return str(release)
 
     def test_report_cannot_modify_candidate(self):
@@ -258,7 +264,90 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(exc.exception.code, 2)
                 ssh.assert_not_called()
 
-    def test_standalone_gateway_never_starts_remote_or_billed_series(self):
+    def test_cross_host_requires_verified_native_binary_before_dispatch(self):
+        for system, machine, builder, native in [
+            ('Darwin', 'arm64', 'linux-amd64', 'darwin-arm64'),
+            ('Linux', 'x86_64', 'darwin-arm64', 'linux-amd64'),
+            ('Linux', 'x86_64', 'linux-amd64', 'linux-amd64'),
+        ]:
+            with self.subTest(builder=builder, native=native), patch('platform.system', return_value=system), \
+                 patch('platform.machine', return_value=machine):
+                self.check_archive(builder, native)
+
+    def check_archive(self, builder, native):
+        with tempfile.TemporaryDirectory() as root:
+            release = Path(self.candidate_dir(root))
+            binary = release / ('swarmctl-' + native)
+            binary.write_bytes(native.encode())
+            binary.chmod(0o600)
+            pin = dict(head='a'*40, linux='l', mac='m', host=builder, checksums_sha256='b'*64)
+            pin['mac' if native == 'darwin-arm64' else 'linux'] = gate.digest(binary)
+            for mode in ('no-pin', 'bad-pin', 'verify-failed', 'tampered', 'verified'):
+                out = Path(root)/mode
+                argv = ['gate','--series','gateway','--candidate',str(release),'--output',str(out)]
+                if mode != 'no-pin':
+                    argv += ['--checksums-sha256', ('c' if mode == 'bad-pin' else 'b')*64]
+                def probe(exe):
+                    self.assertEqual(exe.read_bytes(), native.encode())
+                    self.assertTrue(os.access(exe, os.X_OK))
+                    self.assertNotEqual(exe, binary)
+                    return self.control()
+                binary.write_bytes(b'changed' if mode == 'tampered' else native.encode())
+                with self.subTest(mode=mode), patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin.copy()), \
+                     patch('release_verify.verify') as verify, patch.object(gate, 'local_tools', return_value={'git':'g'}), \
+                     patch.object(gate, 'gateway_control', side_effect=probe) as control, \
+                     patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
+                     patch.object(gate, 'limit_results', return_value=self.limits()), redirect_stderr(io.StringIO()):
+                    if mode == 'verify-failed':
+                        verify.side_effect = ValueError('rebuild mismatch')
+                    if mode != 'verified':
+                        with self.assertRaisesRegex(SystemExit, '2'):
+                            gate.main()
+                        control.assert_not_called()
+                        self.assertFalse(out.exists())
+                        continue
+                    with redirect_stdout(io.StringIO()):
+                        gate.main()
+                    verify.assert_called_once_with(release.resolve(), 'b'*64, native, 'go', gate.ROOT.parent)
+                    control.assert_called_once()
+                    self.assertFalse(control.call_args.args[0].exists())
+                    self.assertFalse(os.access(binary, os.X_OK))
+                    report = json.loads((out/'summary.json').read_text())
+                    self.assertEqual(report['candidate']['host'], builder)
+                    self.assertEqual(report['gateway_host'], native)
+                    self.assertTrue(report['passed'])
+
+    def test_archive_and_host_mismatches_stop_before_tools_or_remote(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(gate, 'local_tools') as tools, \
+             patch.object(gate, 'sample') as remote, patch('release_verify.verify') as verify:
+            release = Path(self.candidate_dir(root))
+            (release/'swarmctl-darwin-arm64').chmod(0o600)
+            out = Path(root)/'report'
+            for machine, series, host, checksum in [
+                ('arm64', 'gateway', 'darwin-arm64', None),
+                ('i386', 'gateway', 'darwin-arm64', 'b'*64),
+                ('arm64', 'hybrid', 'linux-amd64', None),
+                ('arm64', 'offline', 'linux-amd64', None),
+                ('arm64', 'hybrid-once', 'darwin-arm64', 'b'*64),
+            ]:
+                argv = ['gate', '--candidate', str(release), '--output', str(out), '--series', series]
+                if series != 'gateway':
+                    argv += ['--host', 'demo', '--execute', '--node-version', 'v22.0.0']
+                if checksum:
+                    argv += ['--checksums-sha256', checksum]
+                with self.subTest(series=series, machine=machine), patch('platform.machine', return_value=machine), \
+                     patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value={'host': host}), \
+                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                    gate.main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertFalse(out.exists())
+            tools.assert_not_called()
+            remote.assert_not_called()
+            verify.assert_not_called()
+
+    @patch('platform.system', return_value='Linux')
+    @patch('platform.machine', return_value='x86_64')
+    def test_standalone_gateway_never_starts_remote_or_billed_series(self, machine, system):
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / 'report'
             release = self.candidate_dir(root)
