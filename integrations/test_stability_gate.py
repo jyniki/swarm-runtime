@@ -65,6 +65,7 @@ class LivePreflightTests(unittest.TestCase):
         self.assertNotIn('~/', explicit['setup_help']['connection'])
         self.providers.parent.mkdir(parents=True)
         self.providers.write_text(json.dumps(route_fixture.endpoints('https://example.invalid/v1')))
+        self.providers.chmod(0o600)
         self.env.pop('SWARM_WORKER_KEY')
         with patch.object(live, 'binary', return_value=Path(__file__)), patch.object(live, 'offline_route', return_value=('valid', 'a'*64)):
             _, keys = self.invoke('--preflight')
