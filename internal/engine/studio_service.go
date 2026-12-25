@@ -63,9 +63,10 @@ func studioBinding(c Config) (string, string, error) {
 
 func studioServiceCLI(ctx context.Context, args []string) error {
 	withoutBoot := len(args) == 3 && one(args[0], "restore", "status", "providers")
-	withBoot := len(args) == 4 && one(args[0], "stop", "catalog") && validInstance(args[3])
+	confirmed := len(args) == 5 && inferenceAction(args[0]) && args[4] == "--confirm"
+	withBoot := (confirmed || len(args) == 4 && one(args[0], "stop", "catalog")) && validInstance(args[3])
 	if !(withoutBoot || withBoot) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
-		return errors.New("expected restore|status|providers INSTANCE BINDING or stop|catalog INSTANCE BINDING BOOT_ID")
+		return errors.New("expected restore|status|providers INSTANCE BINDING or stop|catalog INSTANCE BINDING BOOT_ID or test-controller|test-worker INSTANCE BINDING BOOT_ID --confirm")
 	}
 	c, err := config()
 	if err != nil {
@@ -91,7 +92,7 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 		if withBoot {
 			s.Boot = args[3]
 		}
-		if args[0] == "catalog" && (!c.Grants[0].Control || !validStudioProviders(c.Providers)) {
+		if (confirmed || args[0] == "catalog") && (!c.Grants[0].Control || !validStudioProviders(c.Providers)) {
 			return errProviders
 		}
 		err := s.request(args[0])
@@ -188,6 +189,13 @@ func (s studioService) request(action string) error {
 	if err := json.NewEncoder(conn).Encode(studioControl{s, action}); err != nil {
 		return err
 	}
+	if inferenceAction(action) {
+		var result inferenceReceipt
+		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || "test-"+result.Role != action {
+			return errors.New("inference result unconfirmed; do not automatically retry")
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	if action == "catalog" {
 		var result catalogReceipt
 		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || len(result.Checks) != 2 {
@@ -227,7 +235,7 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 	defer cancel()
 	var stopping net.Conn
 	done := make(chan struct{})
-	catalog := make(chan struct{}, 1)
+	checking := make(chan struct{}, 1)
 	err = serveBound(child, c, claim.owner, ln, s.Boot, func(en *Engine) func() {
 		go func() {
 			defer close(done)
@@ -238,7 +246,7 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 				}
 				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 				var req studioControl
-				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) != nil || req.Instance != s.Instance || req.Binding != s.Binding || !one(req.Action, "status", "stop", "catalog") || (req.Action != "status" && req.Boot != s.Boot) {
+				if json.NewDecoder(io.LimitReader(conn, 512)).Decode(&req) != nil || req.Instance != s.Instance || req.Binding != s.Binding || (!one(req.Action, "status", "stop", "catalog") && !inferenceAction(req.Action)) || (req.Action != "status" && req.Boot != s.Boot) {
 					conn.Close()
 					continue
 				}
@@ -247,12 +255,12 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 					conn.Close()
 					continue
 				}
-				if req.Action == "catalog" {
+				if req.Action == "catalog" || inferenceAction(req.Action) {
 					select {
-					case catalog <- struct{}{}:
+					case checking <- struct{}{}:
 						go func() {
-							defer func() { <-catalog }()
-							s.serveCatalog(child, conn, c)
+							defer func() { <-checking }()
+							s.serveModelCheck(child, conn, c, req.Action)
 						}()
 					default:
 						conn.Close()

@@ -72,6 +72,8 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 ## 安装与 Studio 试用
 
+已授权的本机实例可[按通道测试一次生成](docs/model-chain.md#单独测试一次生成)。仅手动确认时调用所选模型，可能消耗额度。
+
 **已有本版平台包**：先核对归档来源和 SHA-256，解压后进入 `swarm-runtime`。只想试用可直接执行 `./bin/swarmctl version`。要将四个入口安装到独立目录，只需 Python 3.11+，无需 Go 或 Make：
 
 ```sh

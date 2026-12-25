@@ -120,6 +120,8 @@ Each option works independently. Configure any required client grants **before**
 | T3 Code | Configure `swarm acp --project sample --allow-runs`. Start a goal with `/new` and inspect it with `/status`. [ACP sessions](docs/acp.md) |
 | Multica Agent | Use `swarmctl multica grant sample --control`, a dedicated profile and explicit workspace, issue and project bindings. Run `make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1` for an isolated assignment, rerun and mention. Requires Multica CLI 0.16.1, its matching clean checkout and PostgreSQL 17, but no other workbench. [Prerequisites and options](docs/multica.md) |
 
+On a managed local Studio instance, [test one generation endpoint](docs/model-chain.md#单独测试一次生成) separately from the model catalog. Each explicitly confirmed test can consume quota.
+
 Use `swarmctl wait ID 900`, `swarmctl inspect ID` and `swarmctl evidence ID` to inspect the result. For a verified code delivery, review `git -C "$delivery" diff --cached` with `delivery` set to the returned path. Preserve the detached worktree until you save the changes. `swarmctl accept ID HASH` records human acceptance separately.
 
 ## Operations and development

@@ -23,6 +23,22 @@ def verify_setup(exe):
             self.end_headers()
             self.wfile.write(b'{"data":[{"id":"worker-v2"}]}')
 
+        def do_POST(self):
+            calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
+            payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if self.path == '/v1/responses':
+                assert payload == dict(model='owner/controller:2', input='Reply with exactly OK.', store=False,
+                    stream=False, max_output_tokens=64, reasoning=dict(effort='low'))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"model":"owner/controller:2","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}')
+            else:
+                assert payload == dict(model='worker-v2', messages=[dict(role='user', content='Reply with exactly OK.')],
+                    stream=False, max_tokens=64, reasoning_effort='low')
+                self.send_response(429)
+                self.end_headers()
+                self.wfile.write(b'private billing message')
+
     with ThreadingHTTPServer(('127.0.0.1', 0), Catalog) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -31,7 +47,8 @@ def verify_setup(exe):
         finally:
             server.shutdown()
             thread.join()
-    assert calls == [('/v1/models', True)]
+    assert calls == [('/v1/responses', True), ('/v1/chat/completions', True), ('/v1/models', True)]
+    print('PASS: each confirmed probe sent one fixed request to the selected route only; no automatic retry')
     print('PASS: explicit model catalog uses running service credentials once; stale boot, read-only and drift refused')
 
 
@@ -138,6 +155,17 @@ def exercise_setup(exe, endpoint):
                     catalog = [exe, 'studio', 'catalog', data['instance'], binding, reply['boot_id']]
                     assert not run(*catalog[:-1], '0'*24, ok=False, environment=session)
                     assert not run(*catalog[:-2], '0'*64, reply['boot_id'], ok=False, environment=session)
+                    for role in ('controller', 'worker'):
+                        probe = [exe, 'studio', 'test-'+role, *catalog[3:]]
+                        assert not run(*probe, ok=False, environment=session)
+                        assert not run(*probe[:-1], '0'*24, '--confirm', ok=False, environment=session)
+                        if write:
+                            result = json.loads(run(*probe, '--confirm', environment=session))
+                            assert result == dict(protocol='swarm/4', instance=data['instance'], binding=binding,
+                                boot_id=reply['boot_id'], role=role, model=models[role+'_model'],
+                                status='generated' if role=='controller' else 'limited')
+                        else:
+                            assert not run(*probe, '--confirm', ok=False, environment=session)
                     if write:
                         rows = [dict(role=role, model=models[role+'_model'], status='listed' if role=='worker' else 'not_listed')
                                 for role in ('controller','worker')]
@@ -152,6 +180,7 @@ def exercise_setup(exe, endpoint):
                     assert json.loads(run(*status, environment=session)) == dict(status='running',boot_id=reply['boot_id'])
                     run('git', 'remote', 'add', 'origin', 'https://example.invalid/drift.git')
                     assert not run(*catalog, ok=False, environment=session)
+                    assert not run(*probe, '--confirm', ok=False, environment=session)
                     assert not run(*providers, ok=False, environment=session)
                     assert not run(*status, ok=False, environment=session)
                     run(*stop, reply['boot_id'], ok=False, environment=session)

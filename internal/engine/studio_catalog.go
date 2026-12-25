@@ -14,15 +14,15 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-type catalogRow struct {
+type modelCheckRow struct {
 	Role   string `json:"role"`
 	Model  string `json:"model"`
 	Status string `json:"status"`
 }
 type catalogReceipt struct {
 	studioService
-	Protocol string       `json:"protocol"`
-	Checks   []catalogRow `json:"checks"`
+	Protocol string          `json:"protocol"`
+	Checks   []modelCheckRow `json:"checks"`
 }
 
 type catalogResult struct {
@@ -38,6 +38,25 @@ func (r catalogResult) forModel(model string) string {
 		return "listed"
 	}
 	return "not_listed"
+}
+
+func modelCheckFailure(code int) string {
+	switch code {
+	case http.StatusOK:
+		return ""
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusTooManyRequests:
+		return "limited"
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return "unsupported"
+	}
+	if code >= 300 && code < 400 {
+		return "redirect"
+	}
+	return "unknown"
 }
 
 func readCatalog(ctx context.Context, endpoint, key string) catalogResult {
@@ -57,21 +76,8 @@ func readCatalog(ctx context.Context, endpoint, key string) catalogResult {
 		return unknown
 	}
 	defer res.Body.Close()
-	switch res.StatusCode {
-	case http.StatusUnauthorized:
-		return catalogResult{status: "unauthorized"}
-	case http.StatusForbidden:
-		return catalogResult{status: "forbidden"}
-	case http.StatusTooManyRequests:
-		return catalogResult{status: "limited"}
-	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-		return catalogResult{status: "unsupported"}
-	case http.StatusOK:
-	default:
-		if res.StatusCode >= 300 && res.StatusCode < 400 {
-			return catalogResult{status: "redirect"}
-		}
-		return unknown
+	if status := modelCheckFailure(res.StatusCode); status != "" {
+		return catalogResult{status: status}
 	}
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -97,11 +103,11 @@ func readCatalog(ctx context.Context, endpoint, key string) catalogResult {
 	return catalogResult{ids: ids}
 }
 
-func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]catalogRow, error) {
+func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]modelCheckRow, error) {
 	if !validStudioProviders(endpoints) {
 		return nil, errProviders
 	}
-	rows := []catalogRow{{"controller", endpoints.ControllerModel, ""}, {"worker", endpoints.WorkerModel, ""}}
+	rows := []modelCheckRow{{"controller", endpoints.ControllerModel, ""}, {"worker", endpoints.WorkerModel, ""}}
 	type destination struct{ endpoint, key string }
 	groups := map[destination][]int{}
 	for i, address := range []string{endpoints.Controller, endpoints.Worker} {
@@ -125,13 +131,20 @@ func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]catalogRo
 	return rows, nil
 }
 
-func (s studioService) serveCatalog(parent context.Context, conn net.Conn, c Config) {
+func (s studioService) serveModelCheck(parent context.Context, conn net.Conn, c Config, action string) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
 	defer cancel()
 	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
 	binding, _, err := studioBinding(c)
 	if err != nil || binding != s.Binding || !c.Grants[0].Control || !c.Grants[0].valid(ctx, c) {
+		return
+	}
+	if inferenceAction(action) {
+		row, err := checkInference(ctx, c.Providers, strings.TrimPrefix(action, "test-"))
+		if err == nil && parent.Err() == nil {
+			_ = json.NewEncoder(conn).Encode(inferenceReceipt{s, Protocol, row})
+		}
 		return
 	}
 	rows, err := checkCatalog(ctx, c.Providers)
