@@ -1,6 +1,6 @@
 # Swarm Runtime 4.0.0-alpha.2 · 开发候选
 
-当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio 是单独构建的客户端。[验收对象](release-evidence.md#验收对象)列出验证所用的两个提交、客户端版本和发行预演。通过预演不代表已创建 tag 或发布安装包。
+当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio 是单独构建的客户端。[验收对象](release-evidence.md#验收对象)列出验证所用的两个提交、客户端版本和配对包校验值。本批是开发验收，尚未创建正式 tag 或发布安装包。
 
 ## 安装与验证边界
 
@@ -11,7 +11,7 @@
 
 ## 尚未放行
 
-1. 供应商来源可独立核实且生效推理强度可观察的 Runtime/Studio 端到端样本。当前已有 `a95187b` + Studio `3d72498` 的 `models: configured` 交付记录，但本机网关的上游归属未核实，`effective_effort` 为 `unknown`；该记录不满足此门槛。
+1. 供应商来源可独立核实且生效推理强度可观察的 Runtime/Studio 端到端样本。本批为回环模拟。此前 `a95187b` + Studio `3d72498` 有 `models: configured` 交付记录，但本机网关的上游归属未核实，`effective_effort` 为 `unknown`；该记录不满足此门槛。
 2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话。
 3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
 4. Developer ID 签名、公证、Gatekeeper、全新安装和卸载。
