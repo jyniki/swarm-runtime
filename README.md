@@ -167,7 +167,7 @@ swarmctl route-check
 
 ## 验证和发布
 
-`swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 16 个模拟场景。
+`swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 13 个模拟场景。
 
 任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。
 [目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)

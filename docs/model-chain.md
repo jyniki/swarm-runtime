@@ -15,7 +15,14 @@ Runtime 独立处理本地判档、生成和证据。工作台只提交授权的
 }
 ```
 
-Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的四字段对象单独保存到项目外的 `providers.json`。命令行使用 `swarmctl studio setup --project /absolute/path/to/demo --name sample --providers /absolute/path/to/providers.json`，也可以同时传 `--controller-url`、`--worker-url`、`--controller-model` 和 `--worker-model`。两种输入不能混用。核对预览后带相同参数和 `--confirm` 指纹确认。端点或模型变化需要重新预览；已有实例不自动迁移。
+Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的四字段对象单独保存到项目外的 `providers.json`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
+
+```sh
+swarmctl studio setup --project /absolute/path/to/demo --name sample \
+  --providers /absolute/path/to/providers.json --control --check go-test
+```
+
+核对 `control=true`、`check=go-test`、基线与模型，再用原参数追加 `--confirm <fingerprint>` 启动，以预览返回的指纹替换占位符。只读访问须同时去掉 `--control` 和 `--check go-test`。也可将 `--providers` 替换为 `--controller-url`、`--worker-url`、`--controller-model` 和 `--worker-model` 四个参数。两种输入不能混用。端点或模型变化需要重新预览；已有实例不自动迁移。
 
 模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 前缀（不区分大小写）与 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。生成回执必须匹配完整名称或请求 ID。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
 

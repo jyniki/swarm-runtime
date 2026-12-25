@@ -1,13 +1,13 @@
 # Swarm Runtime 4.0.0-alpha.2 · 开发候选
 
-当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio Build 9 是单独构建的客户端。本页描述本地开发验证，不代表已创建 tag 或发布安装包。各项实测及适用范围见[验收证据](release-evidence.md)。
+当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio Build 10 是单独构建的客户端。本页记录 `32a4439` 的隔离验证，不代表已创建 tag 或发布安装包。各项实测及适用范围见[验收证据](release-evidence.md)。
 
 ## 安装与验证边界
 
 - 只在空目录初始化。状态库安装头为 `swarm/4:native/3`，不接受先前只有 `swarm/4` 的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
 - [双模型配置](model-chain.md)仅包含两个端点与两个模型名。运行时按[任务结构](internal-routing.md)决定推理强度，不调用分类服务。`agent-status`、`route-check` 和 `doctor` 是诊断命令，不能证明上游可推理或账号有余额。
 - 发布检查以同一干净提交的 `SHA256SUMS` 和原生平台复验记录为准。配对包另核对 `pair.json` 中的两端提交与程序摘要。旧版 alpha.1 的 CI、包签名和配对记录均不作为本版证据。
-- [远端历史验收](remote-acceptance.md)对应 `d5ff99d`，不能替代本版 Linux、双节点 Git 交付和断线恢复实测。断开测试连接时保持 Mac 开机。
+- [远端验收](remote-acceptance.md)覆盖 Linux 原生构建、双节点 Git 交付、断线恢复与临时用户服务接管，均使用合成任务。断开测试连接时保持 Mac 开机。
 
 ## 尚未放行
 
@@ -15,7 +15,7 @@
 2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话。
 3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
 4. Developer ID 签名、公证、Gatekeeper、全新安装和卸载。
-5. 本批候选的 Linux 原生构建、跨机 Git 交付与常驻接管。客户端离线演练只断开测试连接。
+5. 远端真实模型长任务、常驻服务持续运行和故障接管。
 6. 正式 tag、GitHub Release 和外部贡献者从零安装复现。
 
 在这些项目完成前，不能把当前 Alpha 描述为稳定正式版。
