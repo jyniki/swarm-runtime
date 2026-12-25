@@ -2,7 +2,7 @@
 
 > 当前构建只支持 `swarm/4`。本文中的旧版日期、历史样本和合成宿主说明仅用于追溯，不能代替当前 Runtime 4 / Studio 0.10 的独立验收。当前状态以 [`docs/release-4.md`](release-4.md) 为准。
 
-Orca 固定动作 Demo 只接受同一发行包的 `4.0.0-alpha.2`。安装器在私有临时目录核对 `version`、`swarm/4`、`native/3`、任务判档器 `swarm/task-v1` 和 `group/swarm-controller` / `group/swarm-worker`。这个 Demo 不需要模型凭据，`route-check` 应仅报告两个通道都缺少端点。预检不通过时不创建目标目录。
+Orca 固定动作 Demo 只接受同一发行包的 `4.0.0-alpha.3`。安装器在私有临时目录核对 `version`、`swarm/4`、`native/3`、任务判档器 `swarm/task-v1` 和 `group/swarm-controller` / `group/swarm-worker`。这个 Demo 不需要模型凭据，`route-check` 应仅报告两个通道都缺少端点。预检不通过时不创建目标目录。
 
 **产品流程与联调不同**：任选一端独立使用，结果回原入口。本文的三端轮换是可选互操作实验，不能代替单端完整开发验收。见 [路线图](../ROADMAP.md) 与 [Studio 设计](studio.md)。
 
@@ -74,7 +74,7 @@ swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
 ```sh
 make build
 python3 -B integrations/orca/test_bridge.py
-python3 -B integrations/orca/install_demo.py --root "$HOME/.local/share/swarm-demo-4.0.0-alpha.2"
+python3 -B integrations/orca/install_demo.py --root "$HOME/.local/share/swarm-demo-4.0.0-alpha.3"
 ```
 
 只在已授权的独立测试 Bot 中使用命令输出的启动器路径。安装器不修改 Orca，也不覆盖或迁移已有目录。旧 Bot 绑定不会自动换成新入口。每次请求都核对 `runtime-manifest.json` 和 `swarmctl` 摘要，清单缺失、契约不符或程序变化时拒绝执行。清单用于发现安装漂移，不能代替发行包签名。模拟聊天验证不算真实宿主验收。

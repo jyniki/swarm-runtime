@@ -1,14 +1,14 @@
-# Swarm Runtime 4.0.0-alpha.2 · 开发候选
+# Swarm Runtime 4.0.0-alpha.3 · 开发候选
 
-当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio 是单独构建的客户端。[验收对象](release-evidence.md#验收对象)列出验证所用的两个提交、客户端版本和配对包校验值。本批是开发验收，尚未创建正式 tag 或发布安装包。
+当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio 是单独构建的客户端。[前批记录](release-evidence.md#验收对象)仅用于追溯，当前候选须按新提交重新验包。本批是开发验收，尚未创建正式 tag 或发布安装包。
 
 ## 安装与验证边界
 
-- 只在空目录初始化。状态库安装头为 `swarm/4:native/3`，不接受先前只有 `swarm/4` 的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
+- 只在空目录初始化。状态库安装头为 `swarm/4:native/3:4.0.0-alpha.3`，不接受其他版本或未绑定发行版本的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
 - [双模型配置](model-chain.md)仅包含两个端点与两个模型名。运行时按[任务结构](internal-routing.md)决定推理强度，不调用分类服务。`agent-status`、`route-check` 和 `doctor` 是诊断命令，不能证明上游可推理或账号有余额。
-- 发布检查以同一干净提交的 `SHA256SUMS` 和原生平台复验记录为准。配对包另核对 `pair.json` 中的两端提交与程序摘要。旧版 alpha.1 的 CI、包签名和配对记录均不作为本版证据。
-- [远端验收](remote-acceptance.md)覆盖 Linux 原生构建、双节点 Git 交付、断线恢复与临时用户服务接管，均使用合成任务。断开测试连接时保持 Mac 开机。
-- [GitHub 双平台发行预演](https://github.com/jyniki/swarm-runtime/actions/runs/51791200712)已通过。匿名检出、空缓存构建、Demo 与 `go install` 已在开发机复验。
+- 发布检查以同一干净提交的 `SHA256SUMS` 和原生平台复验记录为准。配对包另核对 `pair.json` 中的两端提交与程序摘要。旧版 的 CI、包签名和配对记录均不作为本版证据。
+- 上一批 alpha.2 的[远端验收](remote-acceptance.md)覆盖 Linux 原生构建、双节点 Git 交付、断线恢复与临时用户服务接管，均使用合成任务。断开测试连接时保持 Mac 开机。
+- 上一批 alpha.2 的[GitHub 双平台发行预演](https://github.com/jyniki/swarm-runtime/actions/runs/51791200712)已通过。匿名检出、空缓存构建、Demo 与 `go install` 已在开发机复验。
 
 ## 尚未放行
 

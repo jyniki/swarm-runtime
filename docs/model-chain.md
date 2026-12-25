@@ -37,6 +37,15 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample \
 
 ## 创建实例前查询模型
 
+创建实例前可单独验证生成，无需 Git 项目或另一端的配置。先核对目标地址与模型，将服务商 API Key 放入所选通道的进程环境变量 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`。下列两条命令任选一条，替换示例地址和模型后再执行：
+
+```sh
+swarmctl studio test-model controller https://example.com/v1 api/planner --confirm
+swarmctl studio test-model worker https://example.com/v1 api/editor --confirm
+```
+
+`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。超时或未知先核对服务端记录；不要将单次测试作为完整交付证据。正式启动和派工仍要求两端配置。
+
 在本机明确核对服务地址后，可用 `swarmctl studio list-models controller https://example.com/v1` 或把 `controller` 换成 `worker`。请用实际服务地址替换示例。命令只使用所选通道对应环境变量中的模型服务 API Key，一次 GET 请求访问该地址的 `/models`，不跟随跳转、不带项目内容、不创建实例、不生成回复。命令不读取 CLI 登录状态，不接受命令行密钥。不要把密钥放进地址。
 
 `status: ok` 时 `models` 为可选上游 ID，不带 Runtime 的本地前缀。列表去重排序，最多 2048 项。`filtered: true` 表示有条目被过滤或达到上限。Studio 在写入配置时给 ID 加上本地服务前缀，例如通用网关返回 `vendor/code`，保存为 `api/vendor/code`，实际发送 `vendor/code`。目录不支持或未列出时仍可手填；查询成功不代表模型支持对应的生成接口。已有实例的 `studio catalog` 仍只核对原有绑定，不列出其他模型。

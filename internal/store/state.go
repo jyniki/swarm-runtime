@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const evidenceFormat = protocol.Version + ":" + adapter.PolicyVersion
+const evidenceFormat = protocol.Version + ":" + adapter.PolicyVersion + ":" + protocol.RuntimeVersion
 
 const schemaSQL = ` CREATE TABLE runs(id TEXT PRIMARY KEY, state TEXT NOT NULL, updated TEXT NOT NULL, body BLOB NOT NULL);
  CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);

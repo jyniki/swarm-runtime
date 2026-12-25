@@ -4,9 +4,12 @@
 
 ## Unreleased
 
+- **单端验证**：`studio test-model` 在创建实例前按指定通道、地址和模型发送一次固定请求，必须显式确认。不会创建 Run，也不要求另一端配置。
+- **仅同版恢复**：安装记录绑定当前 Runtime 发行版本。旧版或无发行版本的记录只返回诊断；请在新的空目录创建实例。
+
 - **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
 - **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
-- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3` 安装头。只支持全新安装和同版恢复，不转换旧状态。
+- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3:4.0.0-alpha.3` 安装头。只支持全新安装和同版恢复，不转换旧状态。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
 - **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
 - **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。

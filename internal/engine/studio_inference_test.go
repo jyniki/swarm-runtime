@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,52 @@ import (
 
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
+
+func TestDraftInference(t *testing.T) {
+	for _, role := range []string{"controller", "worker"} {
+		t.Run(role, func(t *testing.T) {
+			t.Setenv("SWARM_CONTROLLER_KEY", "")
+			t.Setenv("SWARM_WORKER_KEY", "")
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var body map[string]any
+				if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer draft-only" || json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != "vendor/code" || body["stream"] != false {
+					t.Error("unexpected draft request")
+				}
+				if role == "controller" {
+					if r.URL.Path != "/v1/responses" || body["input"] != "Reply with exactly OK." || body["max_output_tokens"] != float64(64) || body["store"] != false || body["reasoning"] == nil {
+						t.Error("invalid Responses test")
+					}
+					io.WriteString(w, `{"model":"vendor/code","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`)
+				} else {
+					if r.URL.Path != "/v1/chat/completions" || body["max_tokens"] != float64(64) || body["reasoning_effort"] == nil || string(jsonBytes(body["messages"])) != `[{"content":"Reply with exactly OK.","role":"user"}]` {
+						t.Error("invalid chat test")
+					}
+					w.WriteHeader(429)
+					io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+				}
+			}))
+			defer server.Close()
+			url := server.URL + "/v1/"
+			args := []string{role, url, "api/vendor/code", "--confirm"}
+			if _, err := draftInference(t.Context(), args); err == nil {
+				t.Fatal("missing key")
+			}
+			t.Setenv("SWARM_"+strings.ToUpper(role)+"_KEY", "draft-only")
+			for _, invalid := range [][]string{args[:3], append(args, "extra"), {role, url, "api/model", "--yes"}, {role, url, "group/swarm-worker", "--confirm"}, {role, url, "api/draft-only", "--confirm"}, {role, url + "?a=b", "api/model", "--confirm"}, {"unknown", url, "api/model", "--confirm"}} {
+				if _, err := draftInference(t.Context(), invalid); err == nil || calls.Load() != 0 {
+					t.Fatal("invalid draft accepted")
+				}
+			}
+			row, err := draftInference(t.Context(), args)
+			want := map[string]string{"controller": "generated", "worker": "quota_exhausted"}[role]
+			if err != nil || row.Status != want || row.Role != role || row.Model != args[2] || row.Protocol != Protocol || calls.Load() != 1 {
+				t.Fatal(row, err, calls.Load())
+			}
+		})
+	}
+}
 
 func TestStudioInference(t *testing.T) {
 	t.Setenv("SWARM_CONTROLLER_KEY", "fixture-controller")

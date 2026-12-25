@@ -1,4 +1,4 @@
-# Runtime 4.0.0-alpha.2 · 本地开发验收
+# Runtime 4.0.0-alpha.2 · 前批本地开发验收（不计入 alpha.3）
 
 本批使用自建 Git Demo、固定动作和回环模型服务，没有验证真实供应商。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 

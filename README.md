@@ -1,4 +1,4 @@
-# Swarm Runtime 4.0.0-alpha.2
+# Swarm Runtime 4.0.0-alpha.3
 
 [![Offline verification](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml) [![Security checks](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -168,6 +168,8 @@ swarmctl route-check
 `inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。`max_run_seconds` 包含暂停时间，`max_inference_requests` 保守预留每次生成；达到 Runtime 或 Codex 上游请求额度就停止。当前契约不接受金额预算字段。
 
 ## 验证和发布
+
+创建实例前可用 [`swarmctl studio test-model`](docs/model-chain.md) 单独验证一个服务。需明确确认一次短生成，可能消耗额度，无需配置另一端。
 
 `swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 13 个模拟场景。
 

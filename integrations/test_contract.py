@@ -88,6 +88,8 @@ def check_install(exe):
             "installation",
             "db",
             "evidence",
+            "unversioned",
+            "previous",
             "missing",
             "schema",
             "single",
@@ -135,6 +137,10 @@ def check_install(exe):
                             db.execute("UPDATE installation SET format='swarm/3'")
                         if case == "evidence":
                             db.execute("UPDATE installation SET evidence='swarm/3'")
+                        if case == "unversioned":
+                            db.execute("UPDATE installation SET evidence='swarm/4:native/3'")
+                        if case == "previous":
+                            db.execute("UPDATE installation SET evidence='swarm/4:native/3:4.0.0-alpha.2'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()

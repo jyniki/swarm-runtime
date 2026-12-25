@@ -29,6 +29,7 @@ const usage = `Swarm Runtime
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl studio list-models controller|worker BASE_URL
+  swarmctl studio test-model controller|worker BASE_URL PROVIDER/MODEL --confirm
   swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --controller-model ID --worker-model ID] [--confirm FINGERPRINT]
   swarmctl studio restore|status|providers INSTANCE BINDING | studio stop|catalog INSTANCE BINDING BOOT_ID
   swarmctl studio test-controller|test-worker INSTANCE BINDING BOOT_ID --confirm
@@ -278,6 +279,13 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	if op == "acp" {
 		return acp(ctx, args)
+	}
+	if op == "studio" && len(args) > 0 && args[0] == "test-model" {
+		receipt, err := draftInference(ctx, args[1:])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
 	}
 	if op == "studio" && len(args) > 0 && args[0] == "list-models" {
 		receipt, err := discoverModels(ctx, args[1:])

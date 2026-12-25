@@ -49,13 +49,21 @@ func (m nativeProviderAdapter) Generate(ctx context.Context, req adapter.Provide
 	if req.Session == "" || json.Unmarshal(req.Payload, &payload) != nil || json.Unmarshal(payload["model"], &group) != nil || group != req.Group || !one(group, routing.ControllerGroup, routing.WorkerGroup) {
 		return nil, d, errProviders
 	}
-	sent, err := routing.Effort(group, req.Target)
+	endpoint, model := m.endpoints.Worker, m.endpoints.WorkerModel
+	if group == routing.ControllerGroup {
+		endpoint, model = m.endpoints.Controller, m.endpoints.ControllerModel
+	}
+	return postGeneration(ctx, group, endpoint, model, req.Accept, payload, d)
+}
+
+func postGeneration(ctx context.Context, group, endpoint, model, accept string, payload map[string]json.RawMessage, d adapter.Decision) (*http.Response, adapter.Decision, error) {
+	sent, err := routing.Effort(group, d.Target)
 	if err != nil {
 		return nil, d, errProviders
 	}
-	stage, endpoint, path, model := "worker", m.endpoints.Worker, "/chat/completions", m.endpoints.WorkerModel
+	stage, path := "worker", "/chat/completions"
 	if group == routing.ControllerGroup {
-		stage, endpoint, path, model = "controller", m.endpoints.Controller, "/responses", m.endpoints.ControllerModel
+		stage, path = "controller", "/responses"
 		delete(payload, "reasoning_effort")
 		reasoning := map[string]json.RawMessage{}
 		if raw, ok := payload["reasoning"]; ok && (json.Unmarshal(raw, &reasoning) != nil || reasoning == nil) {
@@ -68,7 +76,7 @@ func (m nativeProviderAdapter) Generate(ctx context.Context, req adapter.Provide
 		payload["reasoning_effort"] = jsonBytes(sent)
 	}
 	payload["model"] = jsonBytes(modelID(model))
-	res, err := nativePost(ctx, stage, endpoint, path, req.Accept, jsonBytes(payload))
+	res, err := nativePost(ctx, stage, endpoint, path, accept, jsonBytes(payload))
 	if err != nil {
 		return nil, d, err
 	}
