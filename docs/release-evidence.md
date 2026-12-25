@@ -1,6 +1,6 @@
 # Runtime 4.0.0-alpha.2 · 本地开发验收
 
-本批使用自建 Git Demo、`swarm/4`、`native/3` 与本地 `swarm/task-v1`。运行时仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。下列检查不调用外部推理服务。
+本页区分回环模拟和配置端点实连证据。实连样本只向已选服务端点发模型请求，并用自建 Git Demo；未独立核验的模型来源或推理强度保持未知。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
 ## 当前候选 · Runtime `a95187b`
 
