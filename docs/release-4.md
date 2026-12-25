@@ -1,6 +1,6 @@
 # Swarm Runtime 4.0.0-alpha.2 · 开发候选
 
-当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio Build 10 是单独构建的客户端。本页记录 `32a4439` 的隔离验证，不代表已创建 tag 或发布安装包。各项实测及适用范围见[验收证据](release-evidence.md)。
+当前源码使用 `swarm/4`、`native/3` 和 `swarm/task-v1`。Runtime 可独立使用；Studio 是单独构建的客户端。[验收对象](release-evidence.md#验收对象)列出验证所用的两个提交、客户端版本和发行预演。通过预演不代表已创建 tag 或发布安装包。
 
 ## 安装与验证边界
 

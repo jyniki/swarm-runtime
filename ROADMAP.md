@@ -8,10 +8,10 @@
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、本机受授权模型目录检查已实现。`native/3` 双通道与内建判档已在 `32a4439` 通过 macOS 与 Linux `make release-check`，详见[验收证据](docs/release-evidence.md)。|真实模型自主交付和正式合并发布；变更发行输入后须按新提交验包。|
-|工作台|Studio 模型目录功能用受信任 Runtime、loopback Provider 与合成密钥实连；Orca、T3、Multica 的既有样本与本机已推理服务分别判定。|本轮目录功能的 Orca/T3/Multica 原生操作；Orca 正式宿主身份仍须独立验收。|
-|Studio|Build 10 (`7181841`) 开发版 `make verify`、`make package` 和目录实连通过；257 条 SSE 重连零新 Run/Attempt。与 `32a4439` 配对身份及 SSH 恢复通过。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
-|容量与节点|Git 候选传递、只读节点和回执核销有本地测试；本机 LayerFS 投影与共享专项通过；`32a4439` 通过[双节点 Git、断线交付与临时服务移交](docs/remote-acceptance.md)合成专项。|并发容量、远端常驻和接管仍需独立专项；关机续跑不由本批断线门禁替代。|
+|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、本机受授权模型目录检查已实现。`native/3` 双通道与内建判档已在 `a578748` 通过 macOS 与 Linux `make release-check`，详见[验收证据](docs/release-evidence.md)。|真实模型自主交付和正式合并发布；变更发行输入后须按新提交验包。|
+|工作台|CLI、Studio Bridge、Orca MCP 模拟身份、临时 T3 ACP 和 Multica Profile 各有独立 Run，均使用回环模型。|本轮目录功能的 Orca/T3/Multica 原生操作；Orca 正式宿主身份仍须独立验收。|
+|Studio|[当前配对候选](docs/release-evidence.md#验收对象)的 `make verify`、`make package` 和本机设置实连通过；模型来源在核对与创建前重新检查；257 条 SSE 重连零新 Run/Attempt。配对身份及 SSH 恢复通过。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
+|容量与节点|Git 候选传递、只读节点和回执核销有本地测试；本机 LayerFS 投影与共享专项通过；`a578748` 通过[双节点 Git、断线交付与临时服务移交](docs/remote-acceptance.md)合成专项。|并发容量、远端常驻和接管仍需独立专项；关机续跑不由本批断线门禁替代。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
 
