@@ -31,7 +31,14 @@ func TestStudioInference(t *testing.T) {
 		{"unexpected", 200, strings.Replace(valid, "OK", "private", 1), "unknown"},
 		{"oversize", 200, valid + strings.Repeat(" ", 70000), "unknown"},
 		{"unauthorized", 401, "private", "unauthorized"}, {"forbidden", 403, "private", "forbidden"},
-		{"limited", 429, "private", "limited"}, {"redirect", 307, "private", "redirect"}, {"invalid", 400, "private", "rejected"},
+		{"unknown limit", 429, "private", "limit_unspecified"},
+		{"quota", 429, `{"error":{"code":"insufficient_quota","message":"private"}}`, "quota_exhausted"},
+		{"rate", 429, `{"error":{"code":"rate_limit_exceeded"}}`, "rate_limited"},
+		{"generic", 429, `{"error":{"type":"rate_limit_error","message":"insufficient_quota"}}`, "limit_unspecified"},
+		{"conflict", 429, `{"error":{"type":"insufficient_quota","code":"rate_limit_exceeded"}}`, "limit_unspecified"},
+		{"oversize limit", 429, `{"error":{"type":"usage_limit_reached"}}` + strings.Repeat(" ", 65536), "limit_unspecified"},
+		{"auth takes precedence", 401, `{"error":{"type":"usage_limit_reached"}}`, "unauthorized"},
+		{"redirect", 307, "private", "redirect"}, {"invalid", 400, "private", "rejected"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls atomic.Int32

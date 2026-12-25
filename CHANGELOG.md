@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
 - **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
 - **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3` 安装头。只支持全新安装和同版恢复，不转换旧状态。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。

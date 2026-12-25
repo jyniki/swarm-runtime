@@ -50,7 +50,7 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
 		return "rejected"
 	}
-	if status := modelCheckFailure(resp.StatusCode); status != "" {
+	if status := modelCheckFailure(resp); status != "" {
 		return status
 	}
 	const limit = 64 << 10

@@ -40,7 +40,8 @@ func (r catalogResult) forModel(model string) string {
 	return "not_listed"
 }
 
-func modelCheckFailure(code int) string {
+func modelCheckFailure(res *http.Response) string {
+	code := res.StatusCode
 	switch code {
 	case http.StatusOK:
 		return ""
@@ -49,7 +50,7 @@ func modelCheckFailure(code int) string {
 	case http.StatusForbidden:
 		return "forbidden"
 	case http.StatusTooManyRequests:
-		return "limited"
+		return rejectedFailure(code, res.Body, "", "")
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		return "unsupported"
 	}
@@ -76,7 +77,7 @@ func readCatalog(ctx context.Context, endpoint, key string) catalogResult {
 		return unknown
 	}
 	defer res.Body.Close()
-	if status := modelCheckFailure(res.StatusCode); status != "" {
+	if status := modelCheckFailure(res); status != "" {
 		return catalogResult{status: status}
 	}
 	const limit = 1 << 20

@@ -37,7 +37,7 @@ def verify_setup(exe):
                     stream=False, max_tokens=64, reasoning_effort='low')
                 self.send_response(429)
                 self.end_headers()
-                self.wfile.write(b'private billing message')
+                self.wfile.write(b'{"error":{"code":"usage_limit_reached","message":"private billing message"}}')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Catalog) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -163,7 +163,7 @@ def exercise_setup(exe, endpoint):
                             result = json.loads(run(*probe, '--confirm', environment=session))
                             assert result == dict(protocol='swarm/4', instance=data['instance'], binding=binding,
                                 boot_id=reply['boot_id'], role=role, model=models[role+'_model'],
-                                status='generated' if role=='controller' else 'limited')
+                                status='generated' if role=='controller' else 'quota_exhausted')
                         else:
                             assert not run(*probe, '--confirm', ok=False, environment=session)
                     if write:

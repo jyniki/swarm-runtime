@@ -61,7 +61,12 @@ func TestStudioCatalogResponses(t *testing.T) {
 		code       int
 		body, want string
 	}{
-		{401, "private", "unauthorized"}, {403, "", "forbidden"}, {429, "", "limited"}, {404, "", "unsupported"}, {405, "", "unsupported"}, {500, "", "unknown"}, {302, "", "redirect"},
+		{401, "private", "unauthorized"}, {403, "", "forbidden"}, {429, "", "limit_unspecified"},
+		{429, `{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
+		{429, `{"error":{"code":"rate_limit_exceeded"}}`, "rate_limited"},
+		{429, `{"error":{"message":"insufficient_quota"}}`, "limit_unspecified"},
+		{403, `{"error":{"code":"insufficient_quota"}}`, "forbidden"},
+		{404, "", "unsupported"}, {405, "", "unsupported"}, {500, "", "unknown"}, {302, "", "redirect"},
 		{200, `{"data":[]}`, "not_listed"}, {200, `{"data":null}`, "unknown"}, {200, `{"data":[{"id":"test"},{}]}`, "unknown"}, {200, `{"data":[{"id":"test"}],"error":"bad"}`, "unknown"}, {200, `{"data":[]} trailing`, "unknown"}, {200, `{"data":[]}` + strings.Repeat(" ", 2<<20), "unknown"},
 	} {
 		t.Run(fmt.Sprint(tc.code, tc.want), func(t *testing.T) {

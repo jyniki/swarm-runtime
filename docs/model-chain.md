@@ -60,7 +60,7 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID --confirm
 
 总控走 Responses，并行执行走 Chat Completions。复用原生模型与判档策略，只发固定文本 `Reply with exactly OK.`，非流式，最多 64 个输出 token。无项目、对话或工具内容，不写 Run，不自动重试，不跟随重定向。目录结果不影响能否单独测试。
 
-`generated` 仅表示返回的模型 ID 与请求一致，且接口按预期完成并返回 `OK`。`model_mismatch` 表示返回的 ID 不一致（包括可能的版本别名），`rejected` 表示请求参数被拒绝，`limited` 表示限流或额度受限。`unknown`、超时或未取得回执时，请求可能已被处理；先核对服务端记录。生成测试不证明工具调用、实际推理档位、剩余额度或完整交付。
+`generated` 仅表示返回的模型 ID 与请求一致，且接口按预期完成并返回 `OK`。`model_mismatch` 表示返回的 ID 不一致（包括可能的版本别名），`rejected` 表示请求参数被拒绝，目录检查和单次生成的 HTTP 429 使用任务执行时相同的错误分类：`quota_exhausted` 表示额度耗尽，`rate_limited` 表示请求限流，`limit_unspecified` 表示未说明原因或证据冲突。仅根据结构化错误码判断，不从正文猜测原因，不回传原文，不自动重试。`unknown`、超时或未取得回执时，请求可能已被处理；先核对服务端记录。生成测试不证明工具调用、实际推理档位、剩余额度或完整交付。
 
 ## 每轮推理强度
 
