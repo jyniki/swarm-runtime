@@ -107,6 +107,8 @@ After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and reta
 }
 ```
 
+Before a live demo, run `python3 -B integrations/live.py --preflight` from the built source checkout. This checks local tools, `~/.config/swarm/providers.json` and the presence of `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY`. Exit 0 means local inputs are ready; no model is contacted and no task is dispatched. [Preflight details](docs/model-chain.md#真实模型验收前的离线预检).
+
 `route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 13 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `quota_exhausted` and `rate_limited`.
 ## Choose one client
 

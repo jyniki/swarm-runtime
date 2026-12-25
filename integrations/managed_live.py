@@ -16,7 +16,7 @@ import time
 
 if "DRILL" not in globals():
     from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
-    from live import coordinator, prepare
+    from live import coordinator, demo_limits, prepare
 
 
 WINDOWS = (54, 120, 300)
@@ -555,7 +555,7 @@ def main(argv=None, *, candidate=None):
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_providers, prepare, coordinator,
+            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_keys, fixture.demo_providers, demo_limits, prepare, coordinator,
             wait_for, publish, clock_offset, host_service
         ]
     )

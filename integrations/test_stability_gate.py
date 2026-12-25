@@ -22,6 +22,66 @@ from interval_demo import VERIFY, check_failure, verify_routes
 from stability_gate import evaluate
 
 
+class LivePreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.providers = self.home / '.config/swarm/providers.json'
+        self.out = self.home / 'unused'
+        self.env = self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'PATH': ''}, clear=True))
+        self.exercise = self.enterContext(patch.object(live, 'exercise', side_effect=AssertionError('unexpected dispatch')))
+
+    def invoke(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = live.main(list(args))
+        self.assertNotIn('PRIVATE_SENTINEL', output.getvalue())
+        self.assertNotIn(str(self.home), output.getvalue())
+        self.assertFalse(self.out.exists())
+        self.exercise.assert_not_called()
+        return code, json.loads(output.getvalue())
+
+    def test_missing_requirements_reported_together_and_execute_stops_before_gateway(self):
+        exe = str(self.home / 'missing')
+        for args in [('--preflight',), ('--execute', '--output', str(self.out))]:
+            code, result = self.invoke(*args, '--bin', exe, '--entry', 'studio', '--question')
+            self.assertNotEqual(0, code)
+            self.assertFalse(result['ready'])
+            self.assertEqual(result['limits']['max_inference_requests'], 20)
+            self.assertEqual(set(result['missing_tools']), {'git','codex','jcode','swift','swarmctl'})
+            self.assertEqual(result['providers'], 'missing')
+            self.assertEqual(result['studio'], 'missing')
+            self.assertCountEqual(result['missing_keys'], ['SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY'])
+
+    def test_preflight_rejects_legacy_file_and_bad_key_without_disclosing_input(self):
+        self.providers.parent.mkdir(parents=True)
+        self.providers.write_text('{"classifier":"PRIVATE_SENTINEL"}')
+        self.env.update(SWARM_WORKER_KEY='PRIVATE_SENTINEL\n', SWARM_CONTROLLER_KEY='PRIVATE_SENTINEL')
+        code, result = self.invoke('--preflight', '--entry', 'repair')
+        self.assertNotEqual(code, 0)
+        self.assertEqual(result['providers'], 'invalid')
+        self.assertEqual(result['missing_keys'], ['SWARM_WORKER_KEY'])
+        self.assertEqual(result['limits']['max_inference_requests'], 28)
+
+    def test_changed_pin_stops_before_coordinator_and_submission(self):
+        exe = Path(__file__)
+        for key in ['binary_sha256', 'policy_fingerprint']:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                expected = dict(binary_sha256=gate.digest(exe), policy_fingerprint='b'*64)
+                stale = dict(expected, **{key: 'f'*64})
+                with patch.object(live, 'prepare', return_value=(None, None, {}, expected)), \
+                     patch.object(live, 'coordinator', side_effect=AssertionError('coordinator started')):
+                    with self.assertRaisesRegex(RuntimeError, 'changed'):
+                        with live.service(exe, Path(tmp), None, pin=stale):
+                            self.fail('live submission started')
+
+    def test_preflight_rejects_ambiguous_switches(self):
+        for args in [[], ['--execute'], ['--preflight','--execute'], ['--preflight','--question'],
+                     ['--preflight','--output', str(self.out)], ['--exec','--output',str(self.out)]]:
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                live.main(args)
+        self.exercise.assert_not_called()
+
+
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.probe = self.enterContext(patch.object(route_fixture, 'replay', return_value={

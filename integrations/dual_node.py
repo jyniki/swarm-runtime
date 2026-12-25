@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from fixture import binary, demo_providers, without_provider_keys
+from fixture import binary, demo_keys, demo_providers, without_provider_keys
 from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
@@ -316,7 +316,7 @@ def peer_runner(release, expected):
         raise ValueError("expected a 7-40 digit lowercase Git revision")
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("expected full binary SHA-256")
-    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER + inspect.getsource(demo_providers)
+    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER + inspect.getsource(demo_keys) + "\n" + inspect.getsource(demo_providers)
 
 
 def verify_peer(candidate, evidence, policy):

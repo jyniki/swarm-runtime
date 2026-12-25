@@ -98,6 +98,30 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`。两次模拟 429 都应只尝试一次。`swarmctl inspect RUN_ID` 中 `model_failure=quota_exhausted` 表示额度耗尽，`rate_limited` 表示限流；原因不确定时记录 `limit_unspecified`。`responses_required` 表示需核对总控账户的 Responses 工具调用能力。
 
+## 真实模型验收前的离线预检
+
+从 Runtime 源码根目录运行，默认检查 `bin/swarmctl`，也可用 `--bin` 指定自己已核验的程序。普通用户试用离线 Demo 无需配置供应商。
+
+```sh
+make build
+python3 -B integrations/live.py --preflight
+python3 -B integrations/live.py --preflight --entry studio --studio-dir /path/to/swarm-studio
+```
+
+预检不提交 Goal、不启动 Git、Codex、Jcode 或工作台，也不访问模型服务。仅在临时目录中初始化独立配置，以占位值运行 Runtime 的 `route-check`，退出后清理。不会使用或改写已有实例。报告不输出地址、模型名和密钥；用 `policy_fingerprint` 对照两次预检的路由配置，换密钥不会改变该值。
+
+| 结果 | 如何处理 |
+| --- | --- |
+| `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
+| `providers: missing` | 把上面的四字段对象单独保存为 `~/.config/swarm/providers.json`，不要放入项目或写入密钥。 |
+| `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
+| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/4`、`native/3`、`swarm/task-v1`，重新构建后复查。 |
+| `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。空白、换行和非可打印 ASCII 字符会被拒绝。 |
+
+`ready=true`、退出码 0 仅表示本机输入齐备，不验证认证、网络、可用额度或模型能力。检查失败返回 1；参数错误返回 2。`--preflight` 不接受 `--output`，也不会自动进入真实执行。
+
 ## 显式使用真实上游的隔离测试
 
-仅在有授权且具备可用模型环境时运行。将四字段配置对象保存到各主机自己的 `~/.config/swarm/providers.json`，由当前用户持有，组和其他用户不可写，密钥仍来自本机进程环境。使用全新的输出目录：`python3 -B integrations/live.py --execute --output /new/evidence`。脚本先做本机模拟检查，再使用独立 Demo。分别保留模型实测、各工作台和[远端专项](stability-gate.md)的回执，不把模拟结果算成实测。
+确认有权使用两个服务后，才可运行 `python3 -B integrations/live.py --execute --output /new/evidence`。输出目录必须未使用。命令会重新预检，先运行本机模拟检查，再在临时 Git Demo 上执行一次可能消耗额度的任务。执行前核对本次预检与实际程序、路由指纹，发生变化则停止。预检报告中的 `runs`、`model_requests` 仅指预检阶段；实际结果查看 `evidence.json` 和退出码。
+
+任务只允许修改 `intervals.py`、`serialize.py`，保护 `verify.py`。默认 CLI、T3、Orca 和 Studio 最多 16 次生成请求；Studio 加 `--question` 最多 20 次，`--entry repair` 专项最多 28 次。单个 Run 最长 210 秒，不含构建和预检。Orca 使用模拟聊天身份。每个入口独立验收，[远端专项](stability-gate.md)另行执行。

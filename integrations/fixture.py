@@ -35,7 +35,15 @@ def without_provider_keys():
             if not (name.startswith('SWARM_') and name.endswith('_KEY'))}
 
 
-def demo_providers(home):
+def demo_keys():
+    import os
+    import re
+
+    return {name: value if re.fullmatch(r'[!-~]+', value := os.getenv(name, '')) else None
+            for name in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY')}
+
+
+def demo_providers(home, *, check_keys=True):
     import json
     import os
     import re
@@ -50,9 +58,12 @@ def demo_providers(home):
     path = home/'.config/swarm/providers.json'
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         meta = os.fstat(stream.fileno())
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022:
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022 or meta.st_size > 16384:
             raise ValueError('Expected host-owned provider endpoints')
-        providers = json.load(stream, object_pairs_hook=unique_fields)
+        raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError('Provider file too large')
+        providers = json.loads(raw, object_pairs_hook=unique_fields)
     roles = {'controller', 'worker'}
     models = {role + '_model' for role in roles}
     if (not isinstance(providers, dict) or set(providers) != roles | models
@@ -64,7 +75,9 @@ def demo_providers(home):
         if (len(model) > 128 or provider.lower() == 'group' or identifier == 'unknown'
                 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
             raise ValueError('Invalid provider model')
-    keys = {f'SWARM_{role.upper()}_KEY' for role in roles}
-    if not all(os.getenv(name, '').strip() for name in keys):
+    if not check_keys:
+        return providers, {}
+    keys = demo_keys()
+    if not all(keys.values()):
         raise ValueError('Missing host provider environment')
-    return providers, {name:os.environ[name] for name in keys}
+    return providers, keys
