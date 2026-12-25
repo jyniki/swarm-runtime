@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-25（上海）｜Runtime 4.0.0-alpha.3 产品化与开源候选｜[当前候选与放行范围](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
+2026-12-26（上海）｜Runtime 4.0.0-alpha.3 产品化与开源候选｜[当前候选与放行范围](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。`swarm/4` 正在独立验收，历史证据不计入放行。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
@@ -8,10 +8,10 @@
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、建项前查目录与单通道测试生成已实现。`native/3` 双通道与内建判档已在 `602b9f5` 通过 macOS 与 Linux `make release-check`，详见[验收证据](docs/release-evidence.md)。|真实模型自主交付和正式合并发布；变更发行输入后须按新提交验包。|
+|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、建项前查目录与单通道测试生成已实现。`native/3` 双通道与内建判档已在 `1b53a6d` 通过 macOS 与 Linux `make release-check`，详见[验收证据](docs/release-evidence.md)。|真实模型自主交付和正式合并发布；变更发行输入后须按新提交验包。|
 |工作台|CLI、Studio Bridge、Orca MCP 模拟身份、临时 T3 ACP 和 Multica Profile 各有独立 Run，均使用回环模型。|本轮目录功能的 Orca/T3/Multica 原生操作；Orca 正式宿主身份仍须独立验收。|
 |Studio|[当前配对候选](docs/release-evidence.md#验收对象)的开发签名、隔离安装与重装、同版恢复、回环模型交付和 SSH 恢复通过；257 条 SSE 重连零新增 Run 或 Attempt。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
-|容量与节点|Git 候选传递、只读节点和回执核销有本地测试；历史[本机容量对照](docs/capacity.md)完成 24 个 Run、102 个任务，LayerFS 投影与共享专项通过，不计入本版放行；`602b9f5` 通过[双节点 Git、断线交付与临时服务移交](docs/remote-acceptance.md)合成专项。|真实模型并发容量、远端常驻和长期接管仍需独立专项；关机续跑不由本批断线门禁替代。|
+|容量与节点|Git 候选传递、只读节点和回执核销有本地测试；历史[本机容量对照](docs/capacity.md)完成 24 个 Run、102 个任务，LayerFS 投影与共享专项通过，不计入本版放行；`1b53a6d` 通过[双节点 Git、断线交付与临时服务移交](docs/remote-acceptance.md)合成专项。|真实模型并发容量、远端常驻和长期接管仍需独立专项；关机续跑不由本批断线门禁替代。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
 
@@ -41,7 +41,7 @@
 |Codex 总控：规划、决策、验收|`group/swarm-controller`|每实例显式选择|
 |Jcode 并行：开发、测试、修复|`group/swarm-worker`|每实例显式选择|
 
-模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/3` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。真实 DeepSeek Worker 已通过一次独立生成，仍缺总控 Responses 实测。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
+模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/3` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。前批真实 DeepSeek Worker 已通过一次独立生成，仍缺总控 Responses 实测。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 

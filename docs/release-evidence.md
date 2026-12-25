@@ -1,22 +1,22 @@
 # Runtime 4.0.0-alpha.3 · 开发候选验收
 
-完整交付使用自建 Git Demo 和回环模型。真实服务只验证了 Worker 的一次生成。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
+完整交付使用自建 Git Demo 和回环模型。本批不调用真实模型服务。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
 ## 验收对象
 
 | 对象 | 标识 | 本批验证范围 |
 | --- | --- | --- |
-| Runtime | [`602b9f578c7b4678874a8e2507cfec32b6e89f3d`](https://github.com/jyniki/swarm-runtime/commit/602b9f578c7b4678874a8e2507cfec32b6e89f3d) | [双平台 CI](https://github.com/jyniki/swarm-runtime/actions/runs/51808589137)、[安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51808589144)、两台主机各自执行 `make release-check` |
-| Studio | `0.10.0-alpha.25` Build 27 · `b7a625ea9681d665cae834b681f5ac1bae67373f` | macOS arm64 本机开发签名、配对、隔离安装与重装、回环交付、SSH 恢复 |
+| Runtime | [`1b53a6dc265b4fc5d0e34ea1efe398ada346a621`](https://github.com/jyniki/swarm-runtime/commit/1b53a6dc265b4fc5d0e34ea1efe398ada346a621) | [双平台 CI](https://github.com/jyniki/swarm-runtime/actions/runs/51811837679)、[安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51811837731)、两台主机各自执行 `make release-check`；CI 链接指向该提交，按页面状态判断 |
+| Studio | `0.10.0-alpha.25` Build 27 · `902446edaea26038335b26a85447b50cbf96bcbc` | macOS arm64 本机开发签名、配对、隔离安装与重装、回环交付、SSH 恢复 |
 
 只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。
 
-- macOS arm64 和 Linux amd64 使用 Go 1.27.5，源码输入摘要 `a88f1e0d6c74a9714340875947cf334df06f5a36419206e4c00ddda7fa171a09`。两个程序、两个归档、两个 SBOM 和 Demo 共七项成品摘要一致。Linux 端直接从 Git 检出。两端的宿主记录各不相同，详见[远端验收](remote-acceptance.md)。
-- 本批 macOS 构建的 `SHA256SUMS` 文件摘要为 `df41ceb947fde4378f01b49aea04ef306c25eb60d467fa543047341d27d7b315`；配对 ZIP 的 SHA-256 为 `e7ed2596fdb9fb6aa7d1c0fa11429a4db4b3b57a91ac517d5d7fb66f29518eaa`。没有正式 Developer ID 签名、公证或 GitHub Release。
+- macOS arm64 和 Linux amd64 使用 Go 1.27.5，源码输入摘要 `e0b55801b43b9f3d9816e6adc0808a915bf86753a5eb62d0469813140b0d767c`。两个程序、两个归档、两个 SBOM 和 Demo 共七项成品摘要一致。Linux 端直接从 Git 检出。两端的宿主记录各不相同，详见[远端验收](remote-acceptance.md)。
+- 本批 macOS 构建的 `SHA256SUMS` 文件摘要为 `0e5015dc6ff53a41039b0fd893efe27f9c5c9a2340f54f91a5850a36f3c67e7f`；配对 ZIP 的 SHA-256 为 `3b14a7c55df1d14d5610013c3bb99013ea64320e40ba26cb0f5f0938fb060444`。没有正式 Developer ID 签名、公证或 GitHub Release。
 - [网关验收](stability-gate.md)正常对照、13 项回放、5 项故障和 2 项 429 对照通过。规划发送 `medium`，两名 Worker 各两次发送 `high`，评审发送 `high`。这是一次合成任务的发送记录，不是固定档位，也不能证明供应商实际生效档位。
 - Studio 的 257 条事件重连没有新增 Run 或尝试。用 `Packaging/managed_live.py --synthetic` 驱动内置程序，两个 Worker 时间重叠，补丁在独立副本通过 Go 测试。移动应用并恢复原实例后，尝试 ID 与交付哈希一致，新增派工与请求均为 0。该项未操作前台窗口。
-- Studio Swift 核心和配套程序直连 `https://api.deepseek.com/v1`，查询到两个模型。对 `deepseek/deepseek-flash` 发起一次独立生成，固定请求上限为 64 token，结果为 `generated`。未创建实例；缺少总控时仍拒绝建项。该结果不能证明双端任务或原生窗口操作。
-- Studio 的 99 项 Swift 测试通过。实例、版本、协议、绑定和策略共七种异常场景只访问 `/v1/health`。同协议但发行版本不同的服务也没有业务读取、订阅或派工。
+- 前批单独记录（Studio `b7a625e`、Runtime `602b9f5`，不计入本次验包）：Swift 核心和配套程序直连 `https://api.deepseek.com/v1`，查询到两个模型。对 `deepseek/deepseek-flash` 发起一次独立生成，固定请求上限为 64 token，结果为 `generated`。未创建实例；缺少总控时仍拒绝建项。该结果不能证明双端任务或原生窗口操作。
+- Build 27 的 99 项 Swift 测试通过（`b7a625e` 至 `902446e` 仅文档变更）。实例、版本、协议、绑定和策略共七种异常场景只访问 `/v1/health`。Go 管理客户端及 Multica Profile 另验版本缺失、旧版、未来版本，均无业务请求。健康和诊断 JSON Schema 同样只接受当前发行版本。
 - 评审拒绝专项独立完成 1 次返工，复用 1 项成果，总计 3 次 Worker 执行、2 次集成，不计入下方正常样本。
 - 配对验收中，四次 Worker 请求均为目标 `medium`、发送 `high`、回环服务声明 `low`。两次总控生成没有服务声明，明确记录 `unknown`。重启后按次核对记录。详见[服务声明边界](model-chain.md#服务报告的生效档位)。
 
@@ -32,7 +32,7 @@
 
 ## CLI 与四个独立工作台
 
-本批以 macOS arm64 的 `swarmctl`（SHA-256 `64796f8b161d42c4617dc2a393a5d9ccc936447f868d4e35463d379f5c94297c`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
+本批以 macOS arm64 的 `swarmctl`（SHA-256 `e37eeebb5b9f237c97117d1867babf3bac381027c0006eb8afda05b99d28dd0b`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
 
 | 入口 | 运行边界 | 复验 |
 | --- | --- | --- |
