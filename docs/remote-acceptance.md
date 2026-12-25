@@ -1,10 +1,10 @@
 # 远端同版验收
 
-本页仅记录 `3e27386` 的远端样本，以下命令和摘要与该提交绑定。验证[新候选](release-4.md)时，必须重新构建并核对相应提交和程序摘要。远端通过 Git 获取源码并在本机独立构建；本机不向服务器传输 Runtime 包。远端所有状态和 Demo 都在隔离目录中，禁止接触真实项目。
+本页仅记录 `a5fbabb` 的远端样本，以下命令和摘要与该提交绑定。验证[新候选](release-4.md)时，必须重新构建并核对相应提交和程序摘要。远端通过 Git 获取源码并在本机独立构建；本机不向服务器传输 Runtime 包。远端所有状态和 Demo 都在隔离目录中，禁止接触真实项目。
 
 ## 构建与摘要
 
-`rt_dev` 使用 Linux amd64、Go 1.27.5 和 Python 3.11+。服务器直接从 GitHub 获取 `3e27386b02a82b0b8d9af4fef836de72bd8bf5df`，隔离安装到 `~/.local/opt/swarm/3e27386/swarmctl`。与 macOS arm64 在相同 Go 版本下独立生成的两个程序、两个平台包、两个 SBOM 和 Demo 包逐项摘要相同。`local-check.json` 记录各自的宿主，不能要求两份 `SHA256SUMS` 完全一致。
+`rt_dev` 使用 Linux amd64、Go 1.27.5 和 Python 3.11+。服务器直接从 GitHub 获取 `a5fbabb5c4ba0ff558e17a2bba15780661eb31c7`，隔离安装到 `~/.local/opt/swarm/a5fbabb/swarmctl`。与 macOS arm64 在相同 Go 版本下独立生成的两个程序、两个平台包、两个 SBOM 和 Demo 包逐项摘要相同。`local-check.json` 记录各自的宿主，不能要求两份 `SHA256SUMS` 完全一致。
 
 ## 已通过的远端固定动作
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | Git 双节点候选交付 | 2 个 Worker、1 次集成；核对候选提交并移除临时 ref，源树干净；错误来源与错误摘要均拒绝 |
 | 丢回执恢复 | 原尝试恢复，无重复派工，交付哈希可复核 |
-| 客户端断开 | 客户端离线 8.03 秒，重连前已收到 `awaiting_review` 回执，重连后原 Run、尝试和补丁一致 |
+| 客户端断开 | 客户端离线 8.00 秒，重连前已收到 `awaiting_review` 回执，重连后原 Run、尝试和补丁一致 |
 | 临时用户服务 | `systemd --user` 自动重启 1 次、受控移交 2 次，代次 1 → 1 → 2 → 3，4 个独立启动 ID。保留审批并抑制重复批准，重连后才验证交付 |
 | [Studio 配对候选](release-evidence.md#验收对象)恢复 | 续期、重启、移交、撤销、只读、恢复共用一个 Run，2 个合成 Worker、1 次集成、0 个模型请求 |
 
@@ -26,12 +26,12 @@
 
 ```sh
 python3 -B integrations/dual_node.py \
-  --host rt_dev --release 3e27386 \
-  --peer-sha256 969ea8e54b926ed511abc7c0a2a0d2fc9f779ee0751388a69161dd6d2c28cb0d --git
+  --host rt_dev --release a5fbabb \
+  --peer-sha256 1855db53e4e99834fb4d5569ee340d9a21b1e9a807b98f6415ddbbef1a343989 --git
 
 python3 -B integrations/remote_continuity.py \
-  --host rt_dev --release 3e27386 \
-  --peer-sha256 969ea8e54b926ed511abc7c0a2a0d2fc9f779ee0751388a69161dd6d2c28cb0d
+  --host rt_dev --release a5fbabb \
+  --peer-sha256 1855db53e4e99834fb4d5569ee340d9a21b1e9a807b98f6415ddbbef1a343989
 ```
 
 Studio 维护者在[验收对象](release-evidence.md#验收对象)指定的独立客户端提交中运行以下命令。`--runtime-source` 指向上面固定的干净 Runtime 检出。
@@ -39,8 +39,8 @@ Studio 维护者在[验收对象](release-evidence.md#验收对象)指定的独�
 ```sh
 python3 -B Packaging/ssh_recovery.py --execute --host rt_dev \
   --runtime-source /path/to/swarm-runtime \
-  --runtime-commit 3e27386b02a82b0b8d9af4fef836de72bd8bf5df \
-  --peer-sha256 969ea8e54b926ed511abc7c0a2a0d2fc9f779ee0751388a69161dd6d2c28cb0d \
+  --runtime-commit a5fbabb5c4ba0ff558e17a2bba15780661eb31c7 \
+  --peer-sha256 1855db53e4e99834fb4d5569ee340d9a21b1e9a807b98f6415ddbbef1a343989 \
   --output /new/studio-remote-report
 ```
 
