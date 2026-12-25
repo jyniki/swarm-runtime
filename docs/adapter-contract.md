@@ -13,7 +13,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
   "commander_adapter": "codex",
   "worker_adapter": "jcode",
   "provider_profile": "native",
-  "providers": {"controller":"https://controller.example/v1", "worker":"https://worker.example/v1", "classifier":"https://classifier.example/v1"},
+  "providers": {"controller":"https://controller.example/v1", "worker":"https://worker.example/v1", "controller_model":"your-provider/your-controller-model", "worker_model":"your-provider/your-worker-model"},
   "controller_group": "group/swarm-controller",
   "worker_group": "group/swarm-worker"
 }
@@ -21,7 +21,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 
 - `commander_adapter=codex`：总控适配器提交规划、评审、交接或候选选择决策，Engine 校验决策并控制集成与有限重规划。一个 Run 只有一个有效总控。
 - `worker_adapter=jcode`：Worker 适配器只执行 Runtime 已批准的任务和文件范围，返回文本与会话标识，Engine 单独核对路由、候选和证据。它不能修改任务图或扩大范围。
-- `provider_profile=native`：模型提供方适配器负责策略预检与上游请求，Engine 持有 Relay、请求预算和证据；取消通过上下文传播。Runtime 根据分类建议映射可用档位，详见[原生路由](model-chain.md)。
+- `provider_profile=native`：模型提供方适配器负责策略预检与上游请求，Engine 持有 Relay、请求预算和证据；取消通过上下文传播。Runtime 根据本地判档建议映射可用档位，详见[原生路由](model-chain.md)。
 
 `GET /v1/health` 节选（声明目标策略，不访问模型服务，不证明额度、实际出口或生效档位）：
 
@@ -33,12 +33,12 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
     "provider": "native"
   },
   "routing_policy": {
-    "policy_version": "native/2",
+    "policy_version": "native/3",
     "controller_group": "group/swarm-controller",
     "worker_group": "group/swarm-worker",
     "controller_model": "your-provider/your-controller-model",
     "worker_model": "your-provider/your-worker-model",
-    "classifier": "your-provider/your-classifier-model",
+    "classifier": "swarm/task-v1",
     "effort": "auto",
     "routing": "order",
     "stays": "turn"
@@ -46,7 +46,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 }
 ```
 
-客户端必须在读取项目、订阅事件或提交 Run 之前核对协议、实例、能力、适配绑定和 `routing_policy`。`policy_version` 必须是 `native/2`。三个模型必须同时为 `unknown`（未配置）或全部符合[模型命名规则](model-chain.md)。适配绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
+客户端必须在读取项目、订阅事件或提交 Run 之前核对协议、实例、能力、适配绑定和 `routing_policy`。`policy_version` 必须是 `native/3`。两个模型必须同时为 `unknown`（未配置）或全部符合[模型命名规则](model-chain.md)。适配绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
 
 ## 总控决策
 
@@ -74,10 +74,10 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 ```text
 Codex → group/swarm-controller → instance-selected controller model
 Jcode → group/swarm-worker    → instance-selected worker model
-Classifier → instance-selected classifier model; effort=auto, stays=turn
+Task assessment → swarm/task-v1 (local); effort=auto, stays=turn
 ```
 
-分类器 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+内建策略只判断当前轮推理强度。请求档位、本地判档建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
 
 ## 开源接入方式
 

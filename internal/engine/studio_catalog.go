@@ -101,10 +101,10 @@ func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]catalogRo
 	if !validStudioProviders(endpoints) {
 		return nil, errProviders
 	}
-	rows := []catalogRow{{"controller", endpoints.ControllerModel, ""}, {"worker", endpoints.WorkerModel, ""}, {"classifier", endpoints.ClassifierModel, ""}}
+	rows := []catalogRow{{"controller", endpoints.ControllerModel, ""}, {"worker", endpoints.WorkerModel, ""}}
 	type destination struct{ endpoint, key string }
 	groups := map[destination][]int{}
-	for i, address := range []string{endpoints.Controller, endpoints.Worker, endpoints.Classifier} {
+	for i, address := range []string{endpoints.Controller, endpoints.Worker} {
 		key := providerKey(rows[i].Role)
 		if key == "" || len(key) > 16384 || strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
 			return nil, errProviders

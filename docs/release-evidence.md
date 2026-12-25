@@ -1,29 +1,26 @@
-# Runtime native 验收证据摘要
+# Runtime 4.0.0-alpha.2 · 本地开发验收
 
-本页只记录当前 native Runtime 的可复核验收范围。历史网关、旧 Provider 和旧配置实验已移入 `docs/archive`，不属于当前发布门槛。
+本批使用自建 Git Demo、`swarm/4`、`native/3` 与本地 `swarm/task-v1`。运行时仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。下列检查不调用外部推理服务。
 
-## 当前已验证
+## 能力与复验方式
 
-| 范围 | 证据 |
-| --- | --- |
-| Go Runtime | `make verify`：race、边界检查、`go vet`、模块校验通过 |
-| Native route | `integrations/test_native_routes.py`：端点配置、密钥隔离和 fail-closed 路由通过 |
-| Model chain | 合成服务覆盖正常链、自动返工、分类失败、Controller/Worker 中断、额度耗尽和限流停止 |
-| Public contract | `integrations/test_public_schema.py`：`swarm/4` 六类公开 envelope、诊断顺序和脱敏字段通过 |
-| Studio provider setup | 本机 Codex、Pi、DSH、Jcode 配置发现、三端点手动输入和项目外六字段 JSON 导入通过 |
-| Model catalog | 当前配对 Runtime 经授权查询回环服务；旧启动标识、只读和 Git 基线漂移拒绝；不发起任务 |
+| 范围 | 已核对的行为 | 复验 |
+| --- | --- | --- |
+| 安装与恢复 | 拒绝旧证据头，原状态库内容不变；同版重启、回执去重、Git 交付 | `make acceptance` |
+| 模型路由 | 两组配置与密钥隔离，旧字段拒绝，策略漂移、任务判档和三类 429；判档零额外请求 | `python3 -B integrations/test_native_routes.py bin/swarmctl` |
+| 故障 | 总控、执行、评审、模型错配及连接中断；另测额度、限流和单次返工 | [故障复验](model-chain.md#正式模型验收前的故障检查) |
+| 公开契约 | 六类公开响应结构、错误码和脱敏字段 | [独立 schema 检查](../CONTRIBUTING.md) |
+| Studio 本机配置 | 双服务预览、目录、错误绑定、只读授权与基线变化；核对配置不启动任务 | `python3 -B integrations/test_studio_setup.py bin/swarmctl` 与 Studio `Packaging/integration.py` |
 
-以上结果使用自建 Demo、回环服务或离线夹具，不代表真实模型账号、真实额度、远端节点或正式签名已经放行。
+## 四个独立入口
 
-## 当前路由职责
+以下记录属于本机 macOS 开发程序（SHA-256 `561dceafc9c3f04eb85a6c30841d267c4660ce6e29e846d1e26e930b1ed10f36`），早于后续的续调回执一致性加固，不作为发行包的验收凭证。每行独立创建 1 个 Run，完成 2 个 Worker、1 次集成、4 轮判档和 6 次生成。Codex、Jcode 使用真实 CLI，模型上游为回环模拟服务。各自的交付哈希为 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。
 
-- Codex → `group/swarm-controller` → 每实例显式选择的总控模型
-- Jcode → `group/swarm-worker` → 每实例显式选择的 Worker 模型
-- Classifier → 每实例显式选择的分类模型
-- 两个生成组使用 `effort=auto`、`stays=turn`
+| 入口 | 运行边界 | 复验（从 Runtime 根目录执行） |
+| --- | --- | --- |
+| Studio | Swift Bridge，不含前台操作 | `python3 -B integrations/test_model_chain.py bin/swarmctl --studio-dir /path/to/swarm-studio` |
+| T3 | 临时 ACP 宿主 | `python3 -B integrations/test_model_chain.py bin/swarmctl --t3` |
+| Orca | MCP 与模拟聊天身份 | `python3 -B integrations/test_model_chain.py bin/swarmctl --orca` |
+| Multica | 隔离 v0.16.1 服务、独立工作区与原生 Profile；拒绝未授权同名任务，重跑不重复派工 | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
 
-请求档位、分类建议、实际发送档位、服务模型和供应商生效档位分别记录；缺失证据保持 `unknown`，不从配置推断。
-
-## 尚未放行
-
-真实模型服务、`rt_dev` 同版恢复、正式 Developer ID 签名与公证、Orca 正式 Bot、T3/Multica 真实宿主和开源首个 tag 仍需各自的独立验收记录。未完成项不能由本页的模拟结果替代。
+目录可见不代表上游支持指定接口或档位。`effective_effort` 与费用缺失时分别保留 `unknown` 和 `null`。真实推理、Linux 原生运行、正式宿主和签名分发见[尚未放行](release-4.md#尚未放行)。

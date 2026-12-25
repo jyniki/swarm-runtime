@@ -19,7 +19,7 @@ import time
 
 def blocked_event(sid, run):
     code = run.get('model_failure')
-    if code not in ('responses_required', 'classification_failed', 'gateway_rejected',
+    if code not in ('responses_required', 'gateway_rejected',
                     'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                     'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
         code = 'unresolved'
@@ -31,7 +31,7 @@ def configured_policy(policy):
     if not isinstance(policy, dict):
         return False
     fields = dict(policy)
-    for key in ('controller_model', 'worker_model', 'classifier'):
+    for key in ('controller_model', 'worker_model'):
         model = fields.pop(key, None)
         if (not isinstance(model, str) or len(model) > 128
                 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
@@ -40,7 +40,7 @@ def configured_policy(policy):
         if provider.lower() == 'group' or identifier == 'unknown':
             return False
     return fields == dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
-                          policy_version='native/2', stays='turn', effort='auto', routing='order')
+                          policy_version='native/3', classifier='swarm/task-v1', stays='turn', effort='auto', routing='order')
 
 
 def scoped_goal(cfg, approval, sid, check_binding, stopped):

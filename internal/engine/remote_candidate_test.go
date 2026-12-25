@@ -117,11 +117,19 @@ func TestScopedCandidateEvidence(t *testing.T) {
 func TestRemoteWorkerReceiptMatchesRun(t *testing.T) {
 	r := &Run{ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
 	a := &Attempt{Task: "read"}
-	row := Route{Model: "group/swarm-worker", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "high", Sent: "high"}
+	row := Route{Model: "group/swarm-worker", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "low", Sent: "low", Reason: "bounded", Turn: 1}
 	check := func(rows ...Route) error {
 		return receiveCandidate(t.Context(), Node{}, r, a, &Result{Passed: true, Routes: rows})
 	}
 	must(t, check(row))
+	drift := row
+	drift.Target, drift.Sent, drift.Reason = "high", "high", "dependencies"
+	if check(drift) == nil {
+		t.Fatal("remote assessment differs from task")
+	}
+	r.Tasks[0].Depends = []string{"prior"}
+	must(t, check(drift))
+	r.Tasks[0].Depends = nil
 	if check() == nil {
 		t.Error("missing model evidence accepted")
 	}

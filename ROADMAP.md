@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-25（上海）｜Runtime 4.0.0-alpha.1 产品化与开源候选｜[当前正式发布记录](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
+2026-12-25（上海）｜Runtime 4.0.0-alpha.2 产品化与开源候选｜[当前候选与放行范围](docs/release-4.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。`swarm/4` 正在独立验收，历史证据不计入放行。** 两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
@@ -8,9 +8,9 @@
 
 |对象|已核实|尚未完成|
 |---|---|---|
-|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、本机受授权模型目录检查已实现。最新候选 `fa42542` 的 macOS `make release-check` 与本机全量验收通过；Linux 仅交叉编译。|最新真实模型自主交付、最新 `rt_dev` 原生构建/验收和正式合并发布。|
+|Runtime|`swarm/4`、当前唯一状态库、Goal 执行与证据、Git 交付、本机受授权模型目录检查已实现。`native/3` 双通道与内建判档已通过 macOS `make acceptance`，详见[验收证据](docs/release-evidence.md)。|最新真实模型自主交付、最新 `rt_dev` 原生构建/验收和正式合并发布。|
 |工作台|Studio 模型目录功能用受信任 Runtime、loopback Provider 与合成密钥实连；Orca、T3、Multica 的既有样本与本机已推理服务分别判定。|本轮目录功能的 Orca/T3/Multica 原生操作；Orca 正式宿主身份仍须独立验收。|
-|Studio|最新配对候选 `4b9fd53` 与 Runtime `fa42542`，`make verify`、`make package`、配对身份和目录实连通过；257 条 SSE 重连零新 Run/Attempt。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
+|Studio|Build 9 开发版 `make verify`、`make package` 和目录实连通过；257 条 SSE 重连零新 Run/Attempt。成品配对身份须单独核验。|真实前台中文输入、VoiceOver/减少动效、Developer ID 签名、公证及最新真实模型交付。|
 |容量与节点|Git 候选传递、只读节点和回执核销有本地测试；本机 LayerFS 投影与共享专项通过；`rt_dev` 历史 `052ebfe` 批次通过混合 CLI 10/10 和断线 120/300 秒各 3/3，后续构建另验。|并发容量、远端常驻和接管仍需独立专项；关机续跑不由本批断线门禁替代。|
 
 后续开发从各产品最新 `main` 建短期分支和独立工作树。合入后核对目标包含已验收提交、工作树无独有改动和在用产物，再清理临时工作树和分支。此规则不适用于用户待验收的交付 Worktree。
@@ -41,11 +41,11 @@
 |Codex 总控：规划、决策、验收|`group/swarm-controller`|每实例显式选择|
 |Jcode 并行：开发、测试、修复|`group/swarm-worker`|每实例显式选择|
 
-模型供应商与模型 ID 由用户按实例显式选择；总控、Worker、分类三个绑定组成 `native/2` 策略，Run 执行期间固定。分类服务只判断当前轮推理强度，不生成代码。模型目录检查只验证服务列出情况，不能替代真实推理。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、分类建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
+模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/3` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。模型目录检查只验证服务列出情况，不能替代真实推理。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。额度只按请求次数、尝试次数和时间控制。策略校准留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 
-**SW-024**：CLI 先验 Runtime，其他入口逐一独立验收。仅用自建合成 Git 仓库，完成区间规范化与序列化。每轮只开被测入口，要求 **1 个 Run、2 个成功并行 Worker、1 次集成**；原检出干净、补丁摘要一致、结果返回原入口。两组真实出口及 分类器 证据与模拟场景分栏记录。固定验证动作不替代真实交付。明确取消、拒绝授权、超时和重复投递分别做负例。
+**SW-024**：CLI 先验 Runtime，其他入口逐一独立验收。仅用自建合成 Git 仓库，完成区间规范化与序列化。每轮只开被测入口，要求 **1 个 Run、2 个成功并行 Worker、1 次集成**；原检出干净、补丁摘要一致、结果返回原入口。两组真实出口及 内建策略 证据与模拟场景分栏记录。固定验证动作不替代真实交付。明确取消、拒绝授权、超时和重复投递分别做负例。
 
 **SW-034**：与正常 SW-024 分开建样本。明确目标无非必要打断；注入测试失败、评审拒绝、缺证、局部等待、过期批准、越权、预算耗尽、无进展、断线和重启。核对修复次数、审批范围、账本与零重复执行；不得把返工计入正常基线。方案、离线模拟、服务实连、真实模型分别标注。
 

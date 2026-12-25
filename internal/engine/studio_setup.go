@@ -46,7 +46,7 @@ func studioSetupOutput(ctx context.Context, args []string, output io.Writer) err
 	check := fs.String("check", "", "go-test or npm-test")
 	confirm := fs.String("confirm", "", "exact preview fingerprint")
 	if err := fs.Parse(args); err != nil {
-		return errors.New("invalid studio setup arguments; provide --providers FILE or all three provider URLs")
+		return errors.New("invalid studio setup arguments; provide --providers FILE or both provider URLs and model names")
 	}
 	checks := map[string][]string{"go-test": {"go", "test", "./..."}, "npm-test": {"npm", "test"}}
 	if fs.NArg() != 0 || !safeID.MatchString(*name) || !filepath.IsAbs(*project) || strings.IndexFunc(*project, unicode.IsControl) >= 0 || (*control && checks[*check] == nil) || (!*control && *check != "") {

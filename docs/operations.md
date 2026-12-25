@@ -38,7 +38,7 @@ swarmctl studio restore INSTANCE BINDING
 
 `status`、`stop` 和 `restore` 都先检查本机绑定、Git 来源和基线。`status` 通过私有控制套接字查询：运行时返回 `running` 和 `boot_id`；绑定有效但套接字不存在或拒绝连接时返回 `{"status":"offline"}` 并以非零码退出。这只说明本机控制通道离线，不保证端口可用。其他校验失败不能当作离线。`stop` 返回 `busy` 时也以非零码退出。
 
-`swarmctl studio providers INSTANCE BINDING` 在恢复前核对本机实例、项目和程序绑定。仅已配置模型地址的控制实例可查询，返回实例标识、绑定与三个服务地址，不需要密钥，服务停止时也可使用。查询不调用模型或启动服务。
+`swarmctl studio providers INSTANCE BINDING` 在恢复前核对本机实例、项目和程序绑定。仅已配置模型地址的控制实例可查询，返回实例标识、绑定与两个服务地址，不需要密钥，服务停止时也可使用。查询不调用模型或启动服务。
 
 `restore` 只恢复原实例，沿用原项目、状态库和授权，成功后会生成新的 `boot_id`，但实例、地址和绑定保持不变。旧 `boot_id` 的停止请求会被拒绝。不要重新执行 `setup`，也不要同时启动两套协调器处理同一状态库。若服务被强制终止，先用 `restore`，再从 Studio 重连；普通 `swarmctl serve` 不提供这个控制通道，不能替代 `studio restore`。关窗与关机后续跑是两个不同场景；该命令不安装系统启动项。
 
@@ -47,7 +47,7 @@ swarmctl studio restore INSTANCE BINDING
 1. **Studio 尚未连接**：默认读取 `$SWARM_HOME/studio.json`，未指定目录时读取 `~/.local/share/swarm/studio.json`。从 Finder 启动时可以直接在「连接管理」选择目标实例的文件。临时 Demo 退出后文件会被清理，重开 Demo 时请选择新目录。第一次给已登记的示例项目授权，先执行 `swarmctl studio grant sample`（只读，需要控制时首次就加 `--control`），再启动或重启对应服务。已有授权不要重复创建。不要手写令牌、使用软链或放宽权限。
 2. **授权文件不匹配**：`descriptor_invalid` 表示内容或字段值无效，`descriptor_contract` 表示字段集合、协议或客户端不匹配。恢复同一实例生成的原始文件；已有项目重复授权不会覆盖原授权。若 `doctor` 拒绝旧配置，保留原目录，在空的 `SWARM_HOME` 初始化独立实例后再首次授权。`configuration` 是 Studio 本机设置错误，不能据此推断授权文件已读到或需要重建。
 3. **握手被拒**：先查 401 授权是否有效，再按 409 的 `contract_mismatch` 核对协议和能力，或按 `instance_mismatch` 核对连接文件与实例。远端连接另查本机隧道。不要用管理员令牌替代 Studio 授权。
-4. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和三个原生端点及环境密钥。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
+4. **准备执行真实任务**：在目标实例的环境运行 `swarmctl doctor`。它检查配置、状态、必需工具和两个原生端点及环境密钥。显式使用 LayerFS 时要求 `layerfs`，配置节点时要求 `ssh`。`swarmctl route-check` 仅以配置、状态和路由为通过条件，不能证明执行工具齐全、节点在线或模型仍有额度。两条命令都不派工、不请求模型生成。
 
 诊断命令从标准输出读取一份 JSON，按 `ok` 和进程退出码判断结果。配置缺失为 `not_found`，文件无法读取为 `unavailable`，格式或状态不匹配为 `contract_mismatch`；以上拒绝发生在探测路由前。探测后 `route_available: false` 时按 `route_checks` 定位失败阶段；`route_available: true` 但 `doctor` 失败时检查 `checks` 中必需且不可用的工具。诊断可能含本地路径和节点配置，对外分享前请脱敏。
 
@@ -113,7 +113,7 @@ python3 integrations/workbench.py multica PROFILE_SESSION_ID --agent AGENT_UUID 
 {"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/4","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"native","timeout":300}
 ```
 
-Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置三个模型服务及环境密钥且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
+Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置两个模型服务及环境密钥且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
 
 Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 

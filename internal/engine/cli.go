@@ -28,7 +28,7 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL --controller-model ID --worker-model ID --classifier-model ID] [--confirm FINGERPRINT]
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --controller-model ID --worker-model ID] [--confirm FINGERPRINT]
   swarmctl studio restore|status|providers INSTANCE BINDING | studio stop|catalog INSTANCE BINDING BOOT_ID
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME

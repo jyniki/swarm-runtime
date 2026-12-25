@@ -38,7 +38,7 @@ flowchart LR
     subgraph Models[模型执行链]
         Codex[Codex · 总控]
         Jcode[Jcode · 并行执行]
-        Router[Swarm Router + 分类器<br/>effort=auto · stays=turn]
+        Router[Swarm 内建任务判档<br/>effort=auto · stays=turn]
         Controller[group/swarm-controller<br/>controller_model]
         Worker[group/swarm-worker<br/>worker_model]
     end

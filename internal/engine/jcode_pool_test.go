@@ -76,9 +76,6 @@ func TestSharedCancellation(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if answerClassifier(t, w, q, "1") {
-			return
-		}
 		var raw map[string]any
 		_ = json.NewDecoder(q.Body).Decode(&raw)
 		text := string(jsonBytes(raw["messages"]))

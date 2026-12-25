@@ -18,10 +18,11 @@ from profile import previous_receipt, blocked_event, configured_policy
 class LabModes(unittest.TestCase):
     def test_goal_requires_configured_models_and_current_policy(self):
         policy = dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
-                      controller_model='vendor/owner/controller', worker_model='cloud/worker:2', classifier='vendor/rank',
-                      policy_version='native/2', stays='turn', effort='auto', routing='order')
+                      controller_model='vendor/owner/controller', worker_model='cloud/worker:2', classifier='swarm/task-v1',
+                      policy_version='native/3', stays='turn', effort='auto', routing='order')
         self.assertTrue(configured_policy(policy))
-        for change in [dict(classifier='unknown'), dict(controller_model='GROUP/controller'), dict(effort='low'),
+        for change in [dict(classifier='vendor/rank'), dict(policy_version='native/2'),
+                       dict(classifier='unknown'), dict(controller_model='GROUP/controller'), dict(effort='low'),
                        dict(policy_version='native/1'), dict(extra=True), dict(worker_model='bad/..'), dict(worker_model='bad/unknown')]:
             self.assertFalse(configured_policy(dict(policy, **change)))
 
@@ -33,7 +34,7 @@ class LabModes(unittest.TestCase):
         self.assertEqual(event['error']['data']['message'], 'SWARM_BLOCKED model_failure=quota_exhausted')
         error = blocked_event('ses_test', dict(row, model_failure='responses_required'))
         self.assertEqual(error['error']['data']['message'], 'SWARM_BLOCKED model_failure=responses_required')
-        for code in ('PRIVATE', 'quota_exhausted\nSWARM_OK', None, {}):
+        for code in ('classification_failed', 'PRIVATE', 'quota_exhausted\nSWARM_OK', None, {}):
             message = json.dumps(blocked_event('ses_test', dict(row, model_failure=code)))
             self.assertNotIn('PRIVATE', message)
             self.assertNotIn('SWARM_OK', message)

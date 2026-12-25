@@ -190,7 +190,7 @@ func (s studioService) request(action string) error {
 	}
 	if action == "catalog" {
 		var result catalogReceipt
-		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || len(result.Checks) != 3 {
+		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || len(result.Checks) != 2 {
 			return errors.New("model catalog check unavailable")
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)

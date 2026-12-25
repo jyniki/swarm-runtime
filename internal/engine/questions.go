@@ -63,10 +63,10 @@ func (en *Engine) recoverQuestions() error {
 	return en.store.db.InterruptQuestions(jsonBytes(questionResult{Error: "interrupted"}))
 }
 
-// A side question consumes at most one turn (classification + generation).
+// A side question consumes at most one turn (local assessment and one generation).
 // Keep at least one further turn for execution and stop when the request quota is exhausted.
 func questionLimit(c Config, r *Run) int {
-	return min(c.MaxRequests, r.Goal.Budget.MaxRequests-r.Goal.PriorRequests) - 2
+	return min(c.MaxRequests, r.Goal.Budget.MaxRequests-r.Goal.PriorRequests) - 1
 }
 func questionsAllowed(c Config, r *Run) bool {
 	if c.StudioDemo || c.DemoSessions || r == nil || r.Goal == nil || r.Request.Source != "studio" || r.Request.Commander != "codex" || !safeID.MatchString(r.ID) {
@@ -75,7 +75,7 @@ func questionsAllowed(c Config, r *Run) bool {
 	if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || r.CancelRequested || r.hasUnknown() || one(r.State, "cancelled", "cancelling") || !r.checksMatch(c) {
 		return false
 	}
-	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) <= questionLimit(c, r)-2
+	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) <= questionLimit(c, r)-1
 }
 
 func (en *Engine) questionAvailable(r *Run) bool {
@@ -103,7 +103,7 @@ func (en *Engine) questionByID(id, owner string) (questionReceipt, string, error
 	if err != nil {
 		return out, "", err
 	}
-	out = questionReceipt{ID: id, RunID: row.RunID, Epoch: row.Epoch, Revision: row.Revision, GoalRevision: row.GoalRevision, Status: row.Status, Reserved: 2}
+	out = questionReceipt{ID: id, RunID: row.RunID, Epoch: row.Epoch, Revision: row.Revision, GoalRevision: row.GoalRevision, Status: row.Status, Reserved: 1}
 	err = decode(row.Payload, &out.questionResult)
 	return out, row.Fingerprint, err
 }
@@ -214,13 +214,13 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 	// uncertain commit: a crash may waste a reservation, never repeat an ask.
 	lock, release := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer release()
-	if err = reserve(lock, id, questionLimit(en.c, r), 2); err != nil {
+	if err = reserve(lock, id, questionLimit(en.c, r), 1); err != nil {
 		return out, err
 	}
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
-	out = questionReceipt{ID: key, RunID: id, Epoch: r.Epoch, Revision: r.Revision, GoalRevision: r.Goal.Revision, Status: "running", Reserved: 2}
+	out = questionReceipt{ID: key, RunID: id, Epoch: r.Epoch, Revision: r.Revision, GoalRevision: r.Goal.Revision, Status: "running", Reserved: 1}
 	if en.questions.active == nil {
 		en.questions.active = map[string]questionJob{}
 	}

@@ -1,4 +1,4 @@
-# Swarm Runtime 4.0.0-alpha.1
+# Swarm Runtime 4.0.0-alpha.2
 
 [简体中文](README.md) · English · [Architecture](#architecture) · [Clients](#choose-one-client) · [Release evidence](docs/release-evidence.md) · [Apache 2.0](LICENSE)
 
@@ -77,7 +77,7 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 1. Set `SWARM_HOME` to a new or empty directory outside the repository and `SWARM_ADDR` to a free loopback address such as `127.0.0.1:8741`. Use the same values in both terminals. Run `swarmctl init --project /absolute/path/to/demo --name sample`, then `swarmctl project resolve sample`. For an existing instance use `swarmctl project add sample /absolute/path/to/demo` instead of `init`. Both commands check the project name, Git root, committed HEAD and instance location before saving the registration. If validation fails, correct the input and retry. Discovery by directory name or symlink does not grant access. Grants bind the resolved root, origin and baseline.
 2. Merge the fields below into the generated `$SWARM_HOME/config.json`. Retain the other settings. The check runs project code; a file scope is not an OS sandbox.
-3. Set the three provider URLs, model names and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
+3. Set the two provider URLs, model names and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
 
 ```json
 {
@@ -92,24 +92,22 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 | Codex controller | `group/swarm-controller` | Explicit model selected per instance |
 | Jcode workers | `group/swarm-worker` | Explicit model selected per instance |
 
-The instance explicitly selects controller, worker and classifier models. This example uses `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
+The instance explicitly selects controller and worker models. This example uses `effort=auto`, `stays=turn` and `routing=order`. The built-in task policy selects effort locally without a separate inference call. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace all three URLs and model names. `native/2` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker and classifier use Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both URLs and model names. `native/3` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker uses Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Supply `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1",
     "controller_model": "your-provider/your-controller-model",
-    "worker_model": "your-provider/your-worker-model",
-    "classifier_model": "your-provider/your-classifier-model"
+    "worker_model": "your-provider/your-worker-model"
   }
 }
 ```
 
-`route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 16 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `classification_failed` (generation withheld), `quota_exhausted` and `rate_limited`.
+`route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 13 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `quota_exhausted` and `rate_limited`.
 ## Choose one client
 
 Each option works independently. Configure any required client grants **before** starting the service. Keep generated grant files private. Protocol support and testing in a real host are tracked [separately](docs/release-4.md).

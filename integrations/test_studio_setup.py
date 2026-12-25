@@ -77,15 +77,18 @@ def exercise_setup(exe, endpoint):
         commit()
         run(*setup, '--confirm', view['fingerprint'], ok=False)
         assert not state.parent.exists() and not (root/'other').exists()
-        endpoints = {role: endpoint for role in ('controller', 'worker', 'classifier')}
+        endpoints = {role: endpoint for role in ('controller', 'worker')}
         flags = [part for name, url in endpoints.items() for part in ('--'+name+'-url', url)]
         run(*control, *flags, ok=False)
         provider_file = root/'providers.json'
         provider_file.write_text(json.dumps(endpoints))
         run(*control, '--providers', provider_file, ok=False)
-        models = dict(controller_model='custom/owner/controller:2', worker_model='local/worker-v2', classifier_model='other/rater')
+        models = dict(controller_model='custom/owner/controller:2', worker_model='local/worker-v2')
         flags += [part for name, model in models.items() for part in ('--'+name.replace('_', '-'), model)]
         endpoints.update(models)
+        provider_file.write_text(json.dumps(dict(endpoints, classifier=endpoint, classifier_model='other/rater')))
+        run(*control, '--providers', provider_file, ok=False)
+        run(*control, *flags, '--classifier-url', endpoint, '--classifier-model', 'other/rater', ok=False)
         provider_file.write_text(json.dumps(endpoints))
         plan = json.loads(run(*control, '--providers', provider_file))
         assert plan['providers'] == endpoints and plan == json.loads(run(*control, *flags))
@@ -97,7 +100,7 @@ def exercise_setup(exe, endpoint):
             plan = json.loads(run(*args, environment=session))
             assert plan['base'] == run('git', 'rev-parse', 'HEAD').decode().strip()
             launch = [*args, '--confirm', plan['fingerprint']]
-            start_env = dict(session, SWARM_CONTROLLER_KEY='demo-only', SWARM_WORKER_KEY='demo-only', SWARM_CLASSIFIER_KEY='demo-only')
+            start_env = dict(session, SWARM_CONTROLLER_KEY='demo-only', SWARM_WORKER_KEY='demo-only')
             with subprocess.Popen(launch, cwd=repo, env=start_env, stdout=subprocess.PIPE) as service:
                 try:
                     assert select.select([service.stdout], [], [], 12)[0]
@@ -137,7 +140,7 @@ def exercise_setup(exe, endpoint):
                     assert not run(*catalog[:-2], '0'*64, reply['boot_id'], ok=False, environment=session)
                     if write:
                         rows = [dict(role=role, model=models[role+'_model'], status='listed' if role=='worker' else 'not_listed')
-                                for role in ('controller','worker','classifier')]
+                                for role in ('controller','worker')]
                         assert json.loads(run(*catalog, environment=session)) == dict(protocol='swarm/4', instance=data['instance'],
                             binding=binding, boot_id=reply['boot_id'], checks=rows)
                         expected = dict(instance=data['instance'], binding=binding, providers=endpoints)

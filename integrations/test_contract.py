@@ -185,7 +185,15 @@ def check_diagnostics(exe, *, validate=None):
             assert bool(report.get("error")) == bool(code)
             return report
 
-        baseline = check()["routing"]["policy_fingerprint"]
+        report = check()
+        assert report["routing"]["provider_version"] == "native/3" and report["routing"]["classifier"] == "swarm/task-v1"
+        assert "classifier_configured" not in report["routing"]
+        assert [p["stage"] for p in report["route_checks"]] == ["controller", "worker"]
+        endpoints = cfg["providers"]
+        cfg["providers"] = dict(endpoints, classifier=upstream.url, classifier_model="demo/rank")
+        check("route-check", "contract_mismatch")
+        cfg["providers"] = endpoints
+        baseline = report["routing"]["policy_fingerprint"]
         assert check("route-check")["routing"]["policy_fingerprint"] == baseline
         for role, key in route_fixture.KEYS.items():
             del env[role]
@@ -346,7 +354,7 @@ def check_client(exe, control):
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
         assert health["adapters"] == dict(commander="codex", worker="jcode", provider="native")
         assert health["routing_policy"] == dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
-            policy_version="native/2", controller_model="unknown", worker_model="unknown", classifier="unknown",
+            policy_version="native/3", controller_model="unknown", worker_model="unknown", classifier="swarm/task-v1",
             stays="turn", effort="auto", routing="order")
         caps = health["capabilities"]
         assert "turns" in caps and settings["protocol"] == "swarm/4"
@@ -580,7 +588,7 @@ def check_wait_failures(exe, state, health):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for failure in ('classification_failed', 'quota_exhausted', 'rate_limited', None):
+            for failure in ('gateway_unavailable', 'quota_exhausted', 'rate_limited', None):
                 requests.clear()
                 snapshot = dict(id='demo', event_cursor=17, state='cancelled', reason='cancelled')
                 if failure:

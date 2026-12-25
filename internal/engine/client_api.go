@@ -30,8 +30,6 @@ func (a *Attempt) modelFailure() string {
 	case "", "responses_required", "quota_exhausted", "rate_limited", "limit_unspecified",
 		"response_truncated", "response_invalid", "response_incomplete", "response_failed", "response_empty":
 		return failure
-	case "classification failed":
-		return "classification_failed"
 	case "gateway rejected":
 		return "gateway_rejected"
 	case "gateway unavailable":

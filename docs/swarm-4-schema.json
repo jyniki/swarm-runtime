@@ -33,21 +33,35 @@
     "call": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "target_effort", "sent_effort", "effective_effort", "http_status", "reported_tokens", "reported_usd"],
-      "if": {"required": ["classifier_status"]},
+      "required": ["kind", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "effort_reason", "target_effort", "sent_effort", "effective_effort", "http_status", "reported_tokens", "reported_usd"],
+      "oneOf": [
+        {"properties": {"effort_reason": {"const": "bounded"}, "target_effort": {"const": "low"}}},
+        {"properties": {"effort_reason": {"const": "acceptance"}, "target_effort": {"const": "medium"}}},
+        {"properties": {"effort_reason": {"enum": ["dependencies", "cross_file", "complex_goal", "revision", "candidate"]}, "target_effort": {"const": "high"}}},
+        {"properties": {"effort_reason": {"const": "wide_scope"}, "target_effort": {"const": "xhigh"}}}
+      ],
+      "if": {"properties": {"http_status": {"const": 0}}},
       "then": {
         "required": ["failure"],
         "properties": {
-          "http_status": {"const": 0},
-          "failure": {"enum": ["classification failed", "quota_exhausted", "rate_limited", "limit_unspecified"]},
-          "sent_model": {"const": "unknown"}, "served_model": {"const": "unknown"},
-          "sent_effort": {"const": "unknown"}, "target_effort": {"const": "unknown"}, "effective_effort": {"const": "unknown"}
+          "sent_effort": {"const": "unknown"}, "sent_model": {"const": "unknown"}, "served_model": {"const": "unknown"},
+          "effective_effort": {"const": "unknown"}, "reported_tokens": {"type": "null"}, "reported_usd": {"type": "null"}
         }
       },
+      "else": {
+        "oneOf": [
+          {"properties": {"target_effort": {"const": "low"}, "sent_effort": {"const": "low"}}},
+          {"properties": {"target_effort": {"const": "high"}, "sent_effort": {"const": "high"}}},
+          {"properties": {"kind": {"const": "worker"}, "target_effort": {"const": "medium"}, "sent_effort": {"const": "high"}}},
+          {"properties": {"kind": {"const": "worker"}, "target_effort": {"const": "xhigh"}, "sent_effort": {"const": "max"}}},
+          {"properties": {"kind": {"const": "controller"}, "target_effort": {"const": "medium"}, "sent_effort": {"const": "medium"}}},
+          {"properties": {"kind": {"const": "controller"}, "target_effort": {"const": "xhigh"}, "sent_effort": {"const": "xhigh"}}}
+        ]
+      },
       "properties": {
-        "kind": {"$ref": "#/$defs/text"},
+        "kind": {"enum": ["controller", "worker"]},
         "node": {"$ref": "#/$defs/text"},
-        "turn": {"type": "integer", "minimum": 0},
+        "turn": {"const": 1},
         "request_index": {"$ref": "#/$defs/index"},
         "attempt_for_task": {"$ref": "#/$defs/index"},
         "task_index": {"$ref": "#/$defs/index"},
@@ -60,11 +74,11 @@
         "sent_model": {"$ref": "#/$defs/text"},
         "served_model": {"$ref": "#/$defs/text"},
         "requested_effort": {"$ref": "#/$defs/text"},
+        "effort_reason": {"$ref": "#/$defs/text"},
         "target_effort": {"$ref": "#/$defs/text"},
         "sent_effort": {"$ref": "#/$defs/text"},
         "effective_effort": {"$ref": "#/$defs/text"},
         "http_status": {"type": "integer", "minimum": 0, "maximum": 599},
-        "classifier_status": {"type": "integer", "minimum": 100, "maximum": 599, "not": {"const": 200}},
         "failure": {"$ref": "#/$defs/text"},
         "reported_tokens": {"type": ["integer", "null"], "minimum": 1},
         "reported_usd": {"type": ["number", "null"], "minimum": 0}
@@ -104,14 +118,14 @@
       "type": "object", "additionalProperties": false,
       "required": ["policy_version", "controller_group", "worker_group", "controller_model", "worker_model", "classifier", "effort", "routing", "stays"],
       "properties": {
-        "policy_version": {"const": "native/2"},
+        "policy_version": {"const": "native/3"},
         "controller_group": {"const": "group/swarm-controller"}, "worker_group": {"const": "group/swarm-worker"},
-        "controller_model": {}, "worker_model": {}, "classifier": {},
+        "controller_model": {}, "worker_model": {}, "classifier": {"const": "swarm/task-v1"},
         "effort": {"const": "auto"}, "routing": {"const": "order"}, "stays": {"const": "turn"}
       },
       "oneOf": [
-        {"properties": {"controller_model": {"$ref": "#/$defs/modelName"}, "worker_model": {"$ref": "#/$defs/modelName"}, "classifier": {"$ref": "#/$defs/modelName"}}},
-        {"properties": {"controller_model": {"const": "unknown"}, "worker_model": {"const": "unknown"}, "classifier": {"const": "unknown"}}}
+        {"properties": {"controller_model": {"$ref": "#/$defs/modelName"}, "worker_model": {"$ref": "#/$defs/modelName"}}},
+        {"properties": {"controller_model": {"const": "unknown"}, "worker_model": {"const": "unknown"}}}
       ]
     },
     "error": {
@@ -150,7 +164,7 @@
     },
     "missingTool": {"contains": {"properties": {"required": {"const": true}, "available": {"const": false}}}},
     "routeProbes": {
-      "type": "array", "minItems": 3, "maxItems": 3,
+      "type": "array", "minItems": 2, "maxItems": 2,
       "items": {
         "type": "object", "additionalProperties": false, "required": ["stage", "code", "elapsed_ms"],
         "properties": {
@@ -161,7 +175,6 @@
       },
       "allOf": [{
         "prefixItems": [
-          {"properties": {"stage": {"const": "classifier"}}},
           {"properties": {"stage": {"const": "controller"}}},
           {"properties": {"stage": {"const": "worker"}}}
         ]
@@ -183,7 +196,7 @@
     },
     "routeStatus": {
       "type": "object", "additionalProperties": false,
-      "required": ["controller", "worker", "classifier", "classifier_configured", "provider_version", "effort", "stays", "routing"],
+      "required": ["controller", "worker", "classifier", "provider_version", "effort", "stays", "routing"],
       "properties": {
         "controller": {
           "$ref": "#/$defs/routeBinding",
@@ -193,19 +206,17 @@
           "$ref": "#/$defs/routeBinding",
           "properties": {"group": {"const": "group/swarm-worker"}}
         },
-        "classifier": {"type":"string"}, "classifier_configured": {"type": "boolean"},
-        "provider_version": {"const": "native/2"}, "effort": {"const": "auto"},
+        "classifier": {"const": "swarm/task-v1"},
+        "provider_version": {"const": "native/3"}, "effort": {"const": "auto"},
         "stays": {"const": "turn"}, "routing": {"const": "order"},
         "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
       },
       "oneOf": [
         {"properties": {
-          "classifier": {"$ref": "#/$defs/modelName"},
           "controller": {"properties": {"expected_model": {"$ref": "#/$defs/modelName"}}},
           "worker": {"properties": {"expected_model": {"$ref": "#/$defs/modelName"}}}
         }},
         {"properties": {
-          "classifier": {"const": "unknown"}, "classifier_configured": {"const": false},
           "controller": {"properties": {"expected_model": {"const": "unknown"}, "status": {"const": "unknown"}}},
           "worker": {"properties": {"expected_model": {"const": "unknown"}, "status": {"const": "unknown"}}}
         }}
@@ -213,7 +224,6 @@
       "if": {"required": ["policy_fingerprint"]},
       "then": {
         "properties": {
-          "classifier_configured": {"const": true},
           "controller": {"properties": {"status": {"const": "configured"}}},
           "worker": {"properties": {"status": {"const": "configured"}}}
         }

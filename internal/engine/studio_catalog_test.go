@@ -33,22 +33,22 @@ func TestStudioCatalogScope(t *testing.T) {
 	}))
 	defer server.Close()
 	base := server.URL + "/v1"
-	endpoints := adapter.Endpoints{Controller: base, Worker: base + "/", Classifier: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/nested/work", ClassifierModel: "vendor/rater"}
-	for _, name := range []string{"SWARM_CONTROLLER_KEY", "SWARM_WORKER_KEY", "SWARM_CLASSIFIER_KEY"} {
+	endpoints := adapter.Endpoints{Controller: base, Worker: base + "/", ControllerModel: "vendor/plan", WorkerModel: "vendor/nested/work"}
+	for _, name := range []string{"SWARM_CONTROLLER_KEY", "SWARM_WORKER_KEY"} {
 		t.Setenv(name, "test-common")
 	}
-	t.Setenv("SWARM_CLASSIFIER_KEY", "")
+	t.Setenv("SWARM_WORKER_KEY", "")
 	if _, err := checkCatalog(t.Context(), endpoints); err == nil || calls.Load() != 0 {
 		t.Fatal("partial check before all credentials were confirmed")
 	}
-	t.Setenv("SWARM_CLASSIFIER_KEY", "test-common")
+	t.Setenv("SWARM_WORKER_KEY", "test-common")
 	rows, err := checkCatalog(t.Context(), endpoints)
-	if err != nil || calls.Load() != 1 || len(rows) != 3 || rows[0].Status != "listed" || rows[1].Status != "listed" || rows[2].Status != "not_listed" {
+	if err != nil || calls.Load() != 1 || len(rows) != 2 || rows[0].Status != "listed" || rows[1].Status != "listed" {
 		t.Fatal(rows, err, calls.Load())
 	}
 	t.Setenv("SWARM_WORKER_KEY", "test-worker")
 	rows, err = checkCatalog(t.Context(), endpoints)
-	if err != nil || calls.Load() != 3 || len(rows) != 3 || rows[1].Status != "forbidden" || rows[0].Status != "listed" || rows[2].Status != "not_listed" {
+	if err != nil || calls.Load() != 3 || len(rows) != 2 || rows[1].Status != "forbidden" || rows[0].Status != "listed" {
 		t.Fatal(rows, err, calls.Load())
 	}
 	if data := string(jsonBytes(rows)); strings.Contains(data, "private") || strings.Contains(data, "test-") || strings.Contains(data, base) {

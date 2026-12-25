@@ -32,7 +32,7 @@ func TestRelayConcurrentAdmission(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if sent.Load() != 1 || countRequests(id) != 2 || len(proxy.snapshot()) != 1 {
+	if sent.Load() != 1 || countRequests(id) != 1 || len(proxy.snapshot()) != 1 {
 		t.Fatal("overlapping generations admitted for one turn")
 	}
 }
@@ -125,9 +125,6 @@ func TestRelayOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				if answerClassifier(t, w, q, "2") {
-					return
-				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprint(w, tc.body)
 			}))
@@ -171,7 +168,7 @@ func TestRelayOutcome(t *testing.T) {
 				retry, err := http.DefaultClient.Do(next)
 				must(t, err)
 				defer retry.Body.Close()
-				if retry.StatusCode != http.StatusConflict || len(proxy.snapshot()) != 1 || countRequests(r.ID) != 2 {
+				if retry.StatusCode != http.StatusConflict || len(proxy.snapshot()) != 1 || countRequests(r.ID) != 1 {
 					t.Error("failed turn allowed another generation")
 				}
 			}
@@ -179,101 +176,7 @@ func TestRelayOutcome(t *testing.T) {
 	}
 }
 
-func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
-	t.Setenv("SWARM_HOME", t.TempDir())
-	for _, value := range []string{"FAILED", "timeout", "fallback", "2 3", "5", ""} {
-		t.Run(value, func(t *testing.T) {
-			var calls atomic.Int32
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				calls.Add(1)
-				if !answerClassifier(t, w, q, value) {
-					t.Error("generation after invalid classification")
-					w.WriteHeader(500)
-				}
-			}))
-			defer up.Close()
-			c := defaults()
-			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
-			must(t, os.MkdirAll(runDir(r.ID), 0700))
-			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
-			must(t, err)
-			defer proxy.close()
-			for _, status := range []int{http.StatusBadGateway, http.StatusConflict} {
-				req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
-				must(t, err)
-				req.Header.Set("Authorization", "Bearer "+proxy.token)
-				res, err := http.DefaultClient.Do(req)
-				must(t, err)
-				data, err := io.ReadAll(res.Body)
-				res.Body.Close()
-				must(t, err)
-				if res.StatusCode != status || strings.Contains(string(data), "PRIVATE") {
-					t.Fatalf("expected blocked response %d, got %d", status, res.StatusCode)
-				}
-			}
-			rows := proxy.snapshot()
-			if len(rows) != 1 || rows[0].Failure != "classification failed" || calls.Load() != 1 || countRequests(r.ID) != 2 {
-				t.Fatal("classifier failure allowed a continuation or lost evidence")
-			}
-		})
-	}
-}
-
-func TestClassifierLimitStopsBeforeGeneration(t *testing.T) {
-	t.Setenv("SWARM_HOME", t.TempDir())
-	for _, tc := range []struct {
-		status        int
-		body, failure string
-	}{
-		{429, `{"error":{"code":"insufficient_quota","message":"PRIVATE"}}`, "quota_exhausted"},
-		{429, `{"error":{"type":"rate_limit_exceeded"}}`, "rate_limited"},
-		{429, `{"error":{"type":"rate_limit_exceeded","code":"quota_exhausted"}}`, "limit_unspecified"},
-		{429, `PRIVATE`, "limit_unspecified"},
-		{503, `PRIVATE`, "classification failed"},
-	} {
-		t.Run(tc.failure, func(t *testing.T) {
-			var calls atomic.Int32
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				calls.Add(1)
-				body, _ := io.ReadAll(req.Body)
-				if !strings.Contains(string(body), `"jev-latest"`) {
-					t.Error("unexpected generation")
-				}
-				w.WriteHeader(tc.status)
-				io.WriteString(w, tc.body)
-			}))
-			defer up.Close()
-			c := defaults()
-			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "demo"}}
-			must(t, os.MkdirAll(runDir(r.ID), 0700))
-			a := &Attempt{ID: uid(), Kind: "plan"}
-			proxy, err := serveRelay(t.Context(), c, r, a)
-			must(t, err)
-			defer proxy.close()
-			for _, status := range []int{502, 409} {
-				q, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/responses", strings.NewReader(`{"model":"group/swarm-controller"}`))
-				must(t, err)
-				q.Header.Set("Authorization", "Bearer "+proxy.token)
-				res, err := http.DefaultClient.Do(q)
-				must(t, err)
-				data, err := io.ReadAll(res.Body)
-				res.Body.Close()
-				must(t, err)
-				if res.StatusCode != status || strings.Contains(string(data), "PRIVATE") {
-					t.Fatalf("unexpected relay reply: %d", res.StatusCode)
-				}
-			}
-			rows := proxy.snapshot()
-			if calls.Load() != 1 || len(rows) != 1 || rows[0].Failure != tc.failure || rows[0].Status != 0 || rows[0].ClassifierStatus != tc.status || rows[0].Sent != "unknown" || strings.Contains(string(jsonBytes(rows)), "PRIVATE") {
-				t.Fatalf("incorrect classification evidence: %+v", rows)
-			}
-		})
-	}
-}
-
-func TestGenerationRejectionsAfterClassification(t *testing.T) {
+func TestGenerationRejectionsAfterLocalAssessment(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
 	for _, tc := range []struct {
 		status, expected int
@@ -286,9 +189,6 @@ func TestGenerationRejectionsAfterClassification(t *testing.T) {
 	} {
 		t.Run(tc.failure, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				if answerClassifier(t, w, q, "2") {
-					return
-				}
 				w.WriteHeader(tc.status)
 				fmt.Fprintf(w, `{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
 			}))
@@ -312,7 +212,7 @@ func TestGenerationRejectionsAfterClassification(t *testing.T) {
 				t.Errorf("wrong rejection: %d %s", res.StatusCode, data)
 			}
 			rows := proxy.snapshot()
-			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 2 {
+			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 1 {
 				t.Fatalf("wrong failure or reservation: %+v", rows)
 			}
 		})

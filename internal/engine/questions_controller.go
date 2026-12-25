@@ -96,7 +96,8 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if err != nil {
 		return result, err
 	}
-	res, d, err := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: routing.ControllerGroup, Payload: payload, Session: p.ID, Task: p.Task, Accept: "application/json"})
+	assessment := routing.Assess(routing.Work{Goal: p.Task})
+	res, d, err := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: routing.ControllerGroup, Payload: payload, Session: p.ID, Target: assessment.Target, Reason: assessment.Reason, Accept: "application/json"})
 	row := Route{Kind: "question", Turn: 1, Model: routing.ControllerGroup, PolicyFingerprint: p.Policy, Requested: "auto"}
 	row.recordDecision(d, res, err)
 	result.Route = &row

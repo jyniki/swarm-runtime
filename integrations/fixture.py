@@ -32,7 +32,7 @@ def fixture_env(root, state, port, *, live=False):
 
 def without_provider_keys():
     return {name: value for name, value in os.environ.items()
-            if name not in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY', 'SWARM_CLASSIFIER_KEY')}
+            if not (name.startswith('SWARM_') and name.endswith('_KEY'))}
 
 
 def demo_providers(home):
@@ -53,7 +53,7 @@ def demo_providers(home):
         if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022:
             raise ValueError('Expected host-owned provider endpoints')
         providers = json.load(stream, object_pairs_hook=unique_fields)
-    roles = {'classifier', 'controller', 'worker'}
+    roles = {'controller', 'worker'}
     models = {role + '_model' for role in roles}
     if (not isinstance(providers, dict) or set(providers) != roles | models
             or not all(isinstance(value, str) and value.strip() for value in providers.values())):

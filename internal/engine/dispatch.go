@@ -71,7 +71,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		}
 		config.MaxRequests = min(config.MaxRequests, g.Budget.MaxRequests-g.PriorRequests)
 		if kind != "integration" && (kind != "worker" || one(t.Action, "", "jcode")) {
-			if countRequests(r.ID) > config.MaxRequests-2 {
+			if countRequests(r.ID) > config.MaxRequests-1 {
 				return en.state(r, "blocked", "goal request budget exhausted")
 			}
 		}

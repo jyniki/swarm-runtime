@@ -39,7 +39,8 @@ func ValidateBindings(commander, worker, provider string) error {
 const (
 	ControllerGroup = "group/swarm-controller"
 	WorkerGroup     = "group/swarm-worker"
-	PolicyVersion   = "native/2"
+	PolicyVersion   = "native/3"
+	TaskPolicy      = "swarm/task-v1"
 )
 
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+$`)
@@ -63,20 +64,20 @@ type RoutingPolicy struct {
 
 func (e Endpoints) Policy() RoutingPolicy {
 	if e == (Endpoints{}) {
-		e.ControllerModel, e.WorkerModel, e.ClassifierModel = "unknown", "unknown", "unknown"
+		e.ControllerModel, e.WorkerModel = "unknown", "unknown"
 	}
-	return RoutingPolicy{Version: PolicyVersion, ControllerGroup: ControllerGroup, ControllerModel: e.ControllerModel, WorkerGroup: WorkerGroup, WorkerModel: e.WorkerModel, Classifier: e.ClassifierModel, Routing: "order", Stays: "turn", Effort: "auto"}
+	return RoutingPolicy{Version: PolicyVersion, ControllerGroup: ControllerGroup, ControllerModel: e.ControllerModel, WorkerGroup: WorkerGroup, WorkerModel: e.WorkerModel, Classifier: TaskPolicy, Routing: "order", Stays: "turn", Effort: "auto"}
 }
 
 func (e Endpoints) ModelsConfigured() bool {
-	return ValidModel(e.ControllerModel) && ValidModel(e.WorkerModel) && ValidModel(e.ClassifierModel)
+	return ValidModel(e.ControllerModel) && ValidModel(e.WorkerModel)
 }
 
 func (p RoutingPolicy) Validate() error {
 	if p == (Endpoints{}).Policy() {
 		return nil
 	}
-	e := Endpoints{ControllerModel: p.ControllerModel, WorkerModel: p.WorkerModel, ClassifierModel: p.Classifier}
+	e := Endpoints{ControllerModel: p.ControllerModel, WorkerModel: p.WorkerModel}
 	if !e.ModelsConfigured() || p != e.Policy() {
 		return errors.New("invalid native routing policy")
 	}
@@ -109,14 +110,12 @@ type Worker interface {
 type Endpoints struct {
 	ControllerModel string `json:"controller_model"`
 	WorkerModel     string `json:"worker_model"`
-	ClassifierModel string `json:"classifier_model"`
 	Controller      string `json:"controller"`
 	Worker          string `json:"worker"`
-	Classifier      string `json:"classifier"`
 }
-type Decision struct{ Target, Sent, Model string }
+type Decision struct{ Target, Sent, Model, Reason string }
 type ProviderRequest struct {
-	Task, PreviousTarget   string
+	Target, Reason         string
 	Group, Session, Accept string
 	Payload                []byte
 }
@@ -134,15 +133,14 @@ type Binding struct {
 	Status string   `json:"status"`
 }
 type Status struct {
-	Version              string  `json:"provider_version"`
-	Classifier           string  `json:"classifier"`
-	ClassifierConfigured bool    `json:"classifier_configured"`
-	Routing              string  `json:"routing"`
-	Stays                string  `json:"stays"`
-	Effort               string  `json:"effort"`
-	Controller           Binding `json:"controller"`
-	Worker               Binding `json:"worker"`
-	Fingerprint          string  `json:"policy_fingerprint,omitempty"`
+	Version     string  `json:"provider_version"`
+	Classifier  string  `json:"classifier"`
+	Routing     string  `json:"routing"`
+	Stays       string  `json:"stays"`
+	Effort      string  `json:"effort"`
+	Controller  Binding `json:"controller"`
+	Worker      Binding `json:"worker"`
+	Fingerprint string  `json:"policy_fingerprint,omitempty"`
 }
 
 type Probe struct {

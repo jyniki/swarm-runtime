@@ -123,7 +123,9 @@ def check_packaged_diagnostic(root, package, installed):
         result = subprocess.run([binary, 'route-check'], cwd=root, env=env, capture_output=True, timeout=15)
         report = json.loads(result.stdout)
         if (not result.returncode or report['route_available'] or
-                [p['code'] for p in report['route_checks']] != ['missing_endpoint'] * 3):
+                report['routing']['provider_version'] != 'native/3' or report['routing']['classifier'] != 'swarm/task-v1' or
+                [(p['stage'], p['code']) for p in report['route_checks']] != [
+                    ('controller', 'missing_endpoint'), ('worker', 'missing_endpoint')]):
             raise ValueError('Expected native diagnostic to reject missing provider endpoints')
     print('PASS: packaged and installed native diagnostics detect missing endpoints without model access')
 

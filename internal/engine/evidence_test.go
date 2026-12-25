@@ -42,8 +42,23 @@ func TestRoutingEvidence(t *testing.T) {
 }
 
 func TestIndividualModelEvidenceRequired(t *testing.T) {
-	row := Route{Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Sent: "high", Routed: testWorkerModel, Served: "deepseek-flash"}
+	row := Route{Kind: "worker", Turn: 1, PolicyFingerprint: digest([]byte("policy")), Model: routing.WorkerGroup, Status: 200, Requested: "low", Target: "medium", Reason: "acceptance", Sent: "high", Routed: testWorkerModel, Served: "deepseek-flash"}
 	must(t, verifyRoutes([]Route{row}, testWorkerModel))
+	next := row
+	next.Requested = "high"
+	must(t, verifyRoutes([]Route{row, next}, testWorkerModel))
+	for name, change := range map[string]func(*Route){
+		"turn":   func(r *Route) { r.Turn++ },
+		"policy": func(r *Route) { r.PolicyFingerprint = digest([]byte("other")) },
+		"kind":   func(r *Route) { r.Kind = "controller" },
+		"reason": func(r *Route) { r.Reason, r.Target = "revision", "high" },
+	} {
+		changed := next
+		change(&changed)
+		if verifyRoutes([]Route{row, changed}, testWorkerModel) == nil {
+			t.Errorf("accepted %s drift during tool continuation", name)
+		}
+	}
 	for _, model := range []string{"", "unknown", routing.WorkerGroup, "foreign/deepseek-flash", "other"} {
 		unsupported := row
 		unsupported.Served = model

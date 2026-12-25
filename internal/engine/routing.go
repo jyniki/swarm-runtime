@@ -15,6 +15,23 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
+func assessWorker(t Task, revision int) routing.Assessment {
+	return routing.Assess(routing.Work{Goal: t.Goal, Acceptance: t.Acceptance, Writes: len(t.Write), Dependencies: len(t.Depends), Revision: revision, Candidate: t.Candidate != ""})
+}
+
+func assessAttempt(r *Run, a *Attempt, kind string) routing.Assessment {
+	if kind == "worker" {
+		return assessWorker(r.task(a.Task), r.Revision)
+	}
+	w := routing.Work{Goal: r.Request.Goal, Acceptance: r.Request.Acceptance, Checks: len(r.Request.Checks) > 0, Revision: r.Revision}
+	for _, t := range r.Tasks {
+		w.Writes += len(t.Write)
+		w.Dependencies += len(t.Depends)
+		w.Candidate = w.Candidate || t.Candidate != ""
+	}
+	return routing.Assess(w)
+}
+
 func needsModels(q Request) bool {
 	if q.Commander != "manual" {
 		return true
@@ -36,7 +53,7 @@ func completeEndpoints(raw []byte) bool {
 	for dec.More() {
 		tok, err := dec.Token()
 		key, ok := tok.(string)
-		if err != nil || !ok || !one(key, "controller", "worker", "classifier", "controller_model", "worker_model", "classifier_model") || seen[key] {
+		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model") || seen[key] {
 			return false
 		}
 		value, err := dec.Token()
@@ -45,7 +62,7 @@ func completeEndpoints(raw []byte) bool {
 		}
 		seen[key] = true
 	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 6 {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 4 {
 		return false
 	}
 	_, err := dec.Token()
@@ -75,7 +92,7 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	}
 	var checks []routeProbe
 	var failures []string
-	for _, item := range []struct{ stage, endpoint string }{{"classifier", m.endpoints.Classifier}, {"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
+	for _, item := range []struct{ stage, endpoint string }{{"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
 		start := time.Now()
 		code := "ok"
 		switch key := providerKey(item.stage); {
@@ -92,8 +109,6 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 			continue
 		}
 		switch item.stage {
-		case "classifier":
-			status.ClassifierConfigured = true
 		case "controller":
 			status.Controller.Status = "configured"
 		case "worker":
