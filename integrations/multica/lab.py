@@ -9,6 +9,7 @@ B = Path(__file__).resolve().parent
 S = B.parents[1]
 sys.path.insert(0, str(B.parent))
 from fixture import binary, git_env
+from orca.install_demo import check_contract, write_bridge
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
 parser.add_argument('source', type=Path, help='Clean Multica v0.16.1 source checkout')
@@ -300,6 +301,9 @@ runpy.run_path('verify.py')
             require_checks=True,
         )
         cf.write_text(json.dumps(cfg))
+        if options.interop:
+            (d/'swarmctl').symlink_to(ctl)
+            orca = write_bridge(d, check_contract(ctl, repo, senv, cfg))
         sp = start("swarm.log", ctl, "serve", ev=senv)
         waitport(sp, swport)
         (d / "adapter.json").write_text(
@@ -511,10 +515,6 @@ if os.getenv("MULTICA_TASK_ID"):
 
     # Exercise the same stdio launcher shipped with the Bot rather than
     # calling the runtime's demo-mcp command directly.
-    orca = d / 'swarm-demo-mcp'
-    shutil.copyfile(S/'integrations/orca/swarm-demo-mcp',orca)
-    orca.chmod(0o700)
-    (d/'swarmctl').symlink_to(ctl)
     (d/'shared.port').write_text(swport)
 
     def orca_call(name,conversation):
