@@ -52,6 +52,25 @@ class LivePreflightTests(unittest.TestCase):
             self.assertEqual(result['studio'], 'missing')
             self.assertCountEqual(result['missing_keys'], ['SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY'])
 
+    def test_preflight_distinguishes_provider_credentials_from_connection_settings(self):
+        self.env.update(OPENAI_API_KEY='PRIVATE_SENTINEL', DEEPSEEK_API_KEY='PRIVATE_SENTINEL')
+        _, missing = self.invoke('--preflight')
+        tips = missing['setup_help']
+        self.assertIn('--providers', tips['connection'])
+        self.assertIn('API key', tips['credentials'])
+        self.assertEqual(set(missing['missing_keys']), {'SWARM_CONTROLLER_KEY','SWARM_WORKER_KEY'})
+        self.env.update(SWARM_CONTROLLER_KEY='PRIVATE_SENTINEL', SWARM_WORKER_KEY='PRIVATE_SENTINEL')
+        _, explicit = self.invoke('--preflight', '--providers', str(self.home/'PRIVATE_SENTINEL.json'))
+        self.assertNotIn('credentials', explicit['setup_help'])
+        self.assertNotIn('~/', explicit['setup_help']['connection'])
+        self.providers.parent.mkdir(parents=True)
+        self.providers.write_text(json.dumps(route_fixture.endpoints('https://example.invalid/v1')))
+        self.env.pop('SWARM_WORKER_KEY')
+        with patch.object(live, 'binary', return_value=Path(__file__)), patch.object(live, 'offline_route', return_value=('valid', 'a'*64)):
+            _, keys = self.invoke('--preflight')
+            self.assertEqual(set(keys['setup_help']), {'credentials'})
+            self.assertEqual(keys['missing_keys'], ['SWARM_WORKER_KEY'])
+
     def test_preflight_rejects_legacy_file_and_bad_key_without_disclosing_input(self):
         self.providers.parent.mkdir(parents=True)
         self.providers.write_text('{"classifier":"PRIVATE_SENTINEL"}')

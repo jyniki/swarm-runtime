@@ -115,7 +115,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 新建受控实例
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/3` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses，执行使用 Chat Completions。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`。不要把密钥写入 JSON。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/3` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses，执行使用 Chat Completions。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。
 
 ```json
 {

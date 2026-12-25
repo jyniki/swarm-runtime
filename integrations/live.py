@@ -451,6 +451,19 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
                 report['providers'], report['policy_fingerprint'] = offline_route(exe, providers)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
                 report['providers'] = 'runtime_error'
+    help_text = {}
+    if report['providers'] in ('missing', 'invalid'):
+        help_text['connection'] = (
+            'Use --providers with an absolute path to a Studio export or configure ~/.config/swarm/providers.json. '
+            if provider_file is None else 'Check the file selected by --providers. No default file will be used. '
+        ) + 'The JSON contains two service URLs and model IDs only, never credentials.'
+    if report['missing_keys']:
+        help_text['credentials'] = (
+            'Each name in missing_keys is an environment variable for the selected model provider API key, '
+            'not a key issued by Swarm. This CLI demo does not read Studio Keychain or CLI logins.'
+        )
+    if help_text:
+        report['setup_help'] = help_text
     if expected_policy is not None:
         report['policy_matches'] = report.get('policy_fingerprint') == expected_policy
     report['ready'] = (report.get('policy_matches', True) and not missing and not report['missing_keys'] and report['providers'] == 'valid'
