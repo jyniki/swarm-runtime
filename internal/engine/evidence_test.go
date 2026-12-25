@@ -27,7 +27,7 @@ func TestRoutingEvidence(t *testing.T) {
 	r.Attempts[0].Status = "running"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "instance": auth.Instance("synthetic"), "capabilities": adminCaps, "routing_policy": defaults().Providers.Policy(), "adapters": defaults().bindings()})
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": auth.Instance("synthetic"), "capabilities": adminCaps, "routing_policy": defaults().Providers.Policy(), "adapters": defaults().bindings()})
 			return
 		}
 		fmt.Fprint(w, string(jsonBytes(r)))

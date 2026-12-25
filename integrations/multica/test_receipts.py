@@ -12,7 +12,7 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from profile import previous_receipt, blocked_event, configured_policy
+from profile import previous_receipt, blocked_event, configured_policy, scoped_goal
 
 
 class LabModes(unittest.TestCase):
@@ -25,6 +25,28 @@ class LabModes(unittest.TestCase):
                        dict(classifier='unknown'), dict(controller_model='GROUP/controller'), dict(effort='low'),
                        dict(policy_version='native/1'), dict(extra=True), dict(worker_model='bad/..'), dict(worker_model='bad/unknown')]:
             self.assertFalse(configured_policy(dict(policy, **change)))
+
+    def test_wrong_release_stops_at_health(self):
+        with tempfile.TemporaryDirectory() as root, patch('profile.http.client.HTTPConnection') as connection:
+            grant = Path(root) / 'grant.json'
+            grant.write_text(json.dumps(dict(client='multica', instance='demo', protocol='swarm/4',
+                                              token='demo', address='127.0.0.1:1')))
+            grant.chmod(0o600)
+            health = dict(client='multica', instance='demo', protocol='swarm/4', demo=False,
+                          capabilities=['projects', 'runs', 'delivery', 'submit'],
+                          adapters=dict(commander='codex', worker='jcode', provider='native'),
+                          routing_policy=dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
+                                              controller_model='demo/plan', worker_model='demo/task', classifier='swarm/task-v1',
+                                              policy_version='native/3', stays='turn', effort='auto', routing='order'))
+            reply = connection.return_value.getresponse.return_value
+            reply.status = 200
+            for change in [{}, dict(version='4.0.0-alpha.2'), dict(version='4.0.0-alpha.4')]:
+                with self.subTest(change=change):
+                    connection.reset_mock()
+                    reply.read.side_effect = [json.dumps(dict(health, **change)).encode(), b'[]']
+                    with self.assertRaises(SystemExit):
+                        scoped_goal(dict(runtime_grant=str(grant)), dict(project='demo', base='demo'), 'id', None, None)
+                    self.assertEqual([c.args[:2] for c in connection.return_value.request.call_args_list], [('GET', '/v1/health')])
 
     def test_blocked_model_is_a_terminal_opencode_error_not_a_delivery(self):
         row = dict(id='a'*24, state='blocked', model_failure='quota_exhausted', reason='PRIVATE')

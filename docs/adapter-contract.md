@@ -87,7 +87,7 @@ Task assessment → swarm/task-v1 (local); effort=auto, stays=turn
 
 `pkg/client.NewAdmin` 仅供可信本机管理程序使用，要求 `admin` 能力。工作台使用各自受限的 HTTP/SSE 授权或原生 ACP、MCP 适配。受限 HTTP 客户端必须：
 
-1. 先用 `GET /v1/health` 验证 `protocol=swarm/4`、实例和能力。
+1. 先用 `GET /v1/health` 验证 `version=4.0.0-alpha.3`、`protocol=swarm/4`、实例和能力。发行版本缺失或不同即停止，不继续读取项目或发送命令。
 2. 核对 `adapters`、`routing_policy` 和客户端身份，拒绝管理员能力。
 3. 使用项目授权描述符中的项目 ID、基线和权限，不提交路径或自报聊天身份。
 4. 为每个写请求提供稳定 `Idempotency-Key`，断线先查回执再决定下一步。

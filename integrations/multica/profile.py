@@ -76,6 +76,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
     health = call("health")
     caps = set(health.get("capabilities", []))
     if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
+            or health.get("version") != "4.0.0-alpha.3"
             or health.get("adapters") != dict(commander="codex", worker="jcode", provider="native")
             or not configured_policy(health.get("routing_policy"))
             or health.get("demo") is not False or "admin" in caps

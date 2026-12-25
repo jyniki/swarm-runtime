@@ -11,6 +11,7 @@
     { "$ref": "#/$defs/turnPage" }
   ],
   "$defs": {
+    "runtimeVersion": {"const": "4.0.0-alpha.3"},
     "evidence": {
       "type": "object",
       "required": ["schema", "run_id", "goal_id", "goal_revision", "revision", "base", "delivery_hash", "state", "configured_checks_passed", "calls"],
@@ -97,7 +98,7 @@
       "required": ["protocol", "version", "instance", "capabilities", "adapters", "routing_policy", "coordinator"],
       "properties": {
         "protocol": {"const": "swarm/4"},
-        "version": {"type": "string", "minLength": 1},
+        "version": {"$ref": "#/$defs/runtimeVersion"},
         "instance": {"type": "string", "pattern": "^[0-9a-f]{24}$"},
         "capabilities": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
         "adapters": {"$ref": "#/$defs/adapters"},
@@ -242,7 +243,7 @@
       "required": ["check", "version", "protocol", "ok"],
       "properties": {
         "check": {"enum": ["doctor", "route-check"]},
-        "version": {"type": "string", "minLength": 1},
+        "version": {"$ref": "#/$defs/runtimeVersion"},
         "protocol": {"const": "swarm/4"},
         "ok": {"type": "boolean"},
         "code": {"enum": ["not_found", "contract_mismatch", "unavailable"]},
