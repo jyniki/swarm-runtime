@@ -171,6 +171,8 @@ swarmctl route-check
 
 `swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 13 个模拟场景。
 
+`integrations/live.py --execute` 产生的 `models: configured` 只表示使用已配置的服务。即使任务通过，也要另核服务端记录才能确认真实模型来源。
+
 真实模型验收前，运行 `python3 -B integrations/live.py --preflight`，一次检查本机工具、双通道配置和缺失的环境变量。已有 Studio 导出文件可追加 `--providers /absolute/path/to/providers.json`，无需复制到默认目录。[离线预检](docs/model-chain.md#真实模型验收前的离线预检)不请求模型、不派工。
 
 任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。

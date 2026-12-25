@@ -104,6 +104,37 @@ class LivePreflightTests(unittest.TestCase):
         self.exercise.assert_not_called()
 
 
+class ConfiguredRunTests(unittest.TestCase):
+    def test_removed_export_stops_before_startup_without_printing_private_path(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(live, 'coordinator') as start:
+            root = Path(tmp)
+            with self.assertRaisesRegex(RuntimeError, '^Provider configuration unavailable; repeat preflight$'):
+                with live.service(Path(__file__), root, None, provider_file=root/'PRIVATE_SENTINEL.json'):
+                    self.fail('unexpected dispatch')
+            start.assert_not_called()
+
+    def test_execution_alone_does_not_attest_model_origin(self):
+        @contextmanager
+        def stopped(exe, root, *args, **kwargs):
+            (root/'state').mkdir()
+            (root/'state/config.json').write_text('{"max_tasks": 2}')
+            row = dict(state='blocked', attempts=[], goal=dict(verified=False))
+            replies = dict(run={'id':'demo'}, inspect=row, list=[row], evidence={})
+            yield lambda command, *args: replies[command], lambda *args: '', {}, {}
+
+        receipt = {'files': {'summary.json':'unused'}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(live, 'service', stopped), \
+             patch.object(gate, 'local_gateway', return_value=receipt), patch.object(gate, 'verify_local_gateway'), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            out = Path(tmp)/'result'
+            with self.assertRaises(SystemExit):
+                live.exercise(Path(__file__), out)
+            result = json.loads((out/'evidence.json').read_text())
+            self.assertEqual(result['models'], 'configured')
+            self.assertEqual(result['model_origin'], 'unverified')
+            self.assertFalse(result['verified'])
+
+
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.probe = self.enterContext(patch.object(route_fixture, 'replay', return_value={

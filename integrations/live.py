@@ -22,6 +22,10 @@ from interval_demo import (
 import stability_gate
 
 
+class ProviderConfigError(RuntimeError):
+    pass
+
+
 def demo_goal(repair):
     return GOAL + (' Also implement additional requirements if reported in verify.py failure output.' if repair else '')
 
@@ -39,7 +43,10 @@ def prepare(exe, root, client, *, repair=False, question=False, provider_file=No
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     state = root / "state"
-    providers, keys = demo_providers(Path.home(), provider_file=provider_file)
+    try:
+        providers, keys = demo_providers(Path.home(), provider_file=provider_file)
+    except (OSError, ValueError, RecursionError):
+        raise ProviderConfigError('Provider configuration unavailable; repeat preflight') from None
     env = fixture_env(root, state, port, live=True)
 
     def run(*args, data=None, timeout=35):
@@ -233,7 +240,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                     ACCEPTANCE,
                     demo_goal(repair),
                 )["id"]
-            print("Live Run:", rid, flush=True)
+            print("Run:", rid, flush=True)
             for _ in range(450):
                 row = ctl("inspect", rid)
                 if row["state"] in (
@@ -266,7 +273,8 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 "client_ok": client_ok,
                 "side_question_verified": client_ok if question else None,
                 "synthetic_host_identity": entry == "orca",
-                "models": "live",
+                "models": "configured",
+                "model_origin": "unverified",
                 "policy": policy,
                 "counts": counts,
                 "verified": row["goal"]["verified"],
@@ -487,8 +495,12 @@ def main(argv=None):
     if not report['ready']:
         return 1
     if args.execute:
-        exercise(exe, args.output.resolve(), entry=args.entry, studio=args.studio_dir,
-                 question=args.question, pin=report, provider_file=provider_file)
+        try:
+            exercise(exe, args.output.resolve(), entry=args.entry, studio=args.studio_dir,
+                     question=args.question, pin=report, provider_file=provider_file)
+        except ProviderConfigError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     return 0
 
 

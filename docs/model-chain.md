@@ -140,4 +140,6 @@ python3 -B integrations/live.py --execute --providers "/absolute/path/to/provide
   --expect-policy "<policy_fingerprint>" --output /new/evidence
 ```
 
+`evidence.json` 的 `models: configured` 表示执行使用了所选连接。`model_origin: unverified` 表示脚本不能判定端点背后是真实推理还是模拟响应。`verified_routes` 核对调用记录与策略，`verified` 核对交付结果，两者都不能证明模型来源。真实模型验收还需独立核对服务端调用记录；回环模拟单列。
+
 任务只允许修改 `intervals.py`、`serialize.py`，保护 `verify.py`。默认 CLI、T3、Orca 和 Studio 最多 16 次生成请求；Studio 加 `--question` 最多 20 次，`--entry repair` 专项最多 28 次。单个 Run 最长 210 秒，不含构建和预检。Orca 使用模拟聊天身份。每个入口独立验收，[远端专项](stability-gate.md)另行执行。

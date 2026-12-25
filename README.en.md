@@ -107,6 +107,8 @@ After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and reta
 }
 ```
 
+`models: configured` in the output of `integrations/live.py --execute` means the configured service was used. A passing task does not attest to model origin. Check provider records separately.
+
 Before a live demo, run `python3 -B integrations/live.py --preflight` from the built source checkout. This checks local tools, `~/.config/swarm/providers.json` and the presence of `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY`. Exit 0 means local inputs are ready; no model is contacted and no task is dispatched. [Preflight details](docs/model-chain.md#真实模型验收前的离线预检).
 
 Add `--providers /absolute/path/to/providers.json` to use a Studio export directly. An invalid or missing export never falls back to the default file. Live execution with an explicit file also requires `--expect-policy` with the `policy_fingerprint` from the reviewed preflight. Keys stay in the process environment and are not part of the export or fingerprint.
