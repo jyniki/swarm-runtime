@@ -62,6 +62,24 @@ class LivePreflightTests(unittest.TestCase):
         self.assertEqual(result['missing_keys'], ['SWARM_WORKER_KEY'])
         self.assertEqual(result['limits']['max_inference_requests'], 28)
 
+    def test_execution_reuses_selected_export_without_printing_its_path(self):
+        exported = self.home/'PRIVATE_SENTINEL.json'
+        exported.write_text(json.dumps(route_fixture.endpoints('https://example.invalid/v1')))
+        exported.chmod(0o600)
+        self.env.update(SWARM_CONTROLLER_KEY='PRIVATE_SENTINEL', SWARM_WORKER_KEY='PRIVATE_SENTINEL')
+        output = io.StringIO()
+        self.exercise.side_effect = None
+        with patch.object(live, 'binary', return_value=Path(__file__)), patch.object(live.shutil, 'which', return_value='ok'), \
+             patch.object(live, 'offline_route', return_value=('valid', 'a'*64)), redirect_stdout(output):
+            code = live.main(['--execute', '--providers', str(exported), '--expect-policy', 'a'*64,
+                              '--output', str(self.out)])
+        self.assertEqual(code, 0)
+        self.exercise.assert_called_once()
+        self.assertEqual(self.exercise.call_args.kwargs['provider_file'], exported)
+        self.assertNotIn('PRIVATE_SENTINEL', output.getvalue())
+        self.assertNotIn(str(self.home), output.getvalue())
+        self.assertTrue(json.loads(output.getvalue())['policy_matches'])
+
     def test_changed_pin_stops_before_coordinator_and_submission(self):
         exe = Path(__file__)
         for key in ['binary_sha256', 'policy_fingerprint']:
@@ -76,7 +94,11 @@ class LivePreflightTests(unittest.TestCase):
 
     def test_preflight_rejects_ambiguous_switches(self):
         for args in [[], ['--execute'], ['--preflight','--execute'], ['--preflight','--question'],
-                     ['--preflight','--output', str(self.out)], ['--exec','--output',str(self.out)]]:
+                     ['--preflight','--output', str(self.out)], ['--exec','--output',str(self.out)],
+                     ['--execute', '--output', str(self.out), '--providers', str(self.providers)],
+                     ['--preflight', '--providers', 'relative.json'],
+                     ['--preflight', '--providers', '/first', '--providers', '/second'],
+                     ['--execute', '--output', str(self.out), '--expect-policy', 'wrong']]:
             with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 live.main(args)
         self.exercise.assert_not_called()

@@ -108,20 +108,36 @@ python3 -B integrations/live.py --preflight
 python3 -B integrations/live.py --preflight --entry studio --studio-dir /path/to/swarm-studio
 ```
 
+已有 Studio 配置时，在「确认项目与权限」选择「导出连接配置…」，将文件存入项目外的空文件夹。用绝对路径指定导出的文件，不必再复制到默认位置：
+
+```sh
+python3 -B integrations/live.py --preflight --providers "/absolute/path/to/providers.json"
+```
+
+`provider_source` 为 `explicit` 时只使用指定文件，文件缺失、指向软链或内容无效都不会回退。未提供 `--providers` 时为 `default`，读取 `~/.config/swarm/providers.json`。两种来源都不读取 Studio 钥匙串，密钥来自本次进程环境。`--entry studio` 指的是从 Studio 测试入口提交任务，与文件来源相互独立。
+
 预检不提交 Goal、不启动 Git、Codex、Jcode 或工作台，也不访问模型服务。仅在临时目录中初始化独立配置，以占位值运行 Runtime 的 `route-check`，退出后清理。不会使用或改写已有实例。报告不输出地址、模型名和密钥；用 `policy_fingerprint` 对照两次预检的路由配置，换密钥不会改变该值。
 
 | 结果 | 如何处理 |
 | --- | --- |
 | `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
-| `providers: missing` | 把上面的四字段对象单独保存为 `~/.config/swarm/providers.json`，不要放入项目或写入密钥。 |
+| `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
 | `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/4`、`native/3`、`swarm/task-v1`，重新构建后复查。 |
 | `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。空白、换行和非可打印 ASCII 字符会被拒绝。 |
+| `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |
 
 `ready=true`、退出码 0 仅表示本机输入齐备，不验证认证、网络、可用额度或模型能力。检查失败返回 1；参数错误返回 2。`--preflight` 不接受 `--output`，也不会自动进入真实执行。
 
 ## 显式使用真实上游的隔离测试
 
 确认有权使用两个服务后，才可运行 `python3 -B integrations/live.py --execute --output /new/evidence`。输出目录必须未使用。命令会重新预检，先运行本机模拟检查，再在临时 Git Demo 上执行一次可能消耗额度的任务。执行前核对本次预检与实际程序、路由指纹，发生变化则停止。预检报告中的 `runs`、`model_requests` 仅指预检阶段；实际结果查看 `evidence.json` 和退出码。
+
+使用显式文件时，执行必须带上已核对的预检 `policy_fingerprint`。默认文件也可以用同一参数固定路由。指纹绑定地址、模型和策略，不绑定凭据、权限或请求上限。
+
+```sh
+python3 -B integrations/live.py --execute --providers "/absolute/path/to/providers.json" \
+  --expect-policy "<policy_fingerprint>" --output /new/evidence
+```
 
 任务只允许修改 `intervals.py`、`serialize.py`，保护 `verify.py`。默认 CLI、T3、Orca 和 Studio 最多 16 次生成请求；Studio 加 `--question` 最多 20 次，`--entry repair` 专项最多 28 次。单个 Run 最长 210 秒，不含构建和预检。Orca 使用模拟聊天身份。每个入口独立验收，[远端专项](stability-gate.md)另行执行。

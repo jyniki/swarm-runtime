@@ -38,6 +38,29 @@ def live_preflight(exe):
         source.chmod(0o600)
         first = invoke(True)
         assert first['limits']['max_inference_requests'] == 16
+        exported = home/'Studio Export'/'providers.json'
+        exported.parent.mkdir()
+        exported.write_text(json.dumps(dict(config, controller_model='team/another')))
+        exported.chmod(0o600)
+        selected = invoke(True, ('--preflight', '--providers', exported))
+        assert selected['provider_source'] == 'explicit'
+        assert first['provider_source'] == 'default'
+        assert first['policy_fingerprint'] != selected['policy_fingerprint']
+        mismatch = invoke(False, ('--execute', '--output', home/'out', '--providers', exported,
+                                  '--expect-policy', first['policy_fingerprint']))
+        assert mismatch['policy_matches'] is False
+        source.unlink()
+        assert selected == invoke(True, ('--preflight', '--providers', exported))
+        source.write_text(json.dumps(config))
+        source.chmod(0o600)
+        exported.unlink()
+        assert invoke(False, ('--preflight', '--providers', exported))['providers'] == 'missing'
+        exported.symlink_to(source)
+        assert invoke(False, ('--preflight', '--providers', exported))['providers'] == 'invalid'
+        exported.unlink()
+        exported.write_text(json.dumps(dict(config, classifier='PRIVATE_SENTINEL')))
+        assert invoke(False, ('--preflight', '--providers', exported))['providers'] == 'invalid'
+        assert first == invoke(True)
         env['SWARM_WORKER_KEY'] = 'ANOTHER_SENTINEL'
         assert first == invoke(True)
         source.write_text(json.dumps(dict(config, worker_model='demo/updated')))

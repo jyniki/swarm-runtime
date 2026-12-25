@@ -43,7 +43,7 @@ def demo_keys():
             for name in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY')}
 
 
-def demo_providers(home, *, check_keys=True):
+def demo_providers(home, *, check_keys=True, provider_file=None):
     import json
     import os
     import re
@@ -55,7 +55,9 @@ def demo_providers(home, *, check_keys=True):
             raise ValueError('Duplicate provider field')
         return result
 
-    path = home/'.config/swarm/providers.json'
+    path = home/'.config/swarm/providers.json' if provider_file is None else provider_file
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError('Expected absolute provider file path')
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         meta = os.fstat(stream.fileno())
         if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022 or meta.st_size > 16384:
