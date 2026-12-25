@@ -38,7 +38,7 @@ Linux 原生主机使用 `--host linux-amd64`。该命令比对提交、源码�
 
 两份程序均匹配后，检查归档中的程序、别名、权限及 Demo 源码，再用原始归档里的本机程序执行 CLI、授权契约、补丁重放、ACP 会话恢复、MCP 和 Multica 检查。下载目录保持不变。最后一行 JSON 包含 `native_host`、`head`、`binary_sha256` 和 `checksums_sha256`。重建另一个平台的程序不代表已经在该平台运行过它。
 
-要复验同一批下载件的合成网关，使用[本机网关检查](stability-gate.md#本机网关检查)的 `--checksums-sha256` 入口。它包含上述原生复验，并从临时副本运行宿主平台的程序，无需改动 ZIP 解压后的执行权限。
+要复验同一批下载件的合成网关，在同一提交的完整源码根目录执行 `python3 -B integrations/stability_gate.py --series gateway --candidate /path/to/release --checksums-sha256 "$CHECKSUMS" --output /path/to/new-report`，并预先安装 Codex 和 Jcode。它包含上述原生复验，并从临时副本运行宿主平台的程序，无需改动 ZIP 解压后的执行权限。
 
 ### GitHub 双平台预演和发布
 
