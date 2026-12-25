@@ -7,10 +7,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
@@ -104,6 +107,51 @@ func readCatalog(ctx context.Context, endpoint, key string) catalogResult {
 	return catalogResult{ids: ids}
 }
 
+type modelList struct {
+	Protocol string   `json:"protocol"`
+	Role     string   `json:"role"`
+	Status   string   `json:"status"`
+	Models   []string `json:"models"`
+	Filtered bool     `json:"filtered"`
+}
+
+var privateModelPart = regexp.MustCompile(`(?i)(^|/)(sk[-_]|ghp_|github_pat_|xoxb-|bearer|eyj|akia|aiza|token-|secret-|[a-z0-9]{32,}(/|$))`)
+
+func validCatalogKey(key string) bool {
+	return key != "" && len(key) <= 16384 && strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) < 0
+}
+
+func discoverModels(parent context.Context, args []string) (modelList, error) {
+	if len(args) != 2 || !one(args[0], "controller", "worker") || routing.ValidateEndpoint(args[1]) != nil {
+		return modelList{}, errProviders
+	}
+	key := providerKey(args[0])
+	if !validCatalogKey(key) {
+		return modelList{}, errProviders
+	}
+	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	defer cancel()
+	catalog := readCatalog(ctx, strings.TrimSuffix(args[1], "/"), key)
+	result := modelList{Protocol: Protocol, Role: args[0], Status: catalog.status, Models: []string{}}
+	if catalog.status != "" {
+		return result, nil
+	}
+	result.Status = "ok"
+	for id := range catalog.ids {
+		if !adapter.ValidModel("api/"+id) || privateModelPart.MatchString(id) || strings.Contains(id, key) {
+			result.Filtered = true
+			continue
+		}
+		result.Models = append(result.Models, id)
+	}
+	slices.Sort(result.Models)
+	if len(result.Models) > 2048 {
+		result.Models = result.Models[:2048]
+		result.Filtered = true
+	}
+	return result, nil
+}
+
 func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]modelCheckRow, error) {
 	if !validStudioProviders(endpoints) {
 		return nil, errProviders
@@ -113,7 +161,7 @@ func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]modelChec
 	groups := map[destination][]int{}
 	for i, address := range []string{endpoints.Controller, endpoints.Worker} {
 		key := providerKey(rows[i].Role)
-		if key == "" || len(key) > 16384 || strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
+		if !validCatalogKey(key) {
 			return nil, errProviders
 		}
 		dst := destination{strings.TrimSuffix(address, "/"), key}

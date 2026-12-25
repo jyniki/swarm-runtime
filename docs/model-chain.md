@@ -35,6 +35,12 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample \
 
 若同一网关支持表内全部模型和接口，两个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。命令行仍需明确提供两个环境变量，不会自动借用其他用途的密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
 
+## 创建实例前查询模型
+
+在本机明确核对服务地址后，可用 `swarmctl studio list-models controller https://example.com/v1` 或把 `controller` 换成 `worker`。请用实际服务地址替换示例。命令只使用所选通道对应环境变量中的模型服务 API Key，一次 GET 请求访问该地址的 `/models`，不跟随跳转、不带项目内容、不创建实例、不生成回复。命令不读取 CLI 登录状态，不接受命令行密钥。不要把密钥放进地址。
+
+`status: ok` 时 `models` 为可选上游 ID，不带 Runtime 的本地前缀。列表去重排序，最多 2048 项。`filtered: true` 表示有条目被过滤或达到上限。Studio 在写入配置时给 ID 加上本地服务前缀，例如通用网关返回 `vendor/code`，保存为 `api/vendor/code`，实际发送 `vendor/code`。目录不支持或未列出时仍可手填；查询成功不代表模型支持对应的生成接口。已有实例的 `studio catalog` 仍只核对原有绑定，不列出其他模型。
+
 ## 预检诊断与冷启动复验
 
 `swarmctl agent-status` 可在创建项目之前单独运行。它在根目录使用精简环境调用 `codex login status` 和 `jcode auth status --json`，每条命令限时 4 秒。只报告 `codex` 登录状态和 `jcode_deepseek` 配置状态；其他提供商已配置不代表 DeepSeek 已配置。缺少工具返回 `missing`，无法识别、超时或输出超限返回 `unknown`。命令成功退出仅表示返回了报告。

@@ -95,3 +95,27 @@ func TestStudioCatalogTimeout(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStudioDiscoverModelsBeforeSetup(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != "GET" || r.URL.RequestURI() != "/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-key" || r.ContentLength != 0 {
+			t.Error("unexpected request")
+		}
+		io.WriteString(w, `{"data":[{"id":"vendor/work"},{"id":"a"},{"id":"a"},{"id":"fixture-key"},{"id":"bad id"},{"id":"sk-redacted"}]}`)
+	}))
+	defer server.Close()
+	t.Setenv("SWARM_CONTROLLER_KEY", "fixture-key")
+	t.Setenv("SWARM_WORKER_KEY", "")
+	base := server.URL + "/v1/"
+	for _, args := range [][]string{{"worker", base}, {"controller", base + "wrong"}, {"controller", base, "extra"}, {"bogus", base}} {
+		if _, err := discoverModels(t.Context(), args); err == nil || calls.Load() != 0 {
+			t.Fatal("invalid input sent request")
+		}
+	}
+	got, err := discoverModels(t.Context(), []string{"controller", base})
+	if err != nil || calls.Load() != 1 || got.Status != "ok" || got.Protocol != Protocol || got.Role != "controller" || strings.Join(got.Models, ",") != "a,vendor/work" || strings.Contains(string(jsonBytes(got)), "fixture-key") {
+		t.Fatal("unexpected catalog receipt")
+	}
+}
