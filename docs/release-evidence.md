@@ -4,7 +4,11 @@
 
 ## 验收对象
 
-当前候选为 Runtime `52678c94bbd8fb7e5a77a95acb5b5a559890fa33` 与 Studio Build 40 `47d0e412298f317e3bce1ef9ee21e66bb09a7cce`。本机 `make verify` 和 `make release-check` 通过（包含 `make acceptance`），Go 1.27.5，macOS arm64 原生，Linux amd64 交叉构建。源码输入摘要 `dbbef64a858e4205083c668cea90042e2ec70c3f93dc8edfce1835b43a07fb2b`，`SHA256SUMS` 摘要 `4db4bc98005697673cca0405a8601e60682fa643d760ea8fc9f8e57175b42ed9`。
+Runtime [`431f9177995a981fe01435e750708b1f3b700a26`](https://github.com/jyniki/swarm-runtime/commit/431f9177995a981fe01435e750708b1f3b700a26) 在 macOS arm64 与 Linux amd64 分别原生通过 `make release-check`（含 `make acceptance`），Go 1.27.5。输入摘要 `cede63845a3e75c4381b5a0edffcf6914b9769a63f5f251f3d5a10f2310363ea`，七项产物逐项一致。macOS `SHA256SUMS` 摘要 `e4838157851c3f69442712d439c1b6fd53430c302bf68fae59706060664a2873`。与下面的配对提交相比，程序、平台包和 SBOM 未变化；离线 Demo 因并行检查更新，摘要为 `d6d2fddc1ab914505c6b2ee1e23ca41fcc2ca1af9ae6899ea92309a1c0e3388a`。独立主机的检查记录不同。见[远端验收](remote-acceptance.md)。
+
+## Studio Build 40 配对程序
+
+原配对为 Runtime `52678c94bbd8fb7e5a77a95acb5b5a559890fa33` 与 Studio Build 40 `47d0e412298f317e3bce1ef9ee21e66bb09a7cce`。本机 `make verify` 和 `make release-check` 通过（包含 `make acceptance`），Go 1.27.5，macOS arm64 原生，Linux amd64 交叉构建。源码输入摘要 `dbbef64a858e4205083c668cea90042e2ec70c3f93dc8edfce1835b43a07fb2b`，`SHA256SUMS` 摘要 `4db4bc98005697673cca0405a8601e60682fa643d760ea8fc9f8e57175b42ed9`。
 
 ```text
 swarmctl-darwin-arm64             78680c9e2de4756447a6f6d920f376d1d7240537a03bc0f4cffb37ac500b54e6
@@ -66,17 +70,17 @@ Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原�
 
 ## CLI 与四个独立工作台
 
-以下五个入口的联合记录属于历史批次 Runtime `1b53a6dc265b4fc5d0e34ea1efe398ada346a621` 与 Studio Build 27 `902446edaea26038335b26a85447b50cbf96bcbc`。即使程序摘要相同，也不代表当前候选已重新验证这五个入口。当前结果以页首验收对象为准。
+以下对照使用上面的 `52678c9` 程序。CLI、T3、Orca 和 Multica 用 `431f917` 的验收逻辑复测；Studio 按 Build 40 配对回执中的两组时间独立计算。五个 Run ID 不同，各入口可单独使用。CLI 正常对照后，13 项回放、5 项故障、2 项 429 对照均通过。重叠指 Worker 尝试的执行窗口，不推断模型供应商的并发情况。历史 Build 27 记录不计入本表。
 
 本批以 macOS arm64 的 `swarmctl`（SHA-256 `e37eeebb5b9f237c97117d1867babf3bac381027c0006eb8afda05b99d28dd0b`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
 
-| 入口 | 运行边界 | 复验 |
+| 入口 | 运行边界与 Worker 重叠时间 | 复验 |
 | --- | --- | --- |
-| CLI | 正常对照与失败对照 | `python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"` |
-| Studio | 配对应用内置 Runtime，工作区逻辑驱动 | 在 Studio 检出中运行 `python3 -B Packaging/managed_live.py --synthetic --app "$APP" --runtime-source "$RUNTIME_SOURCE" --runtime-commit "$RUNTIME_COMMIT" --output "$REPORT/studio"` |
-| T3 | 临时 T3 ACP 宿主 | `python3 -B integrations/test_model_chain.py bin/swarmctl --t3` |
-| Orca | MCP 与模拟聊天身份 | `python3 -B integrations/test_model_chain.py bin/swarmctl --orca` |
-| Multica | 隔离 v0.16.1 服务、独立工作区与原生 Profile；未授权同名任务零派工，重跑未新增尝试 | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
+| CLI | 正常对照 1144.380 ms | `python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"` |
+| Studio | 内置 Runtime，工作区逻辑驱动 588.731 ms | 在 Studio 检出中运行 `python3 -B Packaging/managed_live.py --synthetic --app "$APP" --runtime-source "$RUNTIME_SOURCE" --runtime-commit "$RUNTIME_COMMIT" --output "$REPORT/studio"` |
+| T3 | 临时 T3 ACP 宿主 1156.520 ms | `python3 -B integrations/test_model_chain.py bin/swarmctl --t3` |
+| Orca | MCP 与模拟聊天身份 958.376 ms | `python3 -B integrations/test_model_chain.py bin/swarmctl --orca` |
+| Multica | 隔离 v0.16.1 服务与原生 Profile 405.228 ms；未授权同名任务零派工，重跑未新增尝试 | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
 
 复核成品时将 `bin/swarmctl` 替换为 `$CANDIDATE/swarmctl-darwin-arm64`。`CANDIDATE` 指向本机完整发布检查目录；`APP` 指向从配对 ZIP 解压、旁边带 `pair.json` 的应用。`RUNTIME_SOURCE` 和 `RUNTIME_COMMIT` 应与待测包 `pair.json` 中的 Runtime 完整提交相符。`REPORT` 是仓库外的报告目录，子目录必须未使用。
 
