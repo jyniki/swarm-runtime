@@ -4,6 +4,32 @@
 
 ## 验收对象
 
+Runtime `96699626cba11ae3ef0014fa25a5b61414509c0e` 与 Studio `0.10.0-alpha.62` Build 64（`9a47c91dbb8b9af32f3a07e49bffc80e1375ac0c`）通过本地配对验收。Runtime 在 macOS arm64 使用 Go 1.26.12 运行 `make acceptance` 和 `make release-check`。Linux amd64 仅交叉构建。该批次没有 Linux 原生复验、真实模型或正式宿主聊天的证据。应用使用本地开发签名，未公证，Gatekeeper 拒绝。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| Runtime `SHA256SUMS` | `e9577e0b2fa1e1326ed8c74bd6bada1b74684905fff0631f10446c533be2e71f` |
+| macOS arm64 程序 | `aabe6197835350eaac936e5c555437140d15102200e15d76da312902e2f33bcd` |
+| Linux amd64 程序 | `99057971162318bbeae2f89349d3b3af1203fbe40e7dc1b8da64399414938772` |
+| Studio Build 64 配对 ZIP | `e6c32901fd0b44bd806f68dc4fe915b77b5f38adf2a1f55b39d5507f6f3567c7` |
+
+CLI 和四个平级工作台分别使用 Studio 导出配置，每次完成 1 个 Run、2 个并行 Worker、1 次集成。五份补丁均在空仓独立重放通过。CLI、Studio 桥接、T3 及模拟聊天身份的 Orca MCP 使用 `4c2866e` 的验收脚本。Multica 在独立工作区使用 `9669962` 的脚本，默认配置无效，指定文件有效。两批 macOS 程序逐字节相同。新配对包另验应用退出期间交付，恢复后新增尝试和请求均为 0。
+
+### Build 64 自主执行专项
+
+以下四项独立运行，均使用配对包内的程序、临时 Git 仓库和回环服务。返工产生的尝试不计入正常交付基线。上游实际生效的推理强度未知。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 集成失败后修正 | 首版缺少 `separator` 参数。总控收到检查结果并重规划，同一 Goal v1 在执行修订 2 复验通过。共 4 次 Worker 执行、2 次集成，只有后一次通过。 |
+| 重复相同失败 | 第二次仍缺少同一参数，以 `no progress` 阻塞。无评审、交付哈希或补丁。 |
+| 评审拒绝 | 首版检查已通过，仅序列化任务需要修改。复用另一个任务，累计 3 次 Worker 执行、2 次集成，重新检查并评审。 |
+| Studio 追问 | 交付后询问检查结果，1 次额外总控请求，无工具。回答引用 `check:verify`，尝试 ID、修订和交付哈希不变，未自动验收。 |
+
+复验入口见[模型验收](model-chain.md)、[Multica 指定文件](multica.md#使用-studio-导出的配置)和[跨端回执](turns.md#复验)。`--execute` 使用调用者指定的上游；本次使用本机模拟服务，没有向外部供应商发请求。
+
+## 历史构建：Runtime ea774ff
+
 最近一次双端程序验收使用 Runtime [`ea774ff76546f9dfbff136082b8bc65023ac05b2`](https://github.com/jyniki/swarm-runtime/commit/ea774ff76546f9dfbff136082b8bc65023ac05b2)。[托管预演](https://github.com/jyniki/swarm-runtime/actions/runs/51920049039)的 Linux amd64 清单和远端从 Git 独立构建的七项制品一致，Go 1.26.12。该清单 `SHA256SUMS` 的 SHA-256 为 `7da96085ce90997238257c29712537b54957075f7e1f6820f3d080e3ffb53248`。这些摘要只标识本批制品，不包括后来修改的验收脚本。
 
 | 程序 | SHA-256 |

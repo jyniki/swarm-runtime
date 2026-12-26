@@ -30,4 +30,10 @@ Studio 必须使用私有 `studio.json` 和当前实例握手，具备 `turns` �
 
 ## 复验
 
-`make acceptance` 覆盖当前格式、CLI、合成 1/2/1、隔离上游、原回执、300 条并发分页、问答取消与撤权等。可在 macOS 传入受信的 Studio 工作树绝对路径运行 `SWARM_TEST_STUDIO=/path/to/swarm-studio go test -race -count=1 -v -run '^TestOriginalReceiptAfterRestart$' .`。此测试只手动推进引擎重规划转换，关闭再打开 SQLite 和引擎，Swift 测试进程通过真实回环 API 核对 A/B，不调用模型。服务进程重启和切换所有者由 `integrations/test_contract.py` 及 Studio `Packaging/integration.py` 分别验证。模拟、实连与真实推理的证据不得混用。
+`make acceptance` 覆盖当前格式、CLI、合成 1/2/1、隔离上游、原回执、300 条并发分页、问答取消与撤权等。要在 macOS 上连同 Studio 一起验证，请从 Runtime 仓库根目录执行，将示例路径替换为受信的 Studio 工作树绝对路径：
+
+```sh
+SWARM_TEST_STUDIO="/path/to/swarm-studio" go test -race -count=1 -v -run '^TestOriginalReceiptAfterRestart$' ./internal/engine
+```
+
+确认日志包含 `Studio reconnected over loopback and verified original receipt`。不设置 `SWARM_TEST_STUDIO` 时只测试 Runtime。测试手动推进一次重规划，重新打开 SQLite 和引擎。Swift 通过回环 API 确认操作 A 的原回执仍指向 v2，而操作 B 已使当前目标进入 v3。此测试不调用模型。服务进程重启和切换所有者由 `integrations/test_contract.py` 及 Studio `Packaging/integration.py` 分别验证。

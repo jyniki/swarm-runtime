@@ -20,7 +20,13 @@ python3 -B integrations/fault_injection.py bin/swarmctl
 
 `recover` 和 `approve` 在读到一致的 Run 快照后释放协调器锁，随后做 SSH 或 Git 核验。提交前在锁内复查幂等键、事件位置、状态、代次和修订。即使人工核销未改变代次与修订，旧回执也不能覆盖它。冲突时先查 Run，再决定是否用原键重试。项目发现、解析基线与 origin 同样在锁外；同时最多 `min(parallel, 8)` 个项目解析。每次探测限时 10 秒。相同请求共享探测，等待方超时不影响发起方；不会用未知结果自动重派。
 
-专项 `go test -race -run 'Test(SlowCheck|ConcurrentAdmission)' -v .` 用本机阻塞的 SSH/Git 替身验证其他任务可以暂停、明确取消优先于审核、人工核销优先于迟到回执、同键复用与不同请求冲突。
+从仓库根目录运行慢操作和重复投递专项：
+
+```sh
+go test -race -count=1 -run 'Test(SlowCheck|ConcurrentAdmission)' -v ./internal/engine
+```
+
+测试使用本机阻塞的 SSH/Git 替身，验证其他任务可以暂停、明确取消优先于审核、人工核销优先于迟到回执、同键复用与不同请求冲突。另见[跨端恢复原回执](turns.md#复验)。
 
 ## 故障处理与恢复边界
 
