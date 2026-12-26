@@ -71,7 +71,7 @@ func inferOnce(ctx context.Context, role, endpoint, model string) modelCheckRow 
 	resp, _, err := postGeneration(ctx, group, endpoint, model, "application/json", payload, decision)
 	if err == nil {
 		defer resp.Body.Close()
-		row.Status = inferenceStatus(resp, role, modelID(model))
+		row.Status = inferenceStatus(resp, role, model)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		row.Status = "timeout"
@@ -80,7 +80,14 @@ func inferOnce(ctx context.Context, role, endpoint, model string) modelCheckRow 
 }
 
 func inferenceStatus(resp *http.Response, role, model string) string {
-	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+	switch resp.StatusCode {
+	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusUnprocessableEntity:
+		if failure := rejectedFailure(resp.StatusCode, resp.Body, "", ""); inferenceLimit(failure) {
+			return failure
+		}
+		if resp.StatusCode == http.StatusPaymentRequired {
+			return "unknown"
+		}
 		return "rejected"
 	}
 	if status := modelCheckFailure(resp); status != "" {
@@ -90,7 +97,7 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var result struct {
 		Model, Status string
-		Error         json.RawMessage
+		Error         *gatewayError
 		Output        []struct {
 			Type, Role string
 			Content    []struct{ Type, Text string }
@@ -100,10 +107,19 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 			Message struct{ Role, Content string }
 		}
 	}
-	if err != nil || len(data) > limit || json.Unmarshal(data, &result) != nil || result.Model == "" || result.Error != nil && string(result.Error) != "null" {
+	if err != nil || len(data) > limit || json.Unmarshal(data, &result) != nil {
 		return "unknown"
 	}
-	if result.Model != model {
+	if result.Error != nil {
+		if failure := result.Error.failure(); inferenceLimit(failure) {
+			return failure
+		}
+		return "unknown"
+	}
+	if result.Model == "" {
+		return "unknown"
+	}
+	if !sameModel(model, result.Model) {
 		return "model_mismatch"
 	}
 	if role == "controller" {
@@ -130,4 +146,8 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 		}
 	}
 	return "unknown"
+}
+
+func inferenceLimit(failure string) bool {
+	return one(failure, "quota_exhausted", "rate_limited", "limit_unspecified")
 }

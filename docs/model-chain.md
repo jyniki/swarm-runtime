@@ -24,7 +24,7 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample \
 
 核对 `control=true`、`check=go-test`、基线与模型，再用原参数追加 `--confirm <fingerprint>` 启动，以预览返回的指纹替换占位符。只读访问须同时去掉 `--control` 和 `--check go-test`。也可将 `--providers` 替换为 `--controller-url`、`--worker-url`、`--controller-model` 和 `--worker-model` 四个参数。两种输入不能混用。端点或模型变化需要重新预览；已有实例不自动迁移。
 
-模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 前缀（不区分大小写）与 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。生成回执必须匹配完整名称或请求 ID。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
+模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 前缀（不区分大小写）与 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。正式任务和单次生成检查都只接受回执中的完整模型名 `gateway/team/code:2` 或实际发送的模型 ID `team/code:2`，不接受 `other/team/code:2` 或 `code:2`。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
 
 新实例的四项初始值均为空，健康检查的两个模型值均为 `unknown`。未配置时只可执行无需模型的任务。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
 
@@ -47,6 +47,8 @@ swarmctl studio test-model worker https://example.com/v1 api/editor --confirm
 `--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
 
 单次生成检查的等待上限为 12 秒，适用于创建前和运行中的实例；目录查询仍为 7 秒。上层取消或更短的截止时间优先。`timeout` 或 `unknown` 不能证明服务商没有处理请求，请先核对服务端记录。单次测试不能替代完整交付验收。
+
+若生成服务在 HTTP 200、400、402 或 422 的 `error.code` 或 `error.type` 中明确报告额度或限流，单次检查会按任务执行的规则分类。冲突的额度和限流证据记为 `limit_unspecified`。仅有 HTTP 402 或错误消息文字不足以确认额度耗尽，结果为 `unknown`。没有明确限制信息时 400 和 422 仍为 `rejected`；401、403 优先报告认证与权限问题。
 
 在本机明确核对服务地址后，可用 `swarmctl studio list-models controller https://example.com/v1` 或把 `controller` 换成 `worker`。请用实际服务地址替换示例。命令只使用所选通道对应环境变量中的模型服务 API Key，一次 GET 请求访问该地址的 `/models`，不跟随跳转、不带项目内容、不创建实例、不生成回复。命令不读取 CLI 登录状态，不接受命令行密钥。不要把密钥放进地址。
 

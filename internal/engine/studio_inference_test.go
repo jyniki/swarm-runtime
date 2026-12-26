@@ -30,7 +30,7 @@ func TestDraftInference(t *testing.T) {
 					if r.URL.Path != "/v1/responses" || body["input"] != "Reply with exactly OK." || body["max_output_tokens"] != float64(64) || body["store"] != false || body["reasoning"] == nil {
 						t.Error("invalid Responses test")
 					}
-					io.WriteString(w, `{"model":"vendor/code","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`)
+					io.WriteString(w, `{"model":"api/vendor/code","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`)
 				} else {
 					if r.URL.Path != "/v1/chat/completions" || body["max_tokens"] != float64(64) || body["reasoning_effort"] == nil || string(jsonBytes(body["messages"])) != `[{"content":"Reply with exactly OK.","role":"user"}]` {
 						t.Error("invalid chat test")
@@ -70,11 +70,21 @@ func TestStudioInference(t *testing.T) {
 		body, want string
 	}{
 		{"generated", 200, valid, "generated"},
+		{"qualified model", 200, strings.Replace(valid, "worker", "vendor/worker", 1), "generated"},
+		{"different provider", 200, strings.Replace(valid, "worker", "other/worker", 1), "model_mismatch"},
+		{"different version", 200, strings.Replace(valid, "worker", "worker-v2", 1), "model_mismatch"},
 		{"different model", 200, strings.Replace(valid, "worker", "other", 1), "model_mismatch"},
 		{"empty", 200, `{}`, "unknown"},
 		{"incomplete", 200, strings.Replace(valid, "stop", "length", 1), "unknown"},
 		{"wrong channel", 200, `{"model":"worker","status":"completed","output":[]}`, "unknown"},
 		{"error", 200, `{"error":{"message":"private"},` + valid[1:], "unknown"},
+		{"quota in success envelope", 200, `{"error":{"code":"insufficient_quota"}}`, "quota_exhausted"},
+		{"limit overrides output", 200, `{"error":{"type":"rate_limit_exceeded"},` + valid[1:], "rate_limited"},
+		{"payment explicit", 402, `{"error":{"code":"usage_limit_reached"}}`, "quota_exhausted"},
+		{"payment unclassified", 402, `{"error":{"message":"insufficient_quota"}}`, "unknown"},
+		{"limit on rejected request", 400, `{"error":{"code":"insufficient_quota"}}`, "quota_exhausted"},
+		{"rejection without limit", 422, `{"error":{"message":"rate_limit_exceeded"}}`, "rejected"},
+		{"conflicting evidence", 422, `{"error":{"code":"rate_limit_exceeded","type":"insufficient_quota"}}`, "limit_unspecified"},
 		{"unexpected", 200, strings.Replace(valid, "OK", "private", 1), "unknown"},
 		{"oversize", 200, valid + strings.Repeat(" ", 70000), "unknown"},
 		{"unauthorized", 401, "private", "unauthorized"}, {"forbidden", 403, "private", "forbidden"},
@@ -109,6 +119,19 @@ func TestStudioInference(t *testing.T) {
 				t.Fatal(row, err, calls.Load())
 			}
 		})
+	}
+}
+
+func TestControllerGenerationIdentity(t *testing.T) {
+	for _, tc := range []struct{ model, want string }{
+		{"api/team/plan", "generated"}, {"team/plan", "generated"},
+		{"other/team/plan", "model_mismatch"}, {"plan", "model_mismatch"}, {"", "unknown"},
+	} {
+		body := `{"status":"completed","model":"` + tc.model + `","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`
+		resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+		if got := inferenceStatus(resp, "controller", "api/team/plan"); got != tc.want {
+			t.Errorf("model %q: got %s, want %s", tc.model, got, tc.want)
+		}
 	}
 }
 
