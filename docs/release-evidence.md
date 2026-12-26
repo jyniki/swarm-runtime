@@ -6,6 +6,13 @@
 
 Runtime [`431f9177995a981fe01435e750708b1f3b700a26`](https://github.com/jyniki/swarm-runtime/commit/431f9177995a981fe01435e750708b1f3b700a26) 在 macOS arm64 与 Linux amd64 分别原生通过 `make release-check`（含 `make acceptance`），Go 1.27.5。输入摘要 `cede63845a3e75c4381b5a0edffcf6914b9769a63f5f251f3d5a10f2310363ea`，七项产物逐项一致。macOS `SHA256SUMS` 摘要 `e4838157851c3f69442712d439c1b6fd53430c302bf68fae59706060664a2873`。与下面的配对提交相比，程序、平台包和 SBOM 未变化；离线 Demo 因并行检查更新，摘要为 `d6d2fddc1ab914505c6b2ee1e23ca41fcc2ca1af9ae6899ea92309a1c0e3388a`。独立主机的检查记录不同。见[远端验收](remote-acceptance.md)。
 
+## Studio Build 41 配对程序
+
+Studio `0.10.0-alpha.39` Build 41（`f2661314c56691d2a4da3e07254a9d38fdd8e845`）配对 Runtime `431f917`。本地开发签名的 macOS arm64 配对 ZIP SHA-256 为 `7734453c391e30fea27a5c6aa994737f9c7730732d6d4fdfa50973d6a421f87a`。内置程序与下方 Build 40 的 macOS 程序逐字节一致。
+
+- 工作区驱动自建 Go Demo，6 次回环生成，2 个 Worker 的执行窗口重叠 570.378 ms。独立副本应用交付补丁后通过 Go 测试，原检出干净。重启后同一 Run、5 条尝试及交付摘要不变，新增尝试和请求均为 0。
+- 独立 SSH 恢复演练使用固定动作，隧道续期、服务重启、移交、撤权、只读和恢复后仍是同一个 Run，3 条执行尝试，0 次模型请求。另用隔离的原生窗口和回环服务验证交付重读、版本冲突及撤权，0 次写请求。以上不代表真实模型、正式签名或前台输入验收。
+
 ## Studio Build 40 配对程序
 
 原配对为 Runtime `52678c94bbd8fb7e5a77a95acb5b5a559890fa33` 与 Studio Build 40 `47d0e412298f317e3bce1ef9ee21e66bb09a7cce`。本机 `make verify` 和 `make release-check` 通过（包含 `make acceptance`），Go 1.27.5，macOS arm64 原生，Linux amd64 交叉构建。源码输入摘要 `dbbef64a858e4205083c668cea90042e2ec70c3f93dc8edfce1835b43a07fb2b`，`SHA256SUMS` 摘要 `4db4bc98005697673cca0405a8601e60682fa643d760ea8fc9f8e57175b42ed9`。
@@ -70,9 +77,9 @@ Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原�
 
 ## CLI 与四个独立工作台
 
-以下对照使用上面的 `52678c9` 程序。CLI、T3、Orca 和 Multica 用 `431f917` 的验收逻辑复测；Studio 按 Build 40 配对回执中的两组时间独立计算。五个 Run ID 不同，各入口可单独使用。CLI 正常对照后，13 项回放、5 项故障、2 项 429 对照均通过。重叠指 Worker 尝试的执行窗口，不推断模型供应商的并发情况。历史 Build 27 记录不计入本表。
+以下五个入口使用 [Build 40 配对程序](#studio-build-40-配对程序)清单中的 `swarmctl-darwin-arm64`。CLI、T3、Orca 和 Multica 用 `431f917` 的验收逻辑复测；Studio 按 Build 40 配对回执中的两组时间独立计算。五个 Run ID 不同，各入口可单独使用。CLI 正常对照后，13 项回放、5 项故障、2 项 429 对照均通过。重叠指 Worker 尝试的执行窗口，不推断模型供应商的并发情况。Build 41 的独立复验见[上方记录](#studio-build-41-配对程序)。
 
-本批以 macOS arm64 的 `swarmctl`（SHA-256 `e37eeebb5b9f237c97117d1867babf3bac381027c0006eb8afda05b99d28dd0b`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
+所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
 
 | 入口 | 运行边界与 Worker 重叠时间 | 复验 |
 | --- | --- | --- |
