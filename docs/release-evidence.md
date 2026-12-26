@@ -6,10 +6,26 @@
 
 | 对象 | 标识 | 本批验证范围 |
 | --- | --- | --- |
-| Runtime | [`1b53a6dc265b4fc5d0e34ea1efe398ada346a621`](https://github.com/jyniki/swarm-runtime/commit/1b53a6dc265b4fc5d0e34ea1efe398ada346a621) | [双平台 CI](https://github.com/jyniki/swarm-runtime/actions/runs/51811837679)、[安全检查](https://github.com/jyniki/swarm-runtime/actions/runs/51811837731)、两台主机各自执行 `make release-check`；CI 链接指向该提交，按页面状态判断 |
-| Studio | `0.10.0-alpha.25` Build 27 · `902446edaea26038335b26a85447b50cbf96bcbc` | macOS arm64 本机开发签名、配对、隔离安装与重装、回环交付、SSH 恢复 |
+| Runtime | [`d0f10e4ec7abedaa086391c497f5ed154ec3272f`](https://github.com/jyniki/swarm-runtime/commit/d0f10e4ec7abedaa086391c497f5ed154ec3272f) | 本机 `make acceptance` 与 `make release-check` 全绿；macOS arm64 原生包、Linux amd64 交叉包、SBOM、Demo、安装/卸载/重装与同版恢复均通过 |
+| Studio | `0.10.0-alpha.34` Build 36 · `8ecf2e1` | 独立 Studio 检出完成 Swift/Python 回归、项目发现离屏回归、Runtime 配对、SSE 重连与隔离安装；真实模型和 Developer ID 公证仍单列为待验 |
 
-只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。
+只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。历史批次保留在 `docs/archive/`，不得作为当前候选的通过证据。
+
+本次本机候选目录的 `local-check.json` 为 `preflight_only=false`，源码输入摘要为 `562d47c05440fe563635e6b5c0d0517ddd78b4c84fa50d02bb4f873158f54fa0`，Go 为 `go1.27.5 darwin/arm64`。成品摘要如下：
+
+```text
+swarmctl-darwin-arm64             e37eeebb5b9f237c97117d1867babf3bac381027c0006eb8afda05b99d28dd0b
+swarmctl-linux-amd64              313b0f23f4cdb639db3c12d8f7cb053bac957a90fdbae70f67f8eb6242c1a1e2
+swarm-runtime-darwin-arm64.tar.gz f539d353b316f058faa0a0215e5d2cb6be06be81245ac1eb3cb9d0d951e657df
+swarm-runtime-linux-amd64.tar.gz  2e5ca5daf9e5205c87b659c2dd514377ae3455b03f903b2374c521b929fd49fb
+swarm-native-demo.tar.gz          15ebfd4eeb924505779df8c2d6a802961a25f746ffd68ff6dc930af1a3dae84a
+```
+
+Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原生执行；需要原生宿主时按[远端验收](remote-acceptance.md)单独记录。
+
+## 历史批次说明
+
+以下条目保留用于追溯，不能替代上面的当前候选证据，也不能用于判断当前成品是否通过。
 
 - macOS arm64 和 Linux amd64 使用 Go 1.27.5，源码输入摘要 `e0b55801b43b9f3d9816e6adc0808a915bf86753a5eb62d0469813140b0d767c`。两个程序、两个归档、两个 SBOM 和 Demo 共七项成品摘要一致。Linux 端直接从 Git 检出。两端的宿主记录各不相同，详见[远端验收](remote-acceptance.md)。
 - 本批 macOS 构建的 `SHA256SUMS` 文件摘要为 `0e5015dc6ff53a41039b0fd893efe27f9c5c9a2340f54f91a5850a36f3c67e7f`；配对 ZIP 的 SHA-256 为 `3b14a7c55df1d14d5610013c3bb99013ea64320e40ba26cb0f5f0938fb060444`。没有正式 Developer ID 签名、公证或 GitHub Release。
