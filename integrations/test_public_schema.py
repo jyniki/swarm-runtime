@@ -55,7 +55,7 @@ def check(exe):
         for value in (admin, client, error, receipt, page, evidence):
             validator.validate(value)
         for record in (admin, client):
-            for other in ('4.0.0-alpha.2', '4.0.0-alpha.4'):
+            for other in ('4.0.0-alpha.3', '4.0.0-alpha.5'):
                 reject('wrong runtime version', dict(record, version=other))
         offline = client['routing_policy']
         assert offline['classifier'] == 'swarm/task-v1' and offline['policy_version'] == 'native/3'
@@ -113,7 +113,7 @@ def check(exe):
         assert len(cli('list')) == 1
     def diagnostic(report):
         validator.validate(report)
-        reject('wrong diagnostic version', dict(report, version='4.0.0-alpha.2'))
+        reject('wrong diagnostic version', dict(report, version='4.0.0-alpha.3'))
         reject('contradictory diagnostic verdict', dict(report, ok=not report['ok']))
         reject('unknown diagnostic field', dict(report, private='sentinel'))
         if report.get('nodes'):

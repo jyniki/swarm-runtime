@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,21 +15,23 @@ import (
 
 type inferenceReceipt struct {
 	studioService
-	Protocol string `json:"protocol"`
-	modelCheckRow
+	draftReceipt
 }
+
+var checkRequestID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 const studioGenerationTimeout = 12 * time.Second
 
 func inferenceAction(action string) bool { return one(action, "test-controller", "test-worker") }
 
 type draftReceipt struct {
-	Protocol string `json:"protocol"`
+	ClientRequestID string `json:"client_request_id"`
+	Protocol        string `json:"protocol"`
 	modelCheckRow
 }
 
 func draftInference(parent context.Context, args []string) (draftReceipt, error) {
-	if len(args) != 4 || args[3] != "--confirm" || !one(args[0], "controller", "worker") {
+	if len(args) != 5 || args[4] != "--confirm" || !checkRequestID.MatchString(args[3]) || !one(args[0], "controller", "worker") {
 		return draftReceipt{}, errProviders
 	}
 	role, endpoint, model := args[0], args[1], args[2]
@@ -38,23 +41,23 @@ func draftInference(parent context.Context, args []string) (draftReceipt, error)
 	}
 	ctx, cancel := context.WithTimeout(parent, studioGenerationTimeout)
 	defer cancel()
-	return draftReceipt{Protocol, inferOnce(ctx, role, endpoint, model)}, nil
+	return draftReceipt{args[3], Protocol, inferOnce(ctx, role, endpoint, model, args[3])}, nil
 }
 
-func checkInference(ctx context.Context, ep adapter.Endpoints, role string) (modelCheckRow, error) {
-	if !validStudioProviders(ep) || !one(role, "controller", "worker") {
+func checkInference(ctx context.Context, ep adapter.Endpoints, role, requestID string) (modelCheckRow, error) {
+	if !checkRequestID.MatchString(requestID) || !validStudioProviders(ep) || !one(role, "controller", "worker") {
 		return modelCheckRow{}, errProviders
 	}
 	if _, _, err := (nativeProviderAdapter{ep}).Probe(ctx); err != nil {
 		return modelCheckRow{}, errProviders
 	}
 	if role == "controller" {
-		return inferOnce(ctx, role, ep.Controller, ep.ControllerModel), nil
+		return inferOnce(ctx, role, ep.Controller, ep.ControllerModel, requestID), nil
 	}
-	return inferOnce(ctx, role, ep.Worker, ep.WorkerModel), nil
+	return inferOnce(ctx, role, ep.Worker, ep.WorkerModel, requestID), nil
 }
 
-func inferOnce(ctx context.Context, role, endpoint, model string) modelCheckRow {
+func inferOnce(ctx context.Context, role, endpoint, model, requestID string) modelCheckRow {
 	const prompt = "Reply with exactly OK."
 	group := routing.WorkerGroup
 	payload := map[string]json.RawMessage{"stream": jsonBytes(false)}
@@ -68,7 +71,7 @@ func inferOnce(ctx context.Context, role, endpoint, model string) modelCheckRow 
 	assessment := routing.Assess(routing.Work{Goal: prompt})
 	row := modelCheckRow{role, model, "unknown"}
 	decision := adapter.Decision{Target: assessment.Target, Reason: assessment.Reason}
-	resp, _, err := postGeneration(ctx, group, endpoint, model, "application/json", payload, decision)
+	resp, _, err := postGeneration(ctx, group, endpoint, model, "application/json", payload, decision, requestID)
 	if err == nil {
 		defer resp.Body.Close()
 		row.Status = inferenceStatus(resp, role, model)

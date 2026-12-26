@@ -187,7 +187,7 @@ func studioCheckTimeout(action string) time.Duration {
 	return 7 * time.Second
 }
 
-func (s studioService) serveModelCheck(parent context.Context, conn net.Conn, c Config, action string) {
+func (s studioService) serveModelCheck(parent context.Context, conn net.Conn, c Config, action, requestID string) {
 	defer conn.Close()
 	limit := studioCheckTimeout(action)
 	ctx, cancel := context.WithTimeout(parent, limit)
@@ -198,9 +198,9 @@ func (s studioService) serveModelCheck(parent context.Context, conn net.Conn, c 
 		return
 	}
 	if inferenceAction(action) {
-		row, err := checkInference(ctx, c.Providers, strings.TrimPrefix(action, "test-"))
+		row, err := checkInference(ctx, c.Providers, strings.TrimPrefix(action, "test-"), requestID)
 		if err == nil && parent.Err() == nil {
-			_ = json.NewEncoder(conn).Encode(inferenceReceipt{s, Protocol, row})
+			_ = json.NewEncoder(conn).Encode(inferenceReceipt{s, draftReceipt{requestID, Protocol, row}})
 		}
 		return
 	}

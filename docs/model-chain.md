@@ -40,9 +40,11 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample \
 创建实例前可单独验证生成，无需 Git 项目或另一端的配置。先核对目标地址与模型，将服务商 API Key 放入所选通道的进程环境变量 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`。下列两条命令任选一条，替换示例地址和模型后再执行：
 
 ```sh
-swarmctl studio test-model controller https://example.com/v1 api/planner --confirm
-swarmctl studio test-model worker https://example.com/v1 api/editor --confirm
+swarmctl studio test-model controller https://example.com/v1 api/planner CLIENT_UUID --confirm
+swarmctl studio test-model worker https://example.com/v1 api/editor CLIENT_UUID --confirm
 ```
+
+每次确认前用 `python3 -c 'import uuid; print(uuid.uuid4())'` 生成一个新的小写 UUIDv4，记下编号并替换 `CLIENT_UUID`。Studio 自动生成。Runtime 将编号写入 `X-Client-Request-Id` 请求头和本机回执 `client_request_id`。服务商不一定记录这个头；它不是服务商返回的请求编号、幂等键或处理凭证。超时后可结合 UTC 时间和模型查询服务日志，不要凭编号重发。
 
 `--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
 
@@ -73,8 +75,8 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 仅限 `studio setup` 创建的、已配置双通道和控制权限的本机实例。保持原服务运行，在同一 `SWARM_HOME` 下使用该实例的 `instance`、`binding` 和当前 `boot_id`。先核对 `swarmctl studio providers INSTANCE BINDING` 的地址和模型，再按需选择一条命令。每次显式确认最多向选中的通道发出一个可能计费的请求。
 
 ```sh
-swarmctl studio test-controller INSTANCE BINDING BOOT_ID --confirm
-swarmctl studio test-worker INSTANCE BINDING BOOT_ID --confirm
+swarmctl studio test-controller INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
+swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 ```
 
 总控走 Responses，并行执行走 Chat Completions。复用原生模型与判档策略，只发固定文本 `Reply with exactly OK.`，非流式，最多 64 个输出 token。无项目、对话或工具内容，不写 Run，不自动重试，不跟随重定向。目录结果不影响能否单独测试。

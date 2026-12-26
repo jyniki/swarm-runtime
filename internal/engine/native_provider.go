@@ -14,7 +14,7 @@ import (
 
 var nativeHTTP = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func nativePost(ctx context.Context, stage, endpoint, path, accept string, body []byte) (*http.Response, error) {
+func nativePost(ctx context.Context, stage, endpoint, path, accept string, body []byte, checkID string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(endpoint, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, errProviders
@@ -26,6 +26,9 @@ func nativePost(ctx context.Context, stage, endpoint, path, accept string, body 
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", accept)
+	if checkID != "" {
+		req.Header.Set("X-Client-Request-Id", checkID)
+	}
 	res, err := nativeHTTP.Do(req)
 	if err != nil {
 		return nil, errProviders
@@ -53,10 +56,10 @@ func (m nativeProviderAdapter) Generate(ctx context.Context, req adapter.Provide
 	if group == routing.ControllerGroup {
 		endpoint, model = m.endpoints.Controller, m.endpoints.ControllerModel
 	}
-	return postGeneration(ctx, group, endpoint, model, req.Accept, payload, d)
+	return postGeneration(ctx, group, endpoint, model, req.Accept, payload, d, "")
 }
 
-func postGeneration(ctx context.Context, group, endpoint, model, accept string, payload map[string]json.RawMessage, d adapter.Decision) (*http.Response, adapter.Decision, error) {
+func postGeneration(ctx context.Context, group, endpoint, model, accept string, payload map[string]json.RawMessage, d adapter.Decision, checkID string) (*http.Response, adapter.Decision, error) {
 	sent, err := routing.Effort(group, d.Target)
 	if err != nil {
 		return nil, d, errProviders
@@ -76,7 +79,7 @@ func postGeneration(ctx context.Context, group, endpoint, model, accept string, 
 		payload["reasoning_effort"] = jsonBytes(sent)
 	}
 	payload["model"] = jsonBytes(modelID(model))
-	res, err := nativePost(ctx, stage, endpoint, path, accept, jsonBytes(payload))
+	res, err := nativePost(ctx, stage, endpoint, path, accept, jsonBytes(payload), checkID)
 	if err != nil {
 		return nil, d, err
 	}

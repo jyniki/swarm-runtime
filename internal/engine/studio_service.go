@@ -21,7 +21,8 @@ type studioService struct {
 
 type studioControl struct {
 	studioService
-	Action string `json:"action"`
+	Action          string `json:"action"`
+	ClientRequestID string `json:"client_request_id,omitempty"`
 }
 
 func studioBinding(c Config) (string, string, error) {
@@ -63,10 +64,10 @@ func studioBinding(c Config) (string, string, error) {
 
 func studioServiceCLI(ctx context.Context, args []string) error {
 	withoutBoot := len(args) == 3 && one(args[0], "restore", "status", "providers")
-	confirmed := len(args) == 5 && inferenceAction(args[0]) && args[4] == "--confirm"
+	confirmed := len(args) == 6 && inferenceAction(args[0]) && checkRequestID.MatchString(args[4]) && args[5] == "--confirm"
 	withBoot := (confirmed || len(args) == 4 && one(args[0], "stop", "catalog")) && validInstance(args[3])
 	if !(withoutBoot || withBoot) || !validInstance(args[1]) || len(args[2]) != 64 || !hashRE.MatchString(args[2]) {
-		return errors.New("expected restore|status|providers INSTANCE BINDING or stop|catalog INSTANCE BINDING BOOT_ID or test-controller|test-worker INSTANCE BINDING BOOT_ID --confirm")
+		return errors.New("expected restore|status|providers INSTANCE BINDING or stop|catalog INSTANCE BINDING BOOT_ID or test-controller|test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm")
 	}
 	c, err := config()
 	if err != nil {
@@ -95,7 +96,11 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 		if (confirmed || args[0] == "catalog") && (!c.Grants[0].Control || !validStudioProviders(c.Providers)) {
 			return errProviders
 		}
-		err := s.request(args[0])
+		var requestID string
+		if confirmed {
+			requestID = args[4]
+		}
+		err := s.request(args[0], requestID)
 		if !withBoot && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
 			if e := json.NewEncoder(os.Stdout).Encode(object{"status": "offline"}); e != nil {
 				return e
@@ -176,7 +181,7 @@ func (s studioService) listen() (net.Listener, error) {
 	}
 	return net.Listen("unix", s.socket())
 }
-func (s studioService) request(action string) error {
+func (s studioService) request(action, requestID string) error {
 	if err := s.checkDir(); err != nil {
 		return err
 	}
@@ -186,12 +191,12 @@ func (s studioService) request(action string) error {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(studioCheckTimeout(action) + 3*time.Second))
-	if err := json.NewEncoder(conn).Encode(studioControl{s, action}); err != nil {
+	if err := json.NewEncoder(conn).Encode(studioControl{s, action, requestID}); err != nil {
 		return err
 	}
 	if inferenceAction(action) {
 		var result inferenceReceipt
-		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.Protocol != Protocol || "test-"+result.Role != action {
+		if json.NewDecoder(io.LimitReader(conn, 2048)).Decode(&result) != nil || result.studioService != s || result.ClientRequestID != requestID || result.Protocol != Protocol || "test-"+result.Role != action {
 			return errors.New("inference result unconfirmed; do not automatically retry")
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
@@ -260,7 +265,7 @@ func serveStudio(ctx context.Context, c Config, ln net.Listener, pin, binding st
 					case checking <- struct{}{}:
 						go func() {
 							defer func() { <-checking }()
-							s.serveModelCheck(child, conn, c, req.Action)
+							s.serveModelCheck(child, conn, c, req.Action, req.ClientRequestID)
 						}()
 					default:
 						conn.Close()

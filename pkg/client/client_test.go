@@ -28,9 +28,9 @@ func TestAdminFence(t *testing.T) {
 					release := fmt.Sprintf(`"version":%q,`, protocol.RuntimeVersion)
 					switch mode {
 					case "old-runtime":
-						release = `"version":"4.0.0-alpha.2",`
+						release = `"version":"4.0.0-alpha.3",`
 					case "future-runtime":
-						release = `"version":"4.0.0-alpha.4",`
+						release = `"version":"4.0.0-alpha.5",`
 					case "no-runtime":
 						release = ""
 					case "legacy":

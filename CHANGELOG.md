@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **生成检查契约变化**：`test-model`、`test-controller` 和 `test-worker` 在 `--confirm` 前必须提供新的小写 UUIDv4。回执新增 `client_request_id`，只用于核对服务记录。当前 Runtime 为 `4.0.0-alpha.4`，不接管以前的实例。
+
 - **候选比较**：同组候选任务的 `depends` 列表（含顺序）和 `acceptance` 必须一致。此前可提交的混合输入计划现在会在 Worker 执行前被拒绝。详见[目标契约](docs/goal-contract.md)。
 - **并行证据**：正常网关对照要求 `worker_overlap_ns` 为正整数，按 UTC 纳秒核对两个 Worker 的执行窗口，并核对各自写入的文件。旧对照记录不能用作当前验收。
 - **生成等待时间**：创建前与托管实例的单次生成检查上限调整为 12 秒，目录仍为 7 秒。超时不自动重发。
@@ -12,7 +14,7 @@
 
 - **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
 - **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
-- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3:4.0.0-alpha.3` 安装头。只支持全新安装和同版恢复，不转换旧状态。
+- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3:4.0.0-alpha.4` 安装头。只支持全新安装和同版恢复，不转换旧状态。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
 - **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
 - **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。

@@ -9,21 +9,26 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 from fixture import binary, fixture_env
 
 
 def verify_setup(exe):
     calls = []
+    request_ids = {role: str(uuid.uuid4()) for role in ("controller", "worker")}
     class Catalog(BaseHTTPRequestHandler):
         def log_message(self, *_): pass
         def do_GET(self):
+            assert "X-Client-Request-Id" not in self.headers
             calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"data":[{"id":"worker-v2"}]}')
 
         def do_POST(self):
+            role = "controller" if self.path == "/v1/responses" else "worker"
+            assert self.headers.get_all("X-Client-Request-Id") == [request_ids[role]]
             calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             if self.path == '/v1/responses':
@@ -43,7 +48,7 @@ def verify_setup(exe):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            exercise_setup(exe, f'http://127.0.0.1:{server.server_port}/v1')
+            exercise_setup(exe, f'http://127.0.0.1:{server.server_port}/v1', request_ids)
         finally:
             server.shutdown()
             thread.join()
@@ -52,7 +57,7 @@ def verify_setup(exe):
     print('PASS: explicit model catalog uses running service credentials once; stale boot, read-only and drift refused')
 
 
-def exercise_setup(exe, endpoint):
+def exercise_setup(exe, endpoint, request_ids):
     with tempfile.TemporaryDirectory(prefix='swarm-setup-') as tmp:
         root = Path(tmp).resolve()
         repo = root / "demo '项目' $(not-a-command)"
@@ -157,12 +162,15 @@ def exercise_setup(exe, endpoint):
                     assert not run(*catalog[:-2], '0'*64, reply['boot_id'], ok=False, environment=session)
                     for role in ('controller', 'worker'):
                         probe = [exe, 'studio', 'test-'+role, *catalog[3:]]
+                        assert not run(*probe, '--confirm', ok=False, environment=session)
+                        assert not run(*probe, 'bad', '--confirm', ok=False, environment=session)
+                        probe.append(request_ids[role])
                         assert not run(*probe, ok=False, environment=session)
-                        assert not run(*probe[:-1], '0'*24, '--confirm', ok=False, environment=session)
+                        assert not run(*probe[:-2], '0'*24, request_ids[role], '--confirm', ok=False, environment=session)
                         if write:
                             result = json.loads(run(*probe, '--confirm', environment=session))
                             assert result == dict(protocol='swarm/4', instance=data['instance'], binding=binding,
-                                boot_id=reply['boot_id'], role=role, model=models[role+'_model'],
+                                boot_id=reply['boot_id'], client_request_id=request_ids[role], role=role, model=models[role+'_model'],
                                 status='generated' if role=='controller' else 'quota_exhausted')
                         else:
                             assert not run(*probe, '--confirm', ok=False, environment=session)

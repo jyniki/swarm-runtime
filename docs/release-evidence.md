@@ -1,8 +1,10 @@
-# Runtime 4.0.0-alpha.3 · 开发候选验收
+# Runtime 4.0.0-alpha.4 · 开发候选验收
+
+生成检查需在 `--confirm` 前传入独立的 `CLIENT_UUID`。`TestDraftInference` 和 `TestStudioInferenceTimeout` 分别核对草稿回执和托管请求头，错误编号在发请求前拒绝。验证方式见[生成检查](model-chain.md)。下列历史包和指纹均不作为本版的发布证明。
 
 完整交付使用自建 Git Demo 和回环模型。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
-## 验收对象
+## 历史构建：Runtime 4.0.0-alpha.3
 
 Runtime `96699626cba11ae3ef0014fa25a5b61414509c0e` 与 Studio `0.10.0-alpha.62` Build 64（`9a47c91dbb8b9af32f3a07e49bffc80e1375ac0c`）通过本地配对验收。Runtime 在 macOS arm64 使用 Go 1.26.12 运行 `make acceptance` 和 `make release-check`。Linux amd64 仅交叉构建。该批次没有 Linux 原生复验、真实模型或正式宿主聊天的证据。应用使用本地开发签名，未公证，Gatekeeper 拒绝。
 

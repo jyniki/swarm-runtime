@@ -14,6 +14,8 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
+const probeID = "6df87e44-3606-4071-848a-ba20bb337a18"
+
 func TestDraftInference(t *testing.T) {
 	for _, role := range []string{"controller", "worker"} {
 		t.Run(role, func(t *testing.T) {
@@ -22,6 +24,10 @@ func TestDraftInference(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
+				if r.Header.Get("X-Client-Request-Id") != probeID {
+					t.Error("missing draft correlation")
+				}
+				w.Header().Set("X-Request-ID", "upstream-private")
 				var body map[string]any
 				if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer draft-only" || json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != "vendor/code" || body["stream"] != false {
 					t.Error("unexpected draft request")
@@ -41,17 +47,32 @@ func TestDraftInference(t *testing.T) {
 			}))
 			defer server.Close()
 			url := server.URL + "/v1/"
-			args := []string{role, url, "api/vendor/code", "--confirm"}
+			args := []string{role, url, "api/vendor/code", probeID, "--confirm"}
 			if _, err := draftInference(t.Context(), args); err == nil {
 				t.Fatal("missing key")
 			}
 			t.Setenv("SWARM_"+strings.ToUpper(role)+"_KEY", "draft-only")
-			for _, invalid := range [][]string{args[:3], append(args, "extra"), {role, url, "api/model", "--yes"}, {role, url, "group/swarm-worker", "--confirm"}, {role, url, "api/draft-only", "--confirm"}, {role, url + "?a=b", "api/model", "--confirm"}, {"unknown", url, "api/model", "--confirm"}} {
+			for _, invalid := range [][]string{
+				args[:4],
+				{role, url, "api/vendor/code", "--confirm"},
+				{role, url, "api/vendor/code", "invalid", "--confirm"},
+				{role, url, "api/vendor/code", strings.ToUpper(probeID), "--confirm"},
+				append(args, "extra"),
+				{role, url, "api/model", probeID, "--yes"},
+				{role, url, "group/swarm-worker", probeID, "--confirm"},
+				{role, url, "api/draft-only", probeID, "--confirm"},
+				{role, url + "?a=b", "api/model", probeID, "--confirm"},
+				{"unknown", url, "api/model", probeID, "--confirm"},
+			} {
 				if _, err := draftInference(t.Context(), invalid); err == nil || calls.Load() != 0 {
 					t.Fatal("invalid draft accepted")
 				}
 			}
 			row, err := draftInference(t.Context(), args)
+			var fields map[string]string
+			if json.Unmarshal(jsonBytes(row), &fields) != nil || fields["client_request_id"] != probeID || len(fields) != 5 || strings.Contains(string(jsonBytes(row)), "upstream-private") {
+				t.Fatal("wrong draft receipt")
+			}
 			want := map[string]string{"controller": "generated", "worker": "quota_exhausted"}[role]
 			if err != nil || row.Status != want || row.Role != role || row.Model != args[2] || row.Protocol != Protocol || calls.Load() != 1 {
 				t.Fatal(row, err, calls.Load())
@@ -101,7 +122,7 @@ func TestStudioInference(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				if r.Header.Get("Authorization") != "Bearer fixture-worker" || r.URL.Path != "/v1/chat/completions" {
+				if r.Header.Get("X-Client-Request-Id") != probeID || r.Header.Get("Authorization") != "Bearer fixture-worker" || r.URL.Path != "/v1/chat/completions" {
 					t.Error("wrong destination")
 				}
 				w.Header().Set("Location", "/forward")
@@ -111,10 +132,13 @@ func TestStudioInference(t *testing.T) {
 			defer server.Close()
 			base := server.URL + "/v1"
 			ep := adapter.Endpoints{Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
-			if _, err := checkInference(t.Context(), ep, "other"); err == nil {
+			if _, err := checkInference(t.Context(), ep, "other", probeID); err == nil {
 				t.Fatal("accepted unknown role")
 			}
-			row, err := checkInference(t.Context(), ep, "worker")
+			if _, err := checkInference(t.Context(), ep, "worker", ""); err == nil {
+				t.Fatal("missing client ID accepted")
+			}
+			row, err := checkInference(t.Context(), ep, "worker", probeID)
 			if err != nil || row.Status != test.want || calls.Load() != 1 || row.Model != ep.WorkerModel || row.Role != "worker" {
 				t.Fatal(row, err, calls.Load())
 			}
@@ -151,7 +175,7 @@ func TestDraftSlowGenerationOnce(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	args := []string{"worker", server.URL + "/v1", "vendor/worker", "--confirm"}
+	args := []string{"worker", server.URL + "/v1", "vendor/worker", probeID, "--confirm"}
 	row, err := draftInference(t.Context(), args)
 	if err != nil || row.Status != "generated" || calls.Load() != 1 {
 		t.Fatal(row, err, calls.Load())
@@ -167,13 +191,19 @@ func TestDraftSlowGenerationOnce(t *testing.T) {
 func TestStudioInferenceTimeout(t *testing.T) {
 	t.Setenv("SWARM_CONTROLLER_KEY", "fixture-controller")
 	t.Setenv("SWARM_WORKER_KEY", "fixture-worker")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Client-Request-Id") != probeID {
+			t.Error("missing timeout correlation")
+		}
+		io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
 	defer server.Close()
 	base := server.URL + "/v1"
 	ep := adapter.Endpoints{Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if row, err := checkInference(ctx, ep, "controller"); err != nil || row.Status != "timeout" {
+	if row, err := checkInference(ctx, ep, "controller", probeID); err != nil || row.Status != "timeout" {
 		t.Fatal(row, err)
 	}
 }
