@@ -4,6 +4,22 @@
 
 ## 验收对象
 
+最近一次双端程序验收使用 Runtime [`ea774ff76546f9dfbff136082b8bc65023ac05b2`](https://github.com/jyniki/swarm-runtime/commit/ea774ff76546f9dfbff136082b8bc65023ac05b2)。[托管预演](https://github.com/jyniki/swarm-runtime/actions/runs/51920049039)的 Linux amd64 清单和远端从 Git 独立构建的七项制品一致，Go 1.26.12。该清单 `SHA256SUMS` 的 SHA-256 为 `7da96085ce90997238257c29712537b54957075f7e1f6820f3d080e3ffb53248`。这些摘要只标识本批制品，不包括后来修改的验收脚本。
+
+| 程序 | SHA-256 |
+| --- | --- |
+| macOS arm64 | `46080182cf8d30a8dbd79f4e1c94a859c71a8009559bfbf9f82e8338ad0e68ed` |
+| Linux amd64 | `65b18927fc2f681ed7144d82f53dda3948a5182ab03545a87701f61a464a2fe4` |
+
+## Studio Build 43 配对程序
+
+Studio `0.10.0-alpha.41` Build 43（`734d732a296326779974277d91a9ed4ee439174a`）配对上述 Runtime。配对 ZIP SHA-256 为 `01588d7e1fd57bcb41a48feb8494e6863b3b9a0235880c633b3ce959990159aa`，仅本机开发签名。
+
+- 单个合成 Run 完成 2 个 Worker 和 1 次集成，执行窗口重叠 547.185 ms。6 次回环请求，交付补丁可复验，重启新增请求和尝试均为 0。固定动作的 SSH 恢复另验，未调用供应商模型。
+- 用上述程序复验[跨机三仓脚本](bundle.md)：正常交付和故意契约冲突各有一份远端回执。首次清理由于标记允许同组写入而被拒绝，按任务及 Git 引用核对后清理。限制初始化子进程的文件权限后，独立样本自动回收通过。另在真实 SSH 初始化完成后模拟丢弃响应，核对 0 个任务、0 份回执、0 次派工，确认临时目录移除。此项是验收脚本的恢复测试，不证明持续网络可用性。
+
+## 历史构建：Runtime 431f917
+
 Runtime [`431f9177995a981fe01435e750708b1f3b700a26`](https://github.com/jyniki/swarm-runtime/commit/431f9177995a981fe01435e750708b1f3b700a26) 在 macOS arm64 与 Linux amd64 分别原生通过 `make release-check`（含 `make acceptance`），Go 1.27.5。输入摘要 `cede63845a3e75c4381b5a0edffcf6914b9769a63f5f251f3d5a10f2310363ea`，七项产物逐项一致。macOS `SHA256SUMS` 摘要 `e4838157851c3f69442712d439c1b6fd53430c302bf68fae59706060664a2873`。与下面的配对提交相比，程序、平台包和 SBOM 未变化；离线 Demo 因并行检查更新，摘要为 `d6d2fddc1ab914505c6b2ee1e23ca41fcc2ca1af9ae6899ea92309a1c0e3388a`。独立主机的检查记录不同。见[远端验收](remote-acceptance.md)。
 
 ## Studio Build 41 配对程序
