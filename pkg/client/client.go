@@ -63,12 +63,12 @@ func (c *Client) Call(ctx context.Context, route string, payload any, key string
 		return nil, err
 	}
 	var h struct {
-		Protocol, Instance string
-		Capabilities       []string
-		Adapters           adapter.Bindings
-		Policy             adapter.RoutingPolicy `json:"routing_policy"`
+		Protocol, Version, Instance string
+		Capabilities                []string
+		Adapters                    adapter.Bindings
+		Policy                      adapter.RoutingPolicy `json:"routing_policy"`
 	}
-	if json.Unmarshal(health, &h) != nil || h.Protocol != protocol.Version || h.Instance != c.instance || !slices.Contains(h.Capabilities, "admin") || h.Adapters.Validate() != nil || h.Policy != adapter.CurrentPolicy() {
+	if json.Unmarshal(health, &h) != nil || h.Protocol != protocol.Version || h.Version != protocol.RuntimeVersion || h.Instance != c.instance || !slices.Contains(h.Capabilities, "admin") || h.Adapters.Validate() != nil || h.Policy.Validate() != nil {
 		return nil, ErrContract
 	}
 	if route == "health" {

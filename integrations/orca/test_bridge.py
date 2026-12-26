@@ -1,14 +1,71 @@
 #!/usr/bin/env python3
 """Offline end-to-end probe for the persistent Orca stdio launcher."""
+import hashlib
 import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
 from pathlib import Path
 from install_demo import install
+
+
+BINARY = Path(__file__).resolve().parents[2]/'bin/swarmctl'
+VERSION = subprocess.check_output([BINARY, 'version'], text=True).strip()
+
+
+def rejected(binary, root, message):
+    try:
+        install(root, binary)
+    except SystemExit as exc:
+        assert message in str(exc), exc
+    else:
+        raise AssertionError('unexpected Runtime accepted')
+    assert not root.exists()
+    assert not list(root.parent.glob('.'+root.name+'.install-*'))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)/'pilot'
+    old = Path(tmp)/'swarmctl'
+    for version in ('1.1.0-rc.1', '4.0.0-alpha.1', '4.invalid'):
+        old.write_text(f'#!/bin/sh\necho {version}\n')
+        old.chmod(0o700)
+        rejected(old, root, 'requires Swarm Runtime')
+    print('PASS: Orca Demo installer rejects mismatched Runtime versions before initialization')
+
+    for field, value in [('controller_group', 'group/swarm-auto'), ('provider_version', 'native/2'),
+                         ('classifier', 'external'), ('provider_version', None)]:
+        old.write_text('#!'+sys.executable+f'''
+import json, os, subprocess, sys
+from pathlib import Path
+command = [{str(BINARY)!r}, *sys.argv[1:]]
+if sys.argv[1] == 'version':
+    print({VERSION!r})
+elif sys.argv[1] == 'init':
+    subprocess.run(command, check=True)
+    if {field!r} == 'controller_group':
+        path = Path(os.environ['SWARM_HOME'])/'config.json'
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), controller_group={value!r})))
+elif sys.argv[1] == 'route-check':
+    probe = subprocess.run(command, capture_output=True)
+    data = json.loads(probe.stdout)
+    data['routing'][{field!r}] = {value!r}
+    print(json.dumps(data))
+    sys.exit(probe.returncode)
+else:
+    raise SystemExit(2)
+''')
+        old.chmod(0o700)
+        rejected(old, root, 'current Orca Demo contract')
+    print('PASS: wrong groups, policy or classifier rejected without partial installation')
+
+    root.symlink_to(Path(tmp)/'elsewhere')
+    rejected(BINARY, root, 'existing installation')
+    assert root.is_symlink()
 
 
 def rpc(method,**params):
@@ -21,6 +78,29 @@ def rpc(method,**params):
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/'pilot'
     launcher=install(root,Path(__file__).resolve().parents[2]/'bin/swarmctl')
+    manifest=json.loads((root/'runtime-manifest.json').read_text())
+    assert manifest['version'] == VERSION and manifest['swarmctl_sha256'] == hashlib.sha256(BINARY.read_bytes()).hexdigest()
+    assert manifest['protocol']=='swarm/4' and manifest['policy']=='native/3'
+    assert manifest['controller_group']=='group/swarm-controller'
+    assert manifest['worker_group']=='group/swarm-worker'
+    binary = root/'swarmctl'
+    binary.rename(root/'original')
+    binary.write_text('#!/bin/sh\ntouch called\necho 1.1.0\n')
+    binary.chmod(0o700)
+    request = dict(jsonrpc='2.0', id=1, method='tools/list')
+    def refuse_drift():
+        response = subprocess.check_output([launcher], input=json.dumps(request)+'\n', text=True, timeout=5)
+        assert json.loads(response)['error']['code'] == -32603
+        assert not (root/'demo/called').exists() and not (root/'call.lock').exists()
+    refuse_drift()
+    (root/'original').replace(binary)
+    record = root/'runtime-manifest.json'
+    record.unlink()
+    refuse_drift()
+    record.write_text(json.dumps(dict(manifest, policy='native/2')))
+    refuse_drift()
+    record.write_text(json.dumps(manifest))
+    print('PASS: replaced binary, absent manifest and old policy rejected before invocation')
     init=rpc('initialize',protocolVersion='2025-06-18')
     assert init['serverInfo']['name']=='swarm' and 'demo_status' in init['instructions']
     tools={x['name']:x for x in rpc('tools/list')['tools']}
@@ -50,10 +130,12 @@ with tempfile.TemporaryDirectory() as tmp:
             answer=json.loads(subprocess.check_output([launcher],input=json.dumps(denied)+'\n',text=True,timeout=10))
             assert 'error' in answer and len(list((root/'state/runs').iterdir()))==1
         fail_closed()
+        sock.listen()
+        fail_closed()
         marker.write_text('1234@host')
         fail_closed()
         marker.unlink();marker.symlink_to(root/'state/config.json');fail_closed()
-        print('PASS: unreachable shared coordinator, malformed port and symlink never start a standalone run')
+        print('PASS: unreachable or unresponsive shared coordinator, malformed port and symlink never start a standalone run')
 
 
 with tempfile.TemporaryDirectory() as tmp:

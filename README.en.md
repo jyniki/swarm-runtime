@@ -1,4 +1,4 @@
-# Swarm Runtime 4.0.0-alpha.1
+# Swarm Runtime 4.0.0-alpha.3
 
 [简体中文](README.md) · English · [Architecture](#architecture) · [Clients](#choose-one-client) · [Release evidence](docs/release-evidence.md) · [Apache 2.0](LICENSE)
 
@@ -77,7 +77,7 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 
 1. Set `SWARM_HOME` to a new or empty directory outside the repository and `SWARM_ADDR` to a free loopback address such as `127.0.0.1:8741`. Use the same values in both terminals. Run `swarmctl init --project /absolute/path/to/demo --name sample`, then `swarmctl project resolve sample`. For an existing instance use `swarmctl project add sample /absolute/path/to/demo` instead of `init`. Both commands check the project name, Git root, committed HEAD and instance location before saving the registration. If validation fails, correct the input and retry. Discovery by directory name or symlink does not grant access. Grants bind the resolved root, origin and baseline.
 2. Merge the fields below into the generated `$SWARM_HOME/config.json`. Retain the other settings. The check runs project code; a file scope is not an OS sandbox.
-3. Set the three provider URLs and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
+3. Set the two provider URLs, model names and environment keys described below. Run `swarmctl doctor` and `swarmctl route-check` before starting `swarmctl serve`.
 
 ```json
 {
@@ -87,26 +87,35 @@ This path uses model quota. Start with a trusted, disposable Git repository. For
 }
 ```
 
-| Agent | Runtime group | Fixed model |
+| Agent | Runtime group | Example model |
 | --- | --- | --- |
-| Codex controller | `group/swarm-controller` | `openai/gpt-6.3-astra` |
-| Jcode workers | `group/swarm-worker` | `deepseek/deepseek-flash` |
+| Codex controller | `group/swarm-controller` | Explicit model selected per instance |
+| Jcode workers | `group/swarm-worker` | Explicit model selected per instance |
 
-Both use `classifier=jevgo/jev-latest`, `effort=auto`, `stays=turn` and `routing=order`. The classifier selects effort, not the model. There is no cross-model fallback. An explicit quota exhaustion stops work. Unknown effective effort stays unknown.
+The instance explicitly selects controller and worker models. This example uses `effort=auto`, `stays=turn` and `routing=order`. The built-in task policy selects effort locally without a separate inference call. There is no cross-model fallback. An explicit quota exhaustion stops work. The optional `Swarm-Effective-Effort` response header is a service declaration, not proof of upstream execution. The required `effective_effort` field stays `unknown` without a valid report.
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace the example addresses with endpoints that serve the required models. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
+Before setup, [test one model](docs/model-chain.md) with `swarmctl studio test-model worker BASE_URL PROVIDER/MODEL --confirm`. This sends one short, potentially billable request using only `SWARM_WORKER_KEY`. Use `controller` and `SWARM_CONTROLLER_KEY` for Responses. Only `generated` confirms the expected reply. No project or instance is created.
+
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both URLs and model names. `native/3` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker uses Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Use the API keys from your model provider or gateway. Swarm does not issue these keys. `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` are Runtime environment variable names. For a shared endpoint, both may use the same key if it grants access to both models and APIs. Keep secrets out of JSON.
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1"
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model"
   }
 }
 ```
 
-`route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 16 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `classification_failed` (generation withheld), `quota_exhausted` and `rate_limited`.
+`models: configured` in the output of `integrations/live.py --execute` means the configured service was used. A passing task does not attest to model origin. Check provider records separately.
+
+Before a live demo, run `python3 -B integrations/live.py --preflight` from the built source checkout. This checks local tools, `~/.config/swarm/providers.json` and the presence of `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY`. Exit 0 means local inputs are ready; no model is contacted and no task is dispatched. [Preflight details](docs/model-chain.md#真实模型验收前的离线预检).
+
+Add `--providers /absolute/path/to/providers.json` to use a Studio export directly. An invalid or missing export never falls back to the default file. Live execution with an explicit file also requires `--expect-policy` with the `policy_fingerprint` from the reviewed preflight. Keys stay in the process environment and are not part of the export or fingerprint.
+
+`route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 13 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `quota_exhausted` and `rate_limited`.
 ## Choose one client
 
 Each option works independently. Configure any required client grants **before** starting the service. Keep generated grant files private. Protocol support and testing in a real host are tracked [separately](docs/release-4.md).
@@ -118,6 +127,8 @@ Each option works independently. Configure any required client grants **before**
 | Orca Bot | Use `swarmctl orca grant sample --control` and the [MCP bridge](docs/native-demo.md). Diagnose the host binding with `--check-runtime` before enabling runs. |
 | T3 Code | Configure `swarm acp --project sample --allow-runs`. Start a goal with `/new` and inspect it with `/status`. [ACP sessions](docs/acp.md) |
 | Multica Agent | Use `swarmctl multica grant sample --control`, a dedicated profile and explicit workspace, issue and project bindings. Run `make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1` for an isolated assignment, rerun and mention. Requires Multica CLI 0.16.1, its matching clean checkout and PostgreSQL 17, but no other workbench. [Prerequisites and options](docs/multica.md) |
+
+On a managed local Studio instance, [test one generation endpoint](docs/model-chain.md#单独测试一次生成) separately from the model catalog. Each explicitly confirmed test can consume quota. Both checks classify HTTP 429 as `quota_exhausted`, `rate_limited` or `limit_unspecified` using structured provider codes only, without retrying.
 
 Use `swarmctl wait ID 900`, `swarmctl inspect ID` and `swarmctl evidence ID` to inspect the result. For a verified code delivery, review `git -C "$delivery" diff --cached` with `delivery` set to the returned path. Preserve the detached worktree until you save the changes. `swarmctl accept ID HASH` records human acceptance separately.
 

@@ -28,36 +28,49 @@ class OfflineTests(unittest.TestCase):
             home = Path(tmp)
             path = home/'.config/swarm/providers.json'
             path.parent.mkdir(parents=True)
-            providers = dict.fromkeys(('worker', 'controller', 'classifier'), 'https://example.invalid/v1')
+            providers = dict.fromkeys(('worker', 'controller'), 'https://example.invalid/v1')
             keys = {f'SWARM_{role.upper()}_KEY': 'PRIVATE_SENTINEL' for role in providers}
+            incomplete = providers.copy()
+            providers.update(worker_model='acme/org/worker', controller_model='labs/planner')
             path.write_text(json.dumps(providers))
+            path.chmod(0o600)
             with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
                 with self.assertRaises(ValueError):
                     fixture.demo_providers(home)
-                os.environ.update(keys)
+                os.environ.update(keys, SWARM_CLASSIFIER_KEY='PRIVATE_SENTINEL')
                 endpoints, local = fixture.demo_providers(home)
                 self.assertEqual(providers, endpoints)
                 self.assertEqual(keys, local)
                 for env in (fixture.git_env(live=True), fixture.without_provider_keys()):
                     self.assertFalse(set(keys) & set(env))
+                    self.assertNotIn('SWARM_CLASSIFIER_KEY', env)
                 self.assertNotIn('PRIVATE_SENTINEL', path.read_text())
-                path.write_text(json.dumps(dict(providers, keys={})))
-                with self.assertRaises(ValueError):
+                path.chmod(0o620)
+                with self.assertRaisesRegex(ValueError, 'host-owned'):
                     fixture.demo_providers(home)
+                path.chmod(0o600)
+                for bad in [json.dumps(dict(providers, keys={})), json.dumps(incomplete),
+                            json.dumps(dict(providers, classifier='https://old.invalid/v1', classifier_model='demo/rank')),
+                            json.dumps(providers)[:-1] + ',"worker_model":"acme/replaced"}',
+                            json.dumps(dict(providers, worker_model='gRoUp/local'))]:
+                    path.write_text(bad)
+                    with self.assertRaises(ValueError):
+                        fixture.demo_providers(home)
 
     def test_restart_does_not_count_as_uninterrupted_delivery(self):
         first = dict(run='r', instance='i', ready_ns=SECOND)
         row = dict(run='r', runtime=dict(instance='i', coordinator=dict(boot_id='second')),
                    state='ready', clock_stable=True, elapsed_ns=80*SECOND,
                    plan_end_ns=4*SECOND, first_worker_ns=5*SECOND, second_worker_ns=6*SECOND,
-                   last_end_ns=78*SECOND, verified=True, parallel=True, requests_after=12,
-                   evidence=dict(calls=[{}]*6), restart=dict(prior_boot='first', requests_before=10,
+                   last_end_ns=78*SECOND, verified=True, parallel=True, requests_after=6,
+                   evidence=dict(calls=[{}]*6), restart=dict(prior_boot='first', requests_before=5,
                    calls_before=5), duplicate_suppressed=True, original_clean=True,
                    checks_replayed=True, cleanup=True)
         with patch.object(live, 'routes_verified', return_value=True):
             self.assertFalse(live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1))
             self.assertTrue(live.assess_restart(row))
-            self.assertFalse(live.assess_restart(dict(row, requests_after=14)))
+            self.assertFalse(live.assess_restart(dict(row, requests_after=12)))
+            self.assertFalse(live.assess_restart(dict(row, restart=dict(row["restart"], requests_before=4))))
             self.assertFalse(live.assess_restart(dict(row, restart=None)))
             row['second_worker_ns'] = 57*SECOND
             live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1)
@@ -118,17 +131,40 @@ class OfflineTests(unittest.TestCase):
                 live.verify_restart(ready, after)
 
     def test_incomplete_stream_is_not_offline_delivery(self):
-        policy = dict(policy_fingerprint="p", controller=dict(group="gc", expected_model="o/c"),
-                      worker=dict(group="gw", expected_model="d/w"))
+        policy = dict(policy_fingerprint="p", provider_version="native/3", classifier="swarm/task-v1",
+                      controller=dict(group="group/swarm-controller", expected_model="o/nested/c"),
+                      worker=dict(group="group/swarm-worker", expected_model="d/w"))
         kinds = ["plan", "worker", "worker", "integration", "review"]
         calls = []
         for i in (1, 2, 3, 5):
             role = "worker" if kinds[i-1] == "worker" else "controller"
             model = policy[role]["expected_model"]
-            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p",
-                              requested_model=policy[role]["group"], sent_model=model, served_model=model[-1]))
-        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k) for k in kinds],
+            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p", node="local",
+                              turn=1, request_index=1, effort_reason="bounded", target_effort="low", sent_effort="low",
+                              effective_effort="unknown", requested_model=policy[role]["group"], sent_model=model, served_model=model.split("/", 1)[1]))
+        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k, node="local") for k in kinds],
                       evidence=dict(schema="swarm/4", run_id="r", calls=calls))
+        self.assertTrue(live.routes_verified(report))
+        for update in (dict(classifier="remote/ranker"), dict(provider_version="native/2"), dict(classifier_configured=True)):
+            self.assertFalse(live.routes_verified(dict(report, runtime=dict(policy=dict(policy, **update)))))
+        for change in (dict(effective_effort="auto"), dict(effort_reason="arbitrary"), dict(classifier_status=429), dict(turn=2), dict(request_index=3),
+                       dict(turn=True), dict(request_index=True), dict(attempt_index=True),
+                       dict(effort_reason="acceptance"), dict(target_effort="medium"), dict(sent_effort="high")):
+            with self.subTest(change=change):
+                altered = deepcopy(report)
+                altered["evidence"]["calls"][0].update(change)
+                self.assertFalse(live.routes_verified(altered))
+        calls[1].update(target_effort="medium", sent_effort="high", effort_reason="acceptance")
+        calls.insert(2, dict(calls[1], request_index=2, effective_effort="low"))
+        self.assertTrue(live.routes_verified(report))
+        calls[2].update(target_effort="high", effort_reason="cross_file")
+        self.assertFalse(live.routes_verified(report))
+        calls[1].update(target_effort="high", effort_reason="dependencies")
+        self.assertFalse(live.routes_verified(report))
+        calls.pop(2)
+        calls[0]["served_model"] = "c"
+        self.assertFalse(live.routes_verified(report))
+        calls[0]["served_model"] = "o/nested/c"
         self.assertTrue(live.routes_verified(report))
         calls[0]["failure"] = "response_incomplete"
         self.assertFalse(live.routes_verified(report))

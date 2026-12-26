@@ -3,7 +3,10 @@
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,21 +15,38 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from fixture import binary, demo_providers, fixture_env
+from fixture import binary, demo_keys, demo_providers, fixture_env, worker_overlap_ns
 from interval_demo import (
     ACCEPTANCE, GOAL, REPAIR_CHECK, VERIFY, check_failure, verify_demo_writes, verify_evidence, verify_routes,
 )
 import stability_gate
 
 
-def prepare(exe, root, client, *, repair=False, question=False):
+class ProviderConfigError(RuntimeError):
+    pass
+
+
+def demo_goal(repair):
+    return GOAL + (' Also implement additional requirements if reported in verify.py failure output.' if repair else '')
+
+
+def demo_limits(*, repair, question):
+    return dict(max_inference_requests=28 if repair else (20 if question else 16),
+                max_tasks=2, max_attempts=9 if repair else 5, parallel=2, write_slots=2,
+                max_run_seconds=210, timeout_seconds=100)
+
+
+def prepare(exe, root, client, *, repair=False, question=False, provider_file=None):
     repo = root / "demo"
     repo.mkdir()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     state = root / "state"
-    providers, keys = demo_providers(Path.home())
+    try:
+        providers, keys = demo_providers(Path.home(), provider_file=provider_file)
+    except (OSError, ValueError, RecursionError):
+        raise ProviderConfigError('Provider configuration unavailable; repeat preflight') from None
     env = fixture_env(root, state, port, live=True)
 
     def run(*args, data=None, timeout=35):
@@ -75,13 +95,7 @@ def prepare(exe, root, client, *, repair=False, question=False):
         project_checks={"demo": ["verify"]},
         require_checks=True,
         jcode_tools="write",
-        max_inference_requests=28 if repair else (20 if question else 16),
-        max_tasks=2,
-        max_attempts=9 if repair else 5,
-        parallel=2,
-        write_slots=2,
-        max_run_seconds=210,
-        timeout_seconds=100,
+        **demo_limits(repair=repair, question=question),
     )
     cf.write_text(json.dumps(cfg))
     if client:
@@ -116,14 +130,18 @@ def coordinator(exe, root, env):
 
 
 @contextmanager
-def service(exe, root, client, *, repair=False, question=False):
-    prepared = prepare(exe, root, client, repair=repair, question=question)
+def service(exe, root, client, *, repair=False, question=False, pin=None, provider_file=None):
+    if pin is not None and pin['binary_sha256'] != stability_gate.digest(exe):
+        raise RuntimeError('binary changed since preflight')
+    prepared = prepare(exe, root, client, repair=repair, question=question, provider_file=provider_file)
+    if pin is not None:
+        verify_preflight(pin, stability_gate.digest(exe), prepared[3])
     with coordinator(exe, root, prepared[2]):
         ctl, run, env, policy = prepared
         yield ctl, run, {k:v for k,v in env.items() if not (k.startswith('SWARM_') and k.endswith('_KEY'))}, policy
 
 
-def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False):
+def exercise(exe, destination, *, entry="cli", studio=None, multica=None, question=False, pin=None, provider_file=None):
     if question and entry != "studio":
         raise ValueError("question requires isolated Studio")
     repair = entry == "repair"
@@ -136,7 +154,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             exe,
             root,
             entry if entry in ("studio", "multica", "orca") else None,
-            repair=repair, question=question,
+            repair=repair, question=question, pin=pin, provider_file=provider_file,
         ) as (ctl, run, env, policy):
             stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
             task_limit = json.loads((root / "state/config.json").read_text())["max_tasks"]
@@ -220,14 +238,9 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                     "verify.py",
                     "--acceptance",
                     ACCEPTANCE,
-                    GOAL
-                    + (
-                        " Also implement additional requirements if reported in verify.py failure output."
-                        if repair
-                        else ""
-                    ),
+                    demo_goal(repair),
                 )["id"]
-            print("Live Run:", rid, flush=True)
+            print("Run:", rid, flush=True)
             for _ in range(450):
                 row = ctl("inspect", rid)
                 if row["state"] in (
@@ -253,13 +266,15 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             ]
             summary = {
                 "binary_sha256": hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
+                "preflight": pin,
                 "gateway_summary_sha256": receipt["files"]["summary.json"],
                 "gateway_rechecked": False,
                 "entry": entry,
                 "client_ok": client_ok,
                 "side_question_verified": client_ok if question else None,
                 "synthetic_host_identity": entry == "orca",
-                "models": "live",
+                "models": "configured",
+                "model_origin": "unverified",
                 "policy": policy,
                 "counts": counts,
                 "verified": row["goal"]["verified"],
@@ -325,9 +340,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             for revision in range(1, row["revision"] + 1):
                 batch = [a for a in workers if a["revision"] == revision]
                 verify_demo_writes(batch)
-                assert len(batch) == 2 and max(a["started"] for a in batch) < min(
-                    a["ended"] for a in batch
-                )
+                worker_overlap_ns(batch)
             work = Path(row["delivery"])
             assert work.is_relative_to(root / "trees")
             patch = subprocess.check_output(
@@ -362,6 +375,9 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             try:
                 verify_routes(attempts, evidence["calls"], policy)
                 summary["verified_routes"] = True
+                summary["service_effort_reports"] = sum(
+                    c["effective_effort"] != "unknown" for c in evidence["calls"]
+                )
                 stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
                 summary["gateway_rechecked"] = True
             finally:
@@ -372,24 +388,135 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             print("Verified delivery:", sha)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--execute", action="store_true", required=True)
-    parser.add_argument("--bin")
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--entry", choices=["cli", "studio", "orca", "t3", "repair"], default="cli"
-    )
-    parser.add_argument("--studio-dir", type=Path)
-    parser.add_argument("--question", action="store_true", help="Studio only: one bounded side question")
-    args = parser.parse_args()
-    if args.entry == "studio" and not args.studio_dir:
-        parser.error("Studio requires --studio-dir")
+def verify_preflight(pin, digest, policy):
+    if pin['binary_sha256'] != digest or pin['policy_fingerprint'] != policy.get('policy_fingerprint'):
+        raise RuntimeError('binary or provider configuration changed since preflight')
+
+
+def offline_route(exe, providers):
+    with tempfile.TemporaryDirectory(prefix='swarm-route-check-') as tmp:
+        root = Path(tmp).resolve()
+        env = {'HOME': str(root), 'SWARM_HOME': str(root/'state'), 'PATH': str(root)}
+        subprocess.run([exe, 'init'], cwd=root, env=env, capture_output=True, check=True, timeout=10)
+        config = root/'state/config.json'
+        cfg = json.loads(config.read_bytes())
+        cfg['providers'] = providers
+        config.write_text(json.dumps(cfg))
+        env.update(SWARM_CONTROLLER_KEY='offline-marker', SWARM_WORKER_KEY='offline-marker')
+        result = subprocess.run([exe, 'route-check'], cwd=root, env=env, capture_output=True, timeout=10)
+        status = json.loads(result.stdout)
+        if status.get('protocol') != 'swarm/4' or status.get('check') != 'route-check':
+            return 'runtime_mismatch', None
+        if result.returncode or status.get('route_available') is not True:
+            return 'invalid', None
+        policy = status['routing']
+        fingerprint = policy['policy_fingerprint']
+        if (policy['provider_version'] != 'native/3' or policy['classifier'] != 'swarm/task-v1'
+                or not re.fullmatch('[0-9a-f]{64}', fingerprint)):
+            return 'runtime_mismatch', None
+        return 'valid', fingerprint
+
+
+def preflight(exe, entry, studio, question, *, provider_file=None, expected_policy=None):
+    tools = ['git', 'codex', 'jcode']
+    if entry == 't3':
+        tools.append('t3')
+    if entry == 'studio':
+        tools.append('swift')
+    missing = [tool for tool in tools if not shutil.which(tool)]
+    if exe is None:
+        missing.append('swarmctl')
+    report = dict(check='live-preflight', entry=entry, question=question, missing_tools=missing,
+                  ready=False, model_requests=0, runs=0, providers='unchecked',
+                  provider_source='default' if provider_file is None else 'explicit',
+                  limits=demo_limits(repair=entry == 'repair', question=question),
+                  writable=['intervals.py', 'serialize.py'], protected=['verify.py'],
+                  goal=demo_goal(entry == 'repair'), acceptance=ACCEPTANCE, synthetic_host_identity=entry == 'orca')
+    if entry == 't3' and importlib.util.find_spec('websocket') is None:
+        missing.append('python:websocket-client')
+    if entry == 'studio':
+        found = studio and (studio/'Package.swift').is_file() and (studio/'Tests/StudioCoreTests/BridgeTests.swift').is_file()
+        report['studio'] = 'present' if found else 'missing'
+    report['missing_keys'] = [name for name, value in demo_keys().items() if not value]
+    if exe is not None:
+        report['binary_sha256'] = stability_gate.digest(exe)
+    try:
+        providers, _ = demo_providers(Path.home(), check_keys=False, provider_file=provider_file)
+    except FileNotFoundError:
+        report['providers'] = 'missing'
+    except (OSError, ValueError, RecursionError):
+        report['providers'] = 'invalid'
+    else:
+        if exe is not None:
+            try:
+                report['providers'], report['policy_fingerprint'] = offline_route(exe, providers)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+                report['providers'] = 'runtime_error'
+    help_text = {}
+    if report['providers'] in ('missing', 'invalid'):
+        help_text['connection'] = (
+            'Use --providers with an absolute path to a Studio export or configure ~/.config/swarm/providers.json. '
+            if provider_file is None else 'Check the file selected by --providers. No default file will be used. '
+        ) + 'The JSON contains two service URLs and model IDs only, never credentials.'
+    if report['missing_keys']:
+        help_text['credentials'] = (
+            'Each name in missing_keys is an environment variable for the selected model provider API key, '
+            'not a key issued by Swarm. This CLI demo does not read Studio Keychain or CLI logins.'
+        )
+    if help_text:
+        report['setup_help'] = help_text
+    if expected_policy is not None:
+        report['policy_matches'] = report.get('policy_fingerprint') == expected_policy
+    report['ready'] = (report.get('policy_matches', True) and not missing and not report['missing_keys'] and report['providers'] == 'valid'
+                       and report.get('studio') != 'missing')
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--preflight', action='store_true', help='Check local inputs only, without model requests')
+    mode.add_argument('--execute', action='store_true', help='Run a live demo that can consume provider quota')
+    parser.add_argument('--bin')
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--providers', type=Path, action='append', help='Absolute path to a Studio export')
+    parser.add_argument('--expect-policy', action='append', help='Expected policy_fingerprint from --preflight')
+    parser.add_argument('--entry', choices=['cli', 'studio', 'orca', 't3', 'repair'], default='cli')
+    parser.add_argument('--studio-dir', type=Path)
+    parser.add_argument('--question', action='store_true', help='Studio only: one bounded side question')
+    args = parser.parse_args(argv)
     if not __debug__:
-        parser.error("assertions required")
-    exercise(
-        binary(args.bin),
-        args.output.resolve(),
-        entry=args.entry,
-        studio=args.studio_dir, question=args.question,
-    )
+        parser.error('assertions required')
+    if args.execute != (args.output is not None):
+        parser.error('use --output only with --execute; a fresh output directory is required')
+    if args.entry != 'studio' and (args.question or args.studio_dir is not None):
+        parser.error('--studio-dir and --question require --entry studio')
+    if args.providers and (len(args.providers) != 1 or not args.providers[0].is_absolute() or '..' in args.providers[0].parts):
+        parser.error('specify one absolute --providers path without parent traversal')
+    if args.expect_policy and (len(args.expect_policy) != 1 or not re.fullmatch('[a-f0-9]{64}', args.expect_policy[0])):
+        parser.error('expected one policy_fingerprint from --preflight')
+    if args.execute and args.providers and not args.expect_policy:
+        parser.error('using a Studio export requires --expect-policy from --preflight')
+    provider_file = args.providers[0] if args.providers else None
+    expected_policy = args.expect_policy[0] if args.expect_policy else None
+    try:
+        exe = binary(args.bin)
+    except (SystemExit, OSError, RuntimeError):
+        exe = None
+    report = preflight(exe, args.entry, args.studio_dir, args.question,
+                       provider_file=provider_file, expected_policy=expected_policy)
+    print(json.dumps(report, indent=2), flush=True)
+    if not report['ready']:
+        return 1
+    if args.execute:
+        try:
+            exercise(exe, args.output.resolve(), entry=args.entry, studio=args.studio_dir,
+                     question=args.question, pin=report, provider_file=provider_file)
+        except ProviderConfigError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

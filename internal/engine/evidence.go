@@ -3,15 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
-	"github.com/jyniki/swarm-runtime/internal/routing"
-
 	"strings"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 // Evidence is a local projection of completed attempts, never a feedback loop.
 // It deliberately excludes prompts, repo paths, replies and raw request IDs.
 type evidenceRow struct {
+	Reason    string   `json:"effort_reason"`
 	Kind      string   `json:"kind"`
 	Node      string   `json:"node"`
 	Turn      int      `json:"turn"`
@@ -81,13 +83,14 @@ func evidenceFor(r *Run) evidenceReport {
 			duration = &d
 		}
 		for seq, route := range a.Result.Routes {
-			v := evidenceRow{Kind: known(route.Kind), Node: known(a.Node), Turn: route.Turn, Sequence: seq + 1, Retry: retries[a.Task], Routed: known(route.Routed), Effective: known(route.Effective), Failure: route.Failure, Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Group: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
+			v := evidenceRow{Kind: known(route.Kind), Node: known(a.Node), Turn: route.Turn, Sequence: seq + 1, Retry: retries[a.Task], Routed: known(route.Routed), Effective: route.Effective, Failure: route.Failure, Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Group: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
 			if route.Tokens > 0 {
 				v.Tokens = &route.Tokens
 			}
 			if route.CostKnown {
 				v.Cost = &route.Estimate
 			}
+			v.Reason = route.Reason
 			out.Rows = append(out.Rows, v)
 		}
 	}
@@ -104,12 +107,22 @@ func evidenceCLI(ctx context.Context, args []string) error {
 	if r.working() {
 		return errors.New("in-flight attempts: wait for receipts before export")
 	}
+	for _, a := range r.Attempts {
+		for _, route := range a.Result.Routes {
+			if !route.validEffectiveEffort() {
+				return errors.New("invalid effective effort receipt")
+			}
+		}
+	}
 	printJSON(evidenceFor(&r))
 	return nil
 }
 
 func sameModel(expected, observed string) bool {
-	_, name, _ := strings.Cut(expected, "/")
+	_, name, ok := strings.Cut(expected, "/")
+	if !ok || observed == "" || observed == "unknown" {
+		return false
+	}
 	return observed == expected || observed == name
 }
 func observedEffort(s string) string {
@@ -118,19 +131,32 @@ func observedEffort(s string) string {
 	}
 	return "unknown"
 }
+
+func (r Route) validEffectiveEffort() bool {
+	return r.Effective == "unknown" || (observedEffort(r.Effective) == r.Effective && r.Status == 200 &&
+		r.Failure == "" && adapter.ValidModel(r.Routed) && sameModel(r.Routed, r.Served))
+}
+
 func verifyRoutes(rows []Route, model string) error {
 	if len(rows) == 0 {
 		return errors.New("missing provider receipt")
 	}
+	first := rows[0]
 	for _, r := range rows {
 		if r.Failure != "" || r.Status != 200 {
 			return errors.New("failed provider request in attempt")
 		}
-		if !sameModel(model, r.Served) || !sameModel(model, r.Routed) {
+		if !sameModel(model, r.Served) || r.Routed != model {
 			return errors.New("unverified upstream model")
 		}
+		if !r.validEffectiveEffort() {
+			return errors.New("invalid effective effort receipt")
+		}
+		if r.Turn != 1 || r.Kind != first.Kind || r.Model != first.Model || r.PolicyFingerprint != first.PolicyFingerprint || r.Reason != first.Reason {
+			return errors.New("inconsistent provider turn")
+		}
 		expected, err := routing.Effort(r.Model, r.Target)
-		if err != nil || expected != r.Sent {
+		if err != nil || expected != r.Sent || !routing.ValidAssessment(r.Target, r.Reason) {
 			return errors.New("unverified routing decision")
 		}
 	}

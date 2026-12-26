@@ -1,53 +1,47 @@
-# Runtime 4：远端同版验收记录
+# 远端同版验收
 
-## 双机固定动作复验（`7a5487f`）
+本页记录 `431f917` 的远端样本，以下命令和摘要与该提交绑定。验证[新候选](release-4.md)时，必须重新构建并核对相应提交和程序摘要。远端通过 Git 获取源码并在本机独立构建；本机不向服务器传输 Runtime 包。远端所有状态和 Demo 都在隔离目录中，禁止接触真实项目。
 
-两台主机从同一 Git 提交独立构建。核对[程序和归档摘要](release-evidence.md)后，以临时仓库进行 SSH Git 候选交付。单独的 Git 测试和带双端策略核对的复测均通过。首次带策略检查时分类器和两个模型组超时，未派工；随后两端各三次预检一致，但超时原因尚未确定。
+## 构建与摘要
 
-复测中两个 Worker 完成一次集成，原检出保持干净，临时引用已删除。独立丢回执场景恢复原尝试，未重复派工；错误来源和未知基线均被拒绝。策略核对没有调用真实模型，也没有验证客户端断开期间的真实推理。
+`rt_dev` 使用 Linux amd64、Go 1.27.5 和 Python 3.12.16。使用隔离路径选择已有解释器，未修改系统默认版本。服务器直接从 GitHub 获取 `431f9177995a981fe01435e750708b1f3b700a26`，隔离安装到 `~/.local/opt/swarm/431f917/swarmctl`。与 macOS arm64 在相同 Go 版本下独立生成的两个程序、两个平台包、两个 SBOM 和 Demo 包逐项摘要相同。`local-check.json` 记录各自的宿主，不能要求两份 `SHA256SUMS` 完全一致。
 
-## 历史公开合并提交复现
+## 已通过的远端固定动作
 
-[PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 合并提交 `40a41d52a0a840574efa23fa22c41d1e21c6e53d` 已在 macOS arm64 和 Linux amd64 分别原生构建。Linux 节点直接从 Git 获取源码。使用干净检出、Go 1.27.5 和已核对的模块缓存，在仓库根目录执行：
+| 场景 | 结果 |
+| --- | --- |
+| Git 双节点候选交付 | 2 个 Worker、1 次集成；核对候选提交并移除临时 ref，源树干净；错误来源与错误摘要均拒绝 |
+| 丢回执恢复 | 独立单 Worker 样本，原尝试恢复，无重复派工，交付哈希可复核 |
+| 客户端断开 | 客户端离线 8.00 秒，重连前已收到 `awaiting_review` 回执，重连后原 Run、尝试和补丁一致 |
+| 临时用户服务 | `systemd --user` 自动重启 1 次、受控移交 2 次，代次 1 → 1 → 2 → 3，4 个独立启动 ID。保留审批并抑制重复批准，重连后才验证交付 |
+| Studio Build 40 源码桥接恢复 | 续期、重启、移交、撤销、只读、恢复共用一个 Run，2 个合成 Worker、1 次集成、0 个模型请求 |
 
-```sh
-trial=$(mktemp -d)
-GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off go mod verify
-GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off CGO_ENABLED=0 \
-  go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$trial/swarmctl" ./cmd/swarmctl
-python3 -B integrations/smoke.py "$trial/swarmctl"
-python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$trial/swarmctl"
-```
+断线交付和服务接管是两个独立 Run。前者在重连前已有交付回执（事件游标 8），后者在恢复审批后交付。两者各有三次尝试，补丁摘要均为 `11fa0d04d0ae39f30d3ac297f14a128c7338721bba2d0e776679525fe266adf2`，原检出干净，临时资源已清理。Studio 的 SSH 复验使用独立 Run，另验隧道换端口及只读权限。
 
-`-buildvcs=false` 对齐无 `.git` 的发布源码包，`-s -w` 对齐发布链接选项。漏掉链接选项会改变程序摘要。两端均通过 CLI、MCP、HTTP/SSE、三种来源绑定、重启、去重和隔离 Git 集成检查。
+这些动作使用合成任务和回环服务，不代表真实模型服务或远端常驻部署。Mac 没有关机；断线实验只关闭测试客户端。
 
-| 原生平台 | `40a41d5` 构建 SHA-256，与 `87a670b` 对应程序一致 |
-|---|---|
-| darwin-arm64 | `8b4ecec81d5689a2938d3d09ea4eb34e156d61f88d7b3e177278aad65b028639` |
-| linux-amd64 | `632c729635a87acf765e0ce109cb981f038ef03ae4743ebbc5d78550b09211f8` |
+## 复验命令
 
-## 真实模型基线
-
-`87a670b` 在两个节点完成 10 个混合 Run 和 6 个断线 Run（120 秒和 300 秒各三次），共 97 次生成请求。重启专项另计：在审批前重启，恢复后只新增一次评审；集成发生在重连后，不计入断线完成数。详见[同批证据](release-evidence.md)。复现程序摘要不增加样本数，也不能替代新候选的远端验收。
-
-## 复现
-
-在 Runtime 源码树中先构建同批次成品，再在有权限的隔离节点运行：
+在上述 Runtime 提交中运行。第二条命令完成后追加 `--managed` 独立执行一次，用于验证临时用户服务。
 
 ```sh
-python3 -B integrations/stability_gate.py \
-  --execute --host rt_dev --node-version v26.15.0 \
-  --candidate /absolute/path/to/runtime-87a670b \
-  --series hybrid --output /absolute/path/to/report/hybrid
+python3 -B integrations/dual_node.py \
+  --bin /path/to/release-output/swarmctl-darwin-arm64 --host rt_dev --release 431f917 \
+  --peer-sha256 c671ce5bae79ed81a03d83bb3c15d4d649dc6a30a6f33448b858b11b59ab8601 --git
 
-python3 -B integrations/stability_gate.py \
-  --execute --host rt_dev --node-version v26.15.0 \
-  --candidate /absolute/path/to/runtime-87a670b \
-  --series offline --output /absolute/path/to/report/offline
+python3 -B integrations/remote_continuity.py \
+  --host rt_dev --release 431f917 \
+  --peer-sha256 c671ce5bae79ed81a03d83bb3c15d4d649dc6a30a6f33448b858b11b59ab8601
 ```
 
-`hybrid` 固定 10 个独立真实模型样本；`offline` 固定 3 个 120 秒和 3 个 300 秒断线窗口。两个批次都要求候选 SHA 与构建摘要一致，任何额度耗尽、SHA 不符、未知回执或契约漂移都应立即停止该批次。
+Studio 维护者在独立客户端提交 `4048e2df993d0b80fae39a56603f89019091548c` 中运行以下命令。`--runtime-source` 指向上面固定的干净 Runtime 检出。该检查运行 Swift 桥接测试，不操作正式应用窗口。
 
-## 仍未包含
+```sh
+python3 -B Packaging/ssh_recovery.py --execute --host rt_dev \
+  --runtime-source /path/to/swarm-runtime \
+  --runtime-commit 431f9177995a981fe01435e750708b1f3b700a26 \
+  --peer-sha256 c671ce5bae79ed81a03d83bb3c15d4d649dc6a30a6f33448b858b11b59ab8601 \
+  --output /new/studio-remote-report
+```
 
-本记录不替代正式 Orca Bot 宿主、Studio 前台辅助功能、Developer ID/公证、关机续跑、远端常驻接管或维护者合并审阅。这些是独立放行门槛，不应从本批结果推断已完成。
+先核对源码提交、远端程序属主、权限、大小和 SHA-256，再运行固定动作。每次使用新输出目录；失败或未知回执不能重发命令覆盖证据。

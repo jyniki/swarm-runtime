@@ -1,5 +1,6 @@
 """First connection on a new, synthetic repository with no model credentials."""
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import select
@@ -7,11 +8,51 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 
 from fixture import binary, fixture_env
 
 
 def verify_setup(exe):
+    calls = []
+    class Catalog(BaseHTTPRequestHandler):
+        def log_message(self, *_): pass
+        def do_GET(self):
+            calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data":[{"id":"worker-v2"}]}')
+
+        def do_POST(self):
+            calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
+            payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if self.path == '/v1/responses':
+                assert payload == dict(model='owner/controller:2', input='Reply with exactly OK.', store=False,
+                    stream=False, max_output_tokens=64, reasoning=dict(effort='low'))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"model":"owner/controller:2","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}')
+            else:
+                assert payload == dict(model='worker-v2', messages=[dict(role='user', content='Reply with exactly OK.')],
+                    stream=False, max_tokens=64, reasoning_effort='low')
+                self.send_response(429)
+                self.end_headers()
+                self.wfile.write(b'{"error":{"code":"usage_limit_reached","message":"private billing message"}}')
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Catalog) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            exercise_setup(exe, f'http://127.0.0.1:{server.server_port}/v1')
+        finally:
+            server.shutdown()
+            thread.join()
+    assert calls == [('/v1/responses', True), ('/v1/chat/completions', True), ('/v1/models', True)]
+    print('PASS: each confirmed probe sent one fixed request to the selected route only; no automatic retry')
+    print('PASS: explicit model catalog uses running service credentials once; stale boot, read-only and drift refused')
+
+
+def exercise_setup(exe, endpoint):
     with tempfile.TemporaryDirectory(prefix='swarm-setup-') as tmp:
         root = Path(tmp).resolve()
         repo = root / "demo '项目' $(not-a-command)"
@@ -53,13 +94,31 @@ def verify_setup(exe):
         commit()
         run(*setup, '--confirm', view['fingerprint'], ok=False)
         assert not state.parent.exists() and not (root/'other').exists()
-        for args, write in [(setup, False), (control, True)]:
+        endpoints = {role: endpoint for role in ('controller', 'worker')}
+        flags = [part for name, url in endpoints.items() for part in ('--'+name+'-url', url)]
+        run(*control, *flags, ok=False)
+        provider_file = root/'providers.json'
+        provider_file.write_text(json.dumps(endpoints))
+        run(*control, '--providers', provider_file, ok=False)
+        models = dict(controller_model='custom/owner/controller:2', worker_model='local/worker-v2')
+        flags += [part for name, model in models.items() for part in ('--'+name.replace('_', '-'), model)]
+        endpoints.update(models)
+        provider_file.write_text(json.dumps(dict(endpoints, classifier=endpoint, classifier_model='other/rater')))
+        run(*control, '--providers', provider_file, ok=False)
+        run(*control, *flags, '--classifier-url', endpoint, '--classifier-model', 'other/rater', ok=False)
+        provider_file.write_text(json.dumps(endpoints))
+        plan = json.loads(run(*control, '--providers', provider_file))
+        assert plan['providers'] == endpoints and plan == json.loads(run(*control, *flags))
+        run(*control, *flags[:-1], 'other/replacement', '--confirm', plan['fingerprint'], ok=False)
+        assert not state.exists()
+        for args, write in [(setup, False), (control + flags, True)]:
             target = state.parent / ('control' if write else 'reader')
             session = dict(env, SWARM_HOME=str(target))
             plan = json.loads(run(*args, environment=session))
             assert plan['base'] == run('git', 'rev-parse', 'HEAD').decode().strip()
             launch = [*args, '--confirm', plan['fingerprint']]
-            with subprocess.Popen(launch, cwd=repo, env=session, stdout=subprocess.PIPE) as service:
+            start_env = dict(session, SWARM_CONTROLLER_KEY='demo-only', SWARM_WORKER_KEY='demo-only')
+            with subprocess.Popen(launch, cwd=repo, env=start_env, stdout=subprocess.PIPE) as service:
                 try:
                     assert select.select([service.stdout], [], [], 12)[0]
                     reply = json.loads(service.stdout.readline())
@@ -92,8 +151,37 @@ def verify_setup(exe):
                     restore = [exe, 'studio', 'restore', data['instance'], binding]
                     stop = [exe, 'studio', 'stop', data['instance'], binding]
                     status = [exe, 'studio', 'status', data['instance'], binding]
+                    providers = [exe, 'studio', 'providers', data['instance'], binding]
+                    catalog = [exe, 'studio', 'catalog', data['instance'], binding, reply['boot_id']]
+                    assert not run(*catalog[:-1], '0'*24, ok=False, environment=session)
+                    assert not run(*catalog[:-2], '0'*64, reply['boot_id'], ok=False, environment=session)
+                    for role in ('controller', 'worker'):
+                        probe = [exe, 'studio', 'test-'+role, *catalog[3:]]
+                        assert not run(*probe, ok=False, environment=session)
+                        assert not run(*probe[:-1], '0'*24, '--confirm', ok=False, environment=session)
+                        if write:
+                            result = json.loads(run(*probe, '--confirm', environment=session))
+                            assert result == dict(protocol='swarm/4', instance=data['instance'], binding=binding,
+                                boot_id=reply['boot_id'], role=role, model=models[role+'_model'],
+                                status='generated' if role=='controller' else 'quota_exhausted')
+                        else:
+                            assert not run(*probe, '--confirm', ok=False, environment=session)
+                    if write:
+                        rows = [dict(role=role, model=models[role+'_model'], status='listed' if role=='worker' else 'not_listed')
+                                for role in ('controller','worker')]
+                        assert json.loads(run(*catalog, environment=session)) == dict(protocol='swarm/4', instance=data['instance'],
+                            binding=binding, boot_id=reply['boot_id'], checks=rows)
+                        expected = dict(instance=data['instance'], binding=binding, providers=endpoints)
+                        assert json.loads(run(*providers, environment=session)) == expected
+                    else:
+                        assert not run(*catalog, ok=False, environment=session)
+                        assert not run(*providers, ok=False, environment=session)
+                    assert not run(*providers[:-1], '0'*64, ok=False, environment=session)
                     assert json.loads(run(*status, environment=session)) == dict(status='running',boot_id=reply['boot_id'])
                     run('git', 'remote', 'add', 'origin', 'https://example.invalid/drift.git')
+                    assert not run(*catalog, ok=False, environment=session)
+                    assert not run(*probe, '--confirm', ok=False, environment=session)
+                    assert not run(*providers, ok=False, environment=session)
                     assert not run(*status, ok=False, environment=session)
                     run(*stop, reply['boot_id'], ok=False, environment=session)
                     run('git', 'remote', 'remove', 'origin')
@@ -110,7 +198,10 @@ def verify_setup(exe):
             run(exe, 'coordinator', 'status', environment=session)
             cfg = target/'config.json'
             original = cfg.read_bytes()
+            if write:
+                assert json.loads(run(*providers, environment=session)) == expected
             cfg.write_bytes(original + b' ')
+            assert not run(*providers, ok=False, environment=session)
             run(*restore, ok=False, environment=session)
             cfg.write_bytes(original)
             with socket.socket() as occupied:

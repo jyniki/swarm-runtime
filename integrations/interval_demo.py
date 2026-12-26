@@ -88,9 +88,18 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    for role, model in (("controller", "openai/gpt-6.3-astra"), ("worker", "deepseek/deepseek-flash")):
+    assert policy['provider_version'] == 'native/3' and policy['classifier'] == 'swarm/task-v1'
+    assert 'classifier_configured' not in policy
+    targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='xhigh',
+                   complex_goal='high', revision='high', candidate='high')
+    worker_levels = dict(low='low', medium='high', high='high', xhigh='max')
+    effective_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
+    decisions = {}
+    requests = {}
+    for role in ("controller", "worker"):
         assert policy[role]["group"] == f"group/swarm-{role}", f"{role}: group binding"
-        assert policy[role]["expected_model"] == model, f"{role}: model binding"
+        provider, _, identifier = policy[role]["expected_model"].partition("/")
+        assert provider and identifier and identifier != "unknown" and provider.lower() != "group", f"{role}: model binding"
     expected = {
         i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
         for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
@@ -98,6 +107,7 @@ def verify_routes(attempts, calls, policy):
     assert {c["attempt_index"] for c in calls} == set(expected), "incomplete model attempt coverage"
     for c in calls:
         index = c["attempt_index"]
+        assert type(index) is int, "invalid attempt index"
         role, node = expected[index]
         label = f"attempt {index} ({role})"
         assert (c["kind"], c["node"]) == (role, node), f"{label}: attribution"
@@ -105,4 +115,14 @@ def verify_routes(attempts, calls, policy):
         assert c["policy_fingerprint"] == policy["policy_fingerprint"], f"{label}: policy"
         assert c["requested_model"] == policy[role]["group"], f"{label}: requested_model"
         assert c["sent_model"] == policy[role]["expected_model"], f"{label}: sent_model"
-        assert c["served_model"] == c["sent_model"].split("/")[-1], f"{label}: unverified served_model"
+        assert c["served_model"] in (c["sent_model"], c["sent_model"].partition("/")[2]), f"{label}: unverified served_model"
+        assert 'classifier_status' not in c and type(c.get('turn')) is int and c['turn'] == 1, f"{label}: expected a single internal turn"
+        reason = c.get('effort_reason')
+        assert isinstance(reason, str) and reason in targets, f"{label}: effort_reason"
+        target = targets[reason]
+        sent = worker_levels[target] if role == 'worker' else target
+        assert c.get('target_effort') == target and c.get('sent_effort') == sent, f"{label}: effort mismatch"
+        assert c.get('effective_effort') in effective_levels, f"{label}: effective_effort"
+        assert decisions.setdefault(index, reason) == reason, f"{label}: changed decision across tool requests"
+        requests[index] = requests.get(index, 0) + 1
+        assert type(c.get('request_index')) is int and c['request_index'] == requests[index], f"{label}: request order"

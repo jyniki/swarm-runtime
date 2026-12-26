@@ -28,11 +28,15 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL] [--confirm FINGERPRINT]
-  swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
+  swarmctl studio list-models controller|worker BASE_URL
+  swarmctl studio test-model controller|worker BASE_URL PROVIDER/MODEL --confirm
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --controller-model ID --worker-model ID] [--confirm FINGERPRINT]
+  swarmctl studio restore|status|providers INSTANCE BINDING | studio stop|catalog INSTANCE BINDING BOOT_ID
+  swarmctl studio test-controller|test-worker INSTANCE BINDING BOOT_ID --confirm
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
   swarmctl doctor | route-check | nodes | serve | health | version
+  swarmctl agent-status
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
   swarmctl serve [OWNER GENERATION]
   swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
@@ -254,6 +258,12 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	op := args[0]
 	args = args[1:]
+	if op == "agent-status" {
+		if len(args) != 0 {
+			return errors.New("agent-status takes no arguments")
+		}
+		return json.NewEncoder(os.Stdout).Encode(agentStatus(ctx))
+	}
 	if one(op, "version", "--version") {
 		fmt.Println(Version)
 		return nil
@@ -270,10 +280,24 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "acp" {
 		return acp(ctx, args)
 	}
+	if op == "studio" && len(args) > 0 && args[0] == "test-model" {
+		receipt, err := draftInference(ctx, args[1:])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
+	if op == "studio" && len(args) > 0 && args[0] == "list-models" {
+		receipt, err := discoverModels(ctx, args[1:])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
 	if op == "studio" && len(args) > 0 && args[0] == "setup" {
 		return studioSetup(ctx, args[1:])
 	}
-	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status") {
+	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status", "providers", "catalog", "test-controller", "test-worker") {
 		return studioServiceCLI(ctx, args)
 	}
 	if one(op, "studio", "multica", "orca") {

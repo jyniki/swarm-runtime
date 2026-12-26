@@ -106,7 +106,7 @@ func TestQuestionReplayAfterRevision(t *testing.T) {
 	before, err := en.store.snapshot(r.ID)
 	must(t, err)
 	first := callQuestion(t, h, ask, askID, in, 200)
-	if first.Status != "running" || first.ID != askID || first.Reserved != 2 {
+	if first.Status != "running" || first.ID != askID || first.Reserved != 1 {
 		t.Fatal(first)
 	}
 	callQuestion(t, h, ask, askID, in, 200)
@@ -116,7 +116,7 @@ func TestQuestionReplayAfterRevision(t *testing.T) {
 	callQuestion(t, h, ask, askID, changed, 409)
 	after, err := en.store.snapshot(r.ID)
 	must(t, err)
-	if !bytes.Equal(jsonBytes(before.Run), jsonBytes(after.Run)) || countRequests(r.ID) != 2 {
+	if !bytes.Equal(jsonBytes(before.Run), jsonBytes(after.Run)) || countRequests(r.ID) != 1 {
 		t.Fatal("question mutated the execution or spent twice")
 	}
 	r.Epoch++
@@ -190,7 +190,7 @@ func TestQuestionCancelAndRestart(t *testing.T) {
 		}
 	}
 	en.wg.Wait()
-	if calls.Load() != 1 || countRequests(r.ID) != 2 {
+	if calls.Load() != 1 || countRequests(r.ID) != 1 {
 		t.Fatal("cancellation replay or refund")
 	}
 	after, err := en.store.get(r.ID)
@@ -211,7 +211,7 @@ func TestQuestionCancelAndRestart(t *testing.T) {
 		t.Fatal(out)
 	}
 	callQuestion(t, h, ask, "55B97F96-5A83-480F-B7ED-51E130027005", in, 409)
-	if countRequests(r.ID) != 2 {
+	if countRequests(r.ID) != 1 {
 		t.Fatal("unknown inferred twice")
 	}
 }
@@ -227,8 +227,8 @@ func TestQuestionBounds(t *testing.T) {
 	}
 	h := en.api("test-local-token")
 	for _, change := range []func(*Run){
-		func(r *Run) { r.Goal.Budget.MaxRequests = 3 },
-		func(r *Run) { r.Goal.PriorRequests = r.Goal.Budget.MaxRequests - 3 },
+		func(r *Run) { r.Goal.Budget.MaxRequests = 1 },
+		func(r *Run) { r.Goal.PriorRequests = r.Goal.Budget.MaxRequests - 1 },
 		func(r *Run) { r.Deadline = 0 },
 		func(r *Run) { r.ModelPolicy = "" },
 		func(r *Run) { r.Epoch++ },
@@ -263,14 +263,14 @@ func TestQuestionBounds(t *testing.T) {
 			t.Fatal("unsupported citation", out)
 		}
 	}
-	if calls.Load() != 3 || countRequests(r.ID) != 6 {
+	if calls.Load() != 3 || countRequests(r.ID) != 3 {
 		t.Fatal("goal question limit bypassed")
 	}
 }
 
-func TestQuestionWithoutClassifierNoReservation(t *testing.T) {
+func TestQuestionWithoutControllerKeyNoReservation(t *testing.T) {
 	en, r := questionFixture(t)
-	t.Setenv("SWARM_CLASSIFIER_KEY", "")
+	t.Setenv("SWARM_CONTROLLER_KEY", "")
 	callQuestion(t, en.api("test-local-token"), "runs/"+r.ID+"/questions", askID, questionInput{"status?", 1, 1, 1}, http.StatusServiceUnavailable)
 	_, _, err := en.questionByID(askID, en.c.Grants[0].Digest)
 	if !errors.Is(err, store.ErrNotFound) || countRequests(r.ID) != 0 {
@@ -279,19 +279,8 @@ func TestQuestionWithoutClassifierNoReservation(t *testing.T) {
 }
 func TestQuestionControllerRestrictedWire(t *testing.T) {
 	c, _ := fixture(t)
-	var calls, classifications atomic.Int32
+	var calls atomic.Int32
 	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer PRIVATE_CLASSIFIER" {
-			switch classifications.Add(1) {
-			case 3:
-				http.Error(w, "PRIVATE_TIMEOUT", 503)
-			case 4:
-				answerClassifier(t, w, r, "")
-			default:
-				answerClassifier(t, w, r, "1")
-			}
-			return
-		}
 		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer PRIVATE_CONTROLLER" {
 			t.Error("unexpected inference path or key")
 		}
@@ -299,6 +288,7 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["tool_choice"] != "none" || string(jsonBytes(body["tools"])) != "[]" || body["model"] != "gpt-6.3-astra" || body["store"] != false || string(jsonBytes(body["reasoning"])) != `{"effort":"low"}` {
 			t.Error("unexpected inference payload")
 		}
+		w.Header().Set("Swarm-Effective-Effort", "medium")
 		switch calls.Add(1) {
 		case 2:
 			http.Error(w, "test", 503)
@@ -317,21 +307,21 @@ func TestQuestionControllerRestrictedWire(t *testing.T) {
 	must(t, err)
 	result, err := askController(t.Context(), c, p)
 	must(t, err)
-	if result.Answer != insufficientEvidence || result.Route == nil || result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "unknown" || result.Route.Sent != "low" || result.Route.Served != "gpt-6.3-astra" {
+	if result.Answer != insufficientEvidence || result.Route == nil || result.Route.CostKnown || result.Route.Response != "" || result.Route.Effective != "medium" || result.Route.Sent != "low" || result.Route.Served != "gpt-6.3-astra" {
 		t.Fatal(result)
 	}
 	if _, err = askController(t.Context(), c, p); !errors.Is(err, errQuestionUnknown) || calls.Load() != 2 {
 		t.Fatal("retried uncertain inference", err)
 	}
-	for _, failure := range []string{"classification failed", "classification failed", "quota_exhausted"} {
+	for _, failure := range []string{"quota_exhausted"} {
 		got, err := askController(t.Context(), c, p)
-		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Failure != failure {
+		if !errors.Is(err, errQuestionUnknown) || got.Answer != "" || got.Route == nil || got.Route.Effective != "unknown" || got.Route.Failure != failure {
 			t.Errorf("expected %s with no answer, got %+v %v", failure, got.Route, err)
 		}
 	}
 	c.DemoSessions = true
-	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 || classifications.Load() != 5 {
-		t.Fatal("unexpected inference count", calls.Load(), classifications.Load())
+	if _, err = askController(t.Context(), c, p); err == nil || calls.Load() != 3 {
+		t.Fatal("unexpected inference count", calls.Load())
 	}
 }
 
@@ -358,7 +348,7 @@ func TestQuestionKeysAndLostResponse(t *testing.T) {
 		t.Fatal(out)
 	}
 	callQuestion(t, h, ask, "55B97F96-5A83-480F-B7ED-51E130027005", in, 409)
-	if countRequests(r.ID) != 2 {
+	if countRequests(r.ID) != 1 {
 		t.Fatal("replayed uncertain request")
 	}
 }

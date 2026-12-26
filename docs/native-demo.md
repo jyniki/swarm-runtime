@@ -2,6 +2,8 @@
 
 > 当前构建只支持 `swarm/4`。本文中的旧版日期、历史样本和合成宿主说明仅用于追溯，不能代替当前 Runtime 4 / Studio 0.10 的独立验收。当前状态以 [`docs/release-4.md`](release-4.md) 为准。
 
+Orca 固定动作 Demo 只接受同一发行包的 `4.0.0-alpha.3`。安装器在私有临时目录核对 `version`、`swarm/4`、`native/3`、任务判档器 `swarm/task-v1` 和 `group/swarm-controller` / `group/swarm-worker`。这个 Demo 不需要模型凭据，`route-check` 应仅报告两个通道都缺少端点。预检不通过时不创建目标目录。
+
 **产品流程与联调不同**：任选一端独立使用，结果回原入口。本文的三端轮换是可选互操作实验，不能代替单端完整开发验收。见 [路线图](../ROADMAP.md) 与 [Studio 设计](studio.md)。
 
 ## 当前原生身份预检（Goal 与固定 Demo）
@@ -65,13 +67,21 @@ swarmctl orca-mcp --bot "$BOT_UUID" --project demo --check-runtime
 - **T3**：隔离的 T3 进程通过 `acpRegistry` 本地命令发起 `session/new`、连续两次 `session/prompt`；同一 Run 通过 100 个区间样例及集成复验。在已有绑定上支持 `session/load` 查询快照，尚未验证真实客户端重连后的完整历史回放。试点只识别 `SWARM_DEMO_CHECK` 和 `SWARM_DEMO_STATUS`，不支持任意模型提示或实时 ACP 取消。
 - 状态 `awaiting_review` 与 `verified=true` 同时出现是预期结果。已通过测试，不代表人工批准。试点脚本不上传项目，不启用真实推理，不修改全局工作台设置。正式商业项目不在试点范围内。
 
-## 本机已绑定的稳定入口（2026-12-18）
+## 当前固定动作 Demo 的全新安装
 
-`swarm bot` 的专属 `swarm-demo` 使用 `~/.local/share/swarm-demo/swarm-demo-mcp`。无需运行临时启动器或重复添加。按 [Runtime 计划](runtime-roadmap.md)第 5 节在独立聊天完成现场验收。此入口按需调用独立服务，默认不连接日常实例，不需要守护进程常驻。`python3 -B integrations/orca/test_bridge.py` 在临时安装中验证工具清单、跨进程去重、异会话拒绝及每条请求只产生一条响应。新机器先 `make build`，再用 `python3 integrations/orca/install_demo.py` 创建私有目录。安装器拒绝覆盖已有安装，不操作 Orca。只在用户明确选定的测试 Bot 中配置工具。
+从当前源码根目录运行以下命令，`--root` 必须指向未使用的路径：
+
+```sh
+make build
+python3 -B integrations/orca/test_bridge.py
+python3 -B integrations/orca/install_demo.py --root "$HOME/.local/share/swarm-demo-4.0.0-alpha.3"
+```
+
+只在已授权的独立测试 Bot 中使用命令输出的启动器路径。安装器不修改 Orca，也不覆盖或迁移已有目录。旧 Bot 绑定不会自动换成新入口。每次请求都核对 `runtime-manifest.json` 和 `swarmctl` 摘要，清单缺失、契约不符或程序变化时拒绝执行。清单用于发现安装漂移，不能代替发行包签名。模拟聊天验证不算真实宿主验收。
 
 ## 同一隔离协调器联调（分支构建）
 
-默认只运行 [Multica 单端验证](multica.md)。显式选择 `--interop` 后，`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
+默认只运行 [Multica 单端验证](multica.md)。显式选择 `--interop` 后，`integrations/multica/lab.py` 使用与 Bot 相同的 `integrations/orca/swarm-demo-mcp` 入口文件。临时目录只包含本次 Demo，使用相同的 `state/`、`demo/` 和 `swarmctl`。启动脚本在自己的根目录读取 `shared.port`（仅当前用户可读的普通文件，内容仅为十进制端口）。存在标记时只连接 `127.0.0.1` 的指定协调器，不再自己启动或终止服务；不可达、健康检查超过 3 秒未响应、非法端口、软链等均拒绝。无标记时继续使用原按需启动方式。该标记由独立测试夹具管理，不能手动指向其他环境；示例未改动现有 Bot。
 
 集成验证使用临时 Multica 服务、真实 T3 客户端及独立 Orca MCP 启动器，轮换三种发起来源。每轮执行和复验各一次，同一 Issue 重投复用原 Run，取消只影响目标 Run。Orca 桌面还需要独立的共享实例验收。专项测试命令：`python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 --interop`。需 Postgres 17、Go 与两款 CLI，不指向已有工作区。
 

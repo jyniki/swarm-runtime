@@ -16,13 +16,19 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
+const (
+	testControllerModel = "openai/gpt-6.3-astra"
+	testWorkerModel     = "deepseek/deepseek-flash"
+	testClassifierModel = "swarm/task-v1"
+)
+
 func nativeEndpoints(t *testing.T, url string) adapter.Endpoints {
 	t.Helper()
-	for _, role := range []string{"CLASSIFIER", "CONTROLLER", "WORKER"} {
+	for _, role := range []string{"CONTROLLER", "WORKER"} {
 		t.Setenv("SWARM_"+role+"_KEY", "PRIVATE_"+role)
 	}
 	base := url + "/v1"
-	return adapter.Endpoints{Classifier: base, Controller: base, Worker: base}
+	return adapter.Endpoints{ControllerModel: testControllerModel, WorkerModel: testWorkerModel, Controller: base, Worker: base}
 }
 func idleProviders(t *testing.T) adapter.Endpoints {
 	t.Helper()
@@ -33,18 +39,6 @@ func idleProviders(t *testing.T) adapter.Endpoints {
 	t.Cleanup(srv.Close)
 	return nativeEndpoints(t, srv.URL)
 }
-func answerClassifier(t *testing.T, w http.ResponseWriter, q *http.Request, level string) bool {
-	t.Helper()
-	if q.Header.Get("Authorization") != "Bearer PRIVATE_CLASSIFIER" {
-		return false
-	}
-	var raw object
-	if q.Method != "POST" || q.URL.Path != "/v1/chat/completions" || json.NewDecoder(q.Body).Decode(&raw) != nil || raw["model"] != "jev-latest" {
-		t.Error("unexpected classifier request")
-	}
-	reply(w, 200, object{"model": "jev-latest", "choices": []object{{"message": object{"role": "assistant", "content": level}, "finish_reason": "stop"}}})
-	return true
-}
 func TestPreflightAndDrift(t *testing.T) {
 	c, _ := fixture(t)
 	c.Providers = idleProviders(t)
@@ -52,10 +46,10 @@ func TestPreflightAndDrift(t *testing.T) {
 	ctx := t.Context()
 	status, checks, err := probeRoutes(ctx, c)
 	must(t, err)
-	if status.Fingerprint == "" || status.Version != "native/1" || !status.JevConfigured || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != routing.Classifier || status.Worker.Model != routing.WorkerModel || status.Controller.Model != routing.ControllerModel || len(checks) != 3 {
+	if status.Fingerprint == "" || status.Version != "native/3" || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 2 {
 		t.Fatal(status, checks)
 	}
-	for i, stage := range []string{"classifier", "controller", "worker"} {
+	for i, stage := range []string{"controller", "worker"} {
 		if checks[i].Stage != stage || checks[i].Code != "ok" {
 			t.Fatal(checks)
 		}
@@ -66,11 +60,9 @@ func TestPreflightAndDrift(t *testing.T) {
 	if _, err := newRelay(ctx, c, &Run{ModelPolicy: "different"}, &Attempt{Kind: "worker"}); err == nil {
 		t.Fatal("policy drift accepted")
 	}
-	for _, field := range []string{"classifier", "controller", "worker"} {
+	for _, field := range []string{"controller", "worker"} {
 		changed := c
 		switch field {
-		case "classifier":
-			changed.Providers.Classifier = "https://example.invalid/v1"
 		case "controller":
 			changed.Providers.Controller = "https://example.invalid/v1"
 		case "worker":
@@ -110,16 +102,12 @@ func TestBindingsRequiredOnDisk(t *testing.T) {
 }
 func TestRoleRelay(t *testing.T) {
 	c, _ := fixture(t)
-	c.MaxRequests = 3
-	r := &Run{ID: uid(), ModelPolicy: "synthetic", Request: Request{Goal: "demo task"}}
+	c.MaxRequests = 2
+	r := &Run{ID: uid(), ModelPolicy: "synthetic", Request: Request{Goal: strings.Repeat("任务", 256)}}
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	ctx := t.Context()
-	var calls, classifications atomic.Int32
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if answerClassifier(t, w, q, "3") {
-			classifications.Add(1)
-			return
-		}
 		calls.Add(1)
 		var body object
 		if json.NewDecoder(q.Body).Decode(&body) != nil || body["model"] != "gpt-6.3-astra" || string(jsonBytes(body["reasoning"])) != `{"effort":"high"}` || q.URL.Path != "/v1/responses" || q.Header.Get("Authorization") != "Bearer PRIVATE_CONTROLLER" {
@@ -148,21 +136,21 @@ func TestRoleRelay(t *testing.T) {
 	if send(routing.WorkerGroup, "high") != 400 || send(routing.ControllerGroup, "none") != 400 || countRequests(r.ID) != 0 {
 		t.Fatal("invalid override consumed budget")
 	}
-	if send(routing.ControllerGroup, "low") != 200 || send(routing.ControllerGroup, "medium") != 200 || send(routing.ControllerGroup, "low") != 403 || countRequests(r.ID) != 3 || calls.Load() != 2 || classifications.Load() != 1 {
-		t.Fatal("wrong reservation or call count", countRequests(r.ID), calls.Load(), classifications.Load(), p.snapshot())
+	if send(routing.ControllerGroup, "low") != 200 || send(routing.ControllerGroup, "medium") != 200 || send(routing.ControllerGroup, "low") != 403 || countRequests(r.ID) != 2 || calls.Load() != 2 {
+		t.Fatal("wrong reservation or call count", countRequests(r.ID), calls.Load(), p.snapshot())
 	}
 	rows := p.snapshot()
-	if len(rows) != 2 || verifyRoutes(rows, routing.ControllerModel) != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" {
+	if len(rows) != 2 || verifyRoutes(rows, testControllerModel) != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" || rows[0].Reason != "complex_goal" || rows[1].Reason != rows[0].Reason {
 		t.Fatal(rows)
 	}
 }
 func TestRouteAdmissionDiagnostics(t *testing.T) {
-	for i, stage := range []string{"classifier", "controller", "worker"} {
+	for i, stage := range []string{"controller", "worker"} {
 		for _, code := range []string{"missing_key", "missing_endpoint", "invalid_endpoint"} {
 			t.Run(stage+"/"+code, func(t *testing.T) {
 				c, _ := fixture(t)
 				c.Providers = idleProviders(t)
-				endpoint := []*string{&c.Providers.Classifier, &c.Providers.Controller, &c.Providers.Worker}[i]
+				endpoint := []*string{&c.Providers.Controller, &c.Providers.Worker}[i]
 				switch code {
 				case "missing_key":
 					t.Setenv("SWARM_"+strings.ToUpper(stage)+"_KEY", "")
@@ -172,7 +160,7 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 					*endpoint = "https://PRIVATE_USER:PRIVATE_PASS@example.invalid/v1"
 				}
 				status, checks, err := probeRoutes(t.Context(), c)
-				if err == nil || len(checks) != 3 || checks[i].Stage != stage || checks[i].Code != code || status.Fingerprint != "" || strings.Contains(err.Error()+string(jsonBytes(checks))+string(jsonBytes(status)), "PRIVATE_") {
+				if err == nil || len(checks) != 2 || checks[i].Stage != stage || checks[i].Code != code || status.Fingerprint != "" || strings.Contains(err.Error()+string(jsonBytes(checks))+string(jsonBytes(status)), "PRIVATE_") {
 					t.Fatal("wrong or unredacted diagnosis", stage, code)
 				}
 				en := start(t, c)

@@ -15,8 +15,8 @@ import sys
 import time
 
 if "DRILL" not in globals():
-    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence
-    from live import coordinator, prepare
+    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
+    from live import coordinator, demo_limits, prepare
 
 
 WINDOWS = (54, 120, 300)
@@ -354,7 +354,7 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
             )
             harness.write_text(
                 script + f"\nservice_env = {env!r}\n"
-                + "for key in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY', 'SWARM_CLASSIFIER_KEY'):\n"
+                + "for key in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY'):\n"
                 + "    if key in os.environ: service_env[key] = os.environ[key]\n"
                 + "os.environ.clear()\nos.environ.update(service_env)\n"
                 + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r})\n"
@@ -462,27 +462,15 @@ def routes_verified(report):
     policy = report["runtime"]["policy"]
     calls = report["evidence"]["calls"]
     # Require attribution for every generation step, including both workers and the review.
-    expected = {
-        index: "worker" if a["kind"] == "worker" else "controller"
-        for index, a in enumerate(report["attempts"], 1)
-        if a["kind"] != "integration"
-    }
+    try:
+        verify_routes(report["attempts"], calls, policy)
+    except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
+        return False
     return (
         report["evidence"].get("schema") == "swarm/4"
         and report["evidence"]["run_id"] == report["run"]
         and sorted(a["kind"] for a in report["attempts"])
         == ["integration", "plan", "review", "worker", "worker"]
-        and {c["attempt_index"] for c in calls} == set(expected)
-        and all(
-            c["kind"] == expected[c["attempt_index"]]
-            and c["http_status"] == 200
-            and not c.get("failure")
-            and c["policy_fingerprint"] == policy["policy_fingerprint"]
-            and c["sent_model"] == policy[c["kind"]]["expected_model"]
-            and c["served_model"] == c["sent_model"].split("/")[-1]
-            and c["requested_model"] == policy[c["kind"]]["group"]
-            for c in calls
-        )
     )
 
 
@@ -525,9 +513,9 @@ def assess_restart(report):
         return False
     return (
         restart["prior_boot"] != report["runtime"]["coordinator"]["boot_id"]
-        and restart["requests_before"] == 2 * restart["calls_before"]
+        and restart["requests_before"] == restart["calls_before"]
         and restart["requests_before"] < report["requests_after"] <= 16
-        and report["requests_after"] == 2 * len(report["evidence"]["calls"])
+        and report["requests_after"] == len(report["evidence"]["calls"])
         and all(report.get(k) for k in (
             "verified", "workers_started_offline", "routes_verified", "parallel",
             "duplicate_suppressed", "original_clean", "checks_replayed", "cleanup",
@@ -567,11 +555,12 @@ def main(argv=None, *, candidate=None):
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_providers, prepare, coordinator,
+            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_keys, fixture.demo_providers, demo_limits, prepare, coordinator,
             wait_for, publish, clock_offset, host_service
         ]
     )
-    source = inspect.getsource(verify_demo_writes) + "\n" + inspect.getsource(verify_evidence) + "\n" + Path(__file__).read_text()
+    validators = (verify_demo_writes, verify_evidence, verify_routes)
+    source = "\n".join(inspect.getsource(fn) for fn in validators) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (

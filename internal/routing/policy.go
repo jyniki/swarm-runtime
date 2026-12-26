@@ -13,9 +13,6 @@ import (
 const (
 	ControllerGroup = adapter.ControllerGroup
 	WorkerGroup     = adapter.WorkerGroup
-	ControllerModel = adapter.ControllerModel
-	WorkerModel     = adapter.WorkerModel
-	Classifier      = adapter.Classifier
 )
 
 type Binding = adapter.Binding
@@ -39,7 +36,7 @@ func ValidateEndpoint(endpoint string) error {
 	return nil
 }
 func Effort(group, target string) (string, error) {
-	i := slices.Index([]string{"low", "medium", "high", "xhigh"}, target)
+	i := slices.Index(ControllerLevels(), target)
 	if i >= 0 {
 		switch group {
 		case ControllerGroup:
@@ -50,11 +47,13 @@ func Effort(group, target string) (string, error) {
 	}
 	return "", errors.New("invalid route decision")
 }
-func InitialStatus() Status {
-	policy := adapter.CurrentPolicy()
+func InitialStatus(endpoints adapter.Endpoints) Status {
+	policy := endpoints.Policy()
 	return Status{
-		Version: "native/1", Classifier: policy.Classifier, Routing: policy.Routing, Stays: policy.Stays, Effort: policy.Effort,
-		Controller: Binding{Group: ControllerGroup, Model: ControllerModel, Levels: []string{"low", "medium", "high", "xhigh"}, Status: "unknown"},
-		Worker:     Binding{Group: WorkerGroup, Model: WorkerModel, Levels: []string{"low", "high", "max"}, Status: "unknown"},
+		Version: policy.Version, Classifier: policy.Classifier, Routing: policy.Routing, Stays: policy.Stays, Effort: policy.Effort,
+		Controller: Binding{Group: ControllerGroup, Model: policy.ControllerModel, Levels: ControllerLevels(), Status: "unknown"},
+		Worker:     Binding{Group: WorkerGroup, Model: policy.WorkerModel, Levels: []string{"low", "high", "max"}, Status: "unknown"},
 	}
 }
+
+func ControllerLevels() []string { return []string{"low", "medium", "high", "xhigh"} }

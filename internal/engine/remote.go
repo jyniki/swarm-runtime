@@ -21,6 +21,7 @@ type dispatch struct {
 	Instance                       string `json:"instance"`
 	Protocol                       string `json:"protocol"`
 	ID, Run, Project, Base, Origin string
+	Revision                       int    `json:"revision,omitempty"`
 	ModelPolicy                    string `json:"model_policy,omitempty"`
 	CommanderAdapter               string `json:"commander_adapter"`
 	WorkerAdapter                  string `json:"worker_adapter"`
@@ -58,6 +59,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		}
 		action = ""
 		job.ModelPolicy = r.ModelPolicy
+		job.Revision = r.Revision
 	}
 	if len(t.Write) > 0 {
 		if _, err := g(ctx, r.Path, "remote", "get-url", n.Fetch[r.Request.Project]); err != nil {
@@ -188,8 +190,8 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		if e = validatePlan(c, req, []Task{t}, false); e != nil {
 			return Result{}, e
 		}
-		a := &Attempt{ID: j.ID, Node: "local"}
-		r := &Run{ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
+		a := &Attempt{ID: j.ID, Node: "local", Task: j.Task.ID, Kind: "worker", Revision: j.Revision}
+		r := &Run{Tasks: []Task{j.Task}, Revision: j.Revision, ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
 		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 			return Result{}, e
 		}
@@ -277,6 +279,17 @@ func confirmPublication(ctx context.Context, path, remote, id string, res Result
 }
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
+	if one(t.Action, "", "jcode") {
+		if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || !adapter.ValidModel(r.WorkerModel) || verifyRoutes(res.Routes, r.WorkerModel) != nil {
+			return fmt.Errorf("%w: unverified remote worker model", recovery.ErrUnknown)
+		}
+		expected := assessWorker(t, r.Revision)
+		for _, row := range res.Routes {
+			if row.Turn != 1 || row.Reason != expected.Reason || row.Target != expected.Target || row.Kind != "worker" || row.Model != adapter.WorkerGroup || row.Routed != r.WorkerModel || row.PolicyFingerprint != r.ModelPolicy {
+				return fmt.Errorf("%w: remote worker routing policy mismatch", recovery.ErrUnknown)
+			}
+		}
+	}
 	if len(t.Write) == 0 {
 		if res.GitRef != "" || res.Commit != "" || res.Hash != "" || len(res.Files) > 0 {
 			return errors.New("unexpected output for read task")

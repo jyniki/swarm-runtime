@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Aggregate sanitized attempt/call records, rejecting missing or ambiguous spend.
 Input object: runs=[{id, strategy, passed, attempts, wall_s, complete_ledger}],
-calls=[{run, id, kind, usd}]. All model, classifier, retry and planner fees must
+calls=[{run, id, kind, usd}]. All model, retry, review and planner fees must
 be represented at the final billing edge, never at both gateways.
 """
 import json
@@ -55,7 +55,7 @@ def check():
     runs=[dict(id='a',strategy='routing',passed=True,attempts=1,wall_s=4,complete_ledger=True),
           dict(id='b',strategy='routing',passed=False,attempts=2,wall_s=10,complete_ledger=True)]
     calls=[dict(id='1',kind='worker',usd='0.12',run='a'),dict(id='2',kind='retry',usd='0.05',run='b'),
-           dict(id='3',kind='classifier',usd='0.02',run='b'),dict(id='4',kind='planner',usd='0.03',run='a')]
+           dict(id='3',kind='review',usd='0.02',run='b'),dict(id='4',kind='planner',usd='0.03',run='a')]
     def row():return summarize(dict(runs=runs,calls=calls+[calls[0]]))['routing']
     assert row()['usd_per_pass']=='0.22' and row()['first_pass_rate']==.5 and row()['distinct_calls']==4
     runs[1]['complete_ledger']=False

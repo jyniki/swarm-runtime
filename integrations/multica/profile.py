@@ -19,12 +19,28 @@ import time
 
 def blocked_event(sid, run):
     code = run.get('model_failure')
-    if code not in ('responses_required', 'classification_failed', 'gateway_rejected',
+    if code not in ('responses_required', 'gateway_rejected',
                     'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                     'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
         code = 'unresolved'
     return dict(type='error', sessionID=sid, timestamp=int(time.time() * 1000),
                 error=dict(name='SwarmBlocked', data=dict(message='SWARM_BLOCKED model_failure=' + code)))
+
+
+def configured_policy(policy):
+    if not isinstance(policy, dict):
+        return False
+    fields = dict(policy)
+    for key in ('controller_model', 'worker_model'):
+        model = fields.pop(key, None)
+        if (not isinstance(model, str) or len(model) > 128
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
+            return False
+        provider, _, identifier = model.partition('/')
+        if provider.lower() == 'group' or identifier == 'unknown':
+            return False
+    return fields == dict(controller_group='group/swarm-controller', worker_group='group/swarm-worker',
+                          policy_version='native/3', classifier='swarm/task-v1', stays='turn', effort='auto', routing='order')
 
 
 def scoped_goal(cfg, approval, sid, check_binding, stopped):
@@ -60,10 +76,9 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
     health = call("health")
     caps = set(health.get("capabilities", []))
     if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
+            or health.get("version") != "4.0.0-alpha.3"
             or health.get("adapters") != dict(commander="codex", worker="jcode", provider="native")
-            or health.get("routing_policy") != dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
-                controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
-                stays="turn", effort="auto", routing="order")
+            or not configured_policy(health.get("routing_policy"))
             or health.get("demo") is not False or "admin" in caps
             or not {"projects", "runs", "delivery", "submit"} <= caps):
         raise SystemExit("unexpected runtime instance or capabilities")

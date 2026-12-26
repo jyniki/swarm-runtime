@@ -1,0 +1,133 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
+)
+
+type inferenceReceipt struct {
+	studioService
+	Protocol string `json:"protocol"`
+	modelCheckRow
+}
+
+const studioGenerationTimeout = 12 * time.Second
+
+func inferenceAction(action string) bool { return one(action, "test-controller", "test-worker") }
+
+type draftReceipt struct {
+	Protocol string `json:"protocol"`
+	modelCheckRow
+}
+
+func draftInference(parent context.Context, args []string) (draftReceipt, error) {
+	if len(args) != 4 || args[3] != "--confirm" || !one(args[0], "controller", "worker") {
+		return draftReceipt{}, errProviders
+	}
+	role, endpoint, model := args[0], args[1], args[2]
+	key := providerKey(role)
+	if !validCatalogKey(key) || routing.ValidateEndpoint(endpoint) != nil || !adapter.ValidModel(model) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
+		return draftReceipt{}, errProviders
+	}
+	ctx, cancel := context.WithTimeout(parent, studioGenerationTimeout)
+	defer cancel()
+	return draftReceipt{Protocol, inferOnce(ctx, role, endpoint, model)}, nil
+}
+
+func checkInference(ctx context.Context, ep adapter.Endpoints, role string) (modelCheckRow, error) {
+	if !validStudioProviders(ep) || !one(role, "controller", "worker") {
+		return modelCheckRow{}, errProviders
+	}
+	if _, _, err := (nativeProviderAdapter{ep}).Probe(ctx); err != nil {
+		return modelCheckRow{}, errProviders
+	}
+	if role == "controller" {
+		return inferOnce(ctx, role, ep.Controller, ep.ControllerModel), nil
+	}
+	return inferOnce(ctx, role, ep.Worker, ep.WorkerModel), nil
+}
+
+func inferOnce(ctx context.Context, role, endpoint, model string) modelCheckRow {
+	const prompt = "Reply with exactly OK."
+	group := routing.WorkerGroup
+	payload := map[string]json.RawMessage{"stream": jsonBytes(false)}
+	if role == "controller" {
+		group = routing.ControllerGroup
+		payload["input"], payload["store"], payload["max_output_tokens"] = jsonBytes(prompt), jsonBytes(false), jsonBytes(64)
+	} else {
+		payload["messages"] = jsonBytes([]object{{"role": "user", "content": prompt}})
+		payload["max_tokens"] = jsonBytes(64)
+	}
+	assessment := routing.Assess(routing.Work{Goal: prompt})
+	row := modelCheckRow{role, model, "unknown"}
+	decision := adapter.Decision{Target: assessment.Target, Reason: assessment.Reason}
+	resp, _, err := postGeneration(ctx, group, endpoint, model, "application/json", payload, decision)
+	if err == nil {
+		defer resp.Body.Close()
+		row.Status = inferenceStatus(resp, role, modelID(model))
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		row.Status = "timeout"
+	}
+	return row
+}
+
+func inferenceStatus(resp *http.Response, role, model string) string {
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+		return "rejected"
+	}
+	if status := modelCheckFailure(resp); status != "" {
+		return status
+	}
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var result struct {
+		Model, Status string
+		Error         json.RawMessage
+		Output        []struct {
+			Type, Role string
+			Content    []struct{ Type, Text string }
+		}
+		Choices []struct {
+			Finish  string `json:"finish_reason"`
+			Message struct{ Role, Content string }
+		}
+	}
+	if err != nil || len(data) > limit || json.Unmarshal(data, &result) != nil || result.Model == "" || result.Error != nil && string(result.Error) != "null" {
+		return "unknown"
+	}
+	if result.Model != model {
+		return "model_mismatch"
+	}
+	if role == "controller" {
+		if result.Status != "completed" || len(result.Choices) != 0 {
+			return "unknown"
+		}
+		found := false
+		for _, item := range result.Output {
+			if item.Type == "reasoning" {
+				continue
+			}
+			if found || item.Type != "message" || item.Role != "assistant" || len(item.Content) != 1 || item.Content[0].Type != "output_text" || strings.TrimSpace(item.Content[0].Text) != "OK" {
+				return "unknown"
+			}
+			found = true
+		}
+		if found {
+			return "generated"
+		}
+	} else if len(result.Output) == 0 && len(result.Choices) == 1 {
+		choice := result.Choices[0]
+		if choice.Finish == "stop" && choice.Message.Role == "assistant" && strings.TrimSpace(choice.Message.Content) == "OK" {
+			return "generated"
+		}
+	}
+	return "unknown"
+}

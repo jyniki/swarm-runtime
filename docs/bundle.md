@@ -51,6 +51,18 @@ python3 -B integrations/test_bundle.py bin/swarmctl
 python3 -B integrations/peer_bundle.py --bin bin/swarmctl --host rt_dev --release "$RELEASE" --peer-sha256 "$PEER_SHA256"
 ```
 
+### 跨机 Demo 中断时
+
+`peer_bundle.py` 在首次 SSH 前向标准错误写入 `host`、`remote`，派工前再记录本机 `local` 目录。请保留标准错误。成功时标准输出只有一份验收 JSON，须同时满足退出码 0 和 `cleanup: true`。正常交付和故意冲突共两份远端回执，回收前逐一核对任务 ID、成功状态、候选引用与提交。
+
+失败时，最后一条诊断的 `stage`、`error` 记录首个故障。初始化未收到回执时，只尝试一次受限回收：须有本次初始化结束后写入的私有标记且没有任何任务。回收失败另记 `cleanup_error`。执行或验证结果未知时保留两端现场；`cleanup: unknown` 也可能是删除成功但响应丢失。`reconcile: true` 时先核对现场，**不要重跑原命令**，重跑会创建另一组 Demo。
+
+```sh
+python3 -B integrations/peer_bundle.py --host rt_dev --inspect "$REMOTE"
+```
+
+`REMOTE` 取诊断中的完整 `/tmp/swarm-bundle-…` 路径。此命令只统计该目录的任务及回执文件，不派工、不清理。目录缺失、初始化不完整、归属异常或连接失败均不能据此认定零任务。数量相等也不代表执行成功；对照本机 `local/state/bundles`、远端 `state/node-jobs` 及 `hub.git` 中的引用，确认无在途任务并留存证据后，才可清理此次 Demo 的独占目录。离线故障测试：`python3 -B integrations/test_peer_bundle.py`。
+
 ## 执行、恢复与复核
 
 ```sh

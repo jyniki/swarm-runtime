@@ -2,32 +2,84 @@
 """Install a standalone disposable-data demo, never change any Orca setting."""
 from pathlib import Path
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+
+
+VERSION = '4.0.0-alpha.3'
+PROTOCOL = 'swarm/4'
+POLICY = 'native/3'
+GROUPS = {'controller': 'group/swarm-controller', 'worker': 'group/swarm-worker'}
+MISMATCH = 'Runtime does not expose the current Orca Demo contract'
+
+
+def check_contract(binary, repo, env, cfg):
+    if (cfg.get('format') != PROTOCOL or cfg.get('provider_profile') != 'native' or
+            any(cfg.get(role+'_group') != group for role, group in GROUPS.items())):
+        raise SystemExit(MISMATCH)
+    result = subprocess.run([binary, 'route-check'], cwd=repo, env=env, capture_output=True, timeout=10)
+    try:
+        report = json.loads(result.stdout)
+        routing = report['routing']
+        checks = [(step['stage'], step['code']) for step in report['route_checks']]
+        if (result.returncode != 1 or report['code'] != 'unavailable' or
+                checks != [(role, 'missing_endpoint') for role in GROUPS] or
+                report['version'] != VERSION or report['protocol'] != PROTOCOL or
+                routing['provider_version'] != POLICY or routing['classifier'] != 'swarm/task-v1' or
+                routing['effort'] != 'auto' or routing['stays'] != 'turn' or routing['routing'] != 'order' or
+                any(routing[role]['group'] != group for role, group in GROUPS.items())):
+            raise SystemExit(MISMATCH)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(MISMATCH) from exc
+    return dict(version=report['version'], protocol=report['protocol'], policy=routing['provider_version'],
+                controller_group=routing['controller']['group'], worker_group=routing['worker']['group'],
+                swarmctl_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
 
 
 def install(root, ctl):
-    source = Path(__file__).resolve().parents[2]/'examples/swarm-demo/app'
-    root = root.expanduser().resolve()
-    if root.exists():
+    root = root.expanduser()
+    if root.exists() or root.is_symlink():
         raise SystemExit('Refusing to replace existing installation')
-    os.umask(0o077)
-    root.mkdir(mode=0o700, parents=True)
+    root = root.parent.resolve()/root.name
+    ctl = ctl.expanduser().resolve(strict=True)
+    if not ctl.is_file() or not os.access(ctl, os.X_OK):
+        raise SystemExit('Expected an executable swarmctl')
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.'+root.name+'.install-', dir=root.parent) as temporary:
+        staged = Path(temporary)
+        prepare(staged, ctl, root)
+        root.mkdir(mode=0o700)
+        try:
+            for item in sorted(staged.iterdir(), key=lambda path: path.name == 'swarm-demo-mcp'):
+                item.rename(root/item.name)
+        except OSError:
+            shutil.rmtree(root)
+            raise
+    return root/'swarm-demo-mcp'
+
+
+def prepare(root, ctl, destination):
+    source = Path(__file__).resolve().parents[2]/'examples/swarm-demo/app'
+    env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', HOME=str(root), SWARM_HOME=str(root/'state'),
+               GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    binary = root/'swarmctl'
+    shutil.copyfile(ctl, binary)
+    binary.chmod(0o700)
+    version = subprocess.check_output([binary, 'version'], cwd=root, env=env, text=True, timeout=10).strip()
+    if version != VERSION:
+        raise SystemExit(f'Orca Demo requires Swarm Runtime {VERSION}')
     repo = root/'demo'
     repo.mkdir()
     for name in ('verify.py','intervals.py'):
         shutil.copyfile(source/name, repo/name)
-    binary = root/'swarmctl'
-    shutil.copyfile(ctl,binary)
-    binary.chmod(0o700)
-    env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', HOME=str(root),
-               SWARM_HOME=str(root/'state'), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
 
     def run(*args):
-        subprocess.check_output(args, cwd=repo, env=env, text=True)
+        subprocess.check_output(args, cwd=repo, env=env, text=True, timeout=20)
 
     run('git','init','-q')
     run('git','add','--','verify.py','intervals.py')
@@ -36,12 +88,19 @@ def install(root, ctl):
     run(binary,'init','--project',repo)
     cf=root/'state/config.json'
     cfg=json.loads(cf.read_text())
+    manifest = check_contract(binary, repo, env, cfg)
+    cfg['projects']['demo'] = str(destination/'demo')
     verify={'verify':[sys.executable,'-I','-B','-c',
                       'import sys, runpy; sys.path.insert(0,"."); runpy.run_path("verify.py")']}
     cfg.update(roots=[],demo_sessions=True,actions=verify,checks=verify,workspace='git',
-               worktrees=str(root/'trees'),require_checks=True,parallel=1,write_slots=1,
+               worktrees=str(destination/'trees'),require_checks=True,parallel=1,write_slots=1,
                timeout_seconds=15,max_run_seconds=100)
     cf.write_text(json.dumps(cfg,indent=2))
+    write_bridge(root, manifest)
+
+
+def write_bridge(root, manifest):
+    (root/'runtime-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     launcher=root/'swarm-demo-mcp'
     shutil.copyfile(Path(__file__).with_name(launcher.name),launcher)
     launcher.chmod(0o700)

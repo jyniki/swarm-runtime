@@ -1,53 +1,110 @@
 # 原生模型路由与交付验收
 
-Runtime 独立处理分类、生成和证据。工作台只提交授权的目标，模型服务的密钥由执行节点管理。未配置模型时，可以先运行[无需模型账号的 Demo](../README.md#五分钟试用)。
+Runtime 独立处理本地判档、生成和证据。工作台只提交授权的目标，模型服务的密钥由执行节点管理。未配置模型时，可以先运行[无需模型账号的 Demo](../README.md#五分钟试用)。
 
-## 配置三个端点
+## 配置服务地址和模型
 
-在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址；不要替换整份配置。保留 `provider_profile: native` 和两个固定的组名。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
+在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址和模型；不要替换整份配置。保留 `provider_profile: native` 和两个固定的组名。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
 
 ```json
 {
   "controller": "https://controller.example/v1",
   "worker": "https://worker.example/v1",
-  "classifier": "https://classifier.example/v1"
+  "controller_model": "your-provider/your-controller-model",
+  "worker_model": "your-provider/your-worker-model"
 }
 ```
 
-Studio 新建本机项目时，可从本机候选选择、手填地址，或把上面的三字段对象单独保存到项目外的 `providers.json`。命令行使用 `swarmctl studio setup --project /absolute/path/to/demo --name sample --providers /absolute/path/to/providers.json`，也可以同时传 `--controller-url`、`--worker-url` 和 `--classifier-url`。两种输入不能混用。核对预览后带相同参数和 `--confirm` 指纹确认。端点变化需要重新预览；已有实例不自动迁移。
+Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的四字段对象单独保存到项目外的 `providers.json`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
+
+```sh
+swarmctl studio setup --project /absolute/path/to/demo --name sample \
+  --providers /absolute/path/to/providers.json --control --check go-test
+```
+
+核对 `control=true`、`check=go-test`、基线与模型，再用原参数追加 `--confirm <fingerprint>` 启动，以预览返回的指纹替换占位符。只读访问须同时去掉 `--control` 和 `--check go-test`。也可将 `--providers` 替换为 `--controller-url`、`--worker-url`、`--controller-model` 和 `--worker-model` 四个参数。两种输入不能混用。端点或模型变化需要重新预览；已有实例不自动迁移。
+
+模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 前缀（不区分大小写）与 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。生成回执必须匹配完整名称或请求 ID。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
+
+新实例的四项初始值均为空，健康检查的两个模型值均为 `unknown`。未配置时只可执行无需模型的任务。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
 
 | 用途 | 环境变量 | 追加路径 | 请求模型 |
 | --- | --- | --- | --- |
-| 每轮任务判档 | `SWARM_CLASSIFIER_KEY` | `/chat/completions` | `jev-latest` |
-| Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | `gpt-6.3-astra` |
-| Jcode 并行任务 | `SWARM_WORKER_KEY` | `/chat/completions` | `deepseek-flash` |
+| Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | 实例显式选择的总控模型 |
+| Jcode 并行任务 | `SWARM_WORKER_KEY` | `/chat/completions` | 实例显式选择的执行模型 |
 
-在运行 Runtime 的进程环境中提供三把密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
+若同一网关支持表内全部模型和接口，两个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。命令行仍需明确提供两个环境变量，不会自动借用其他用途的密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点独立配置。Python 节点仅支持登记的只读动作。
+
+## 创建实例前查询模型
+
+创建实例前可单独验证生成，无需 Git 项目或另一端的配置。先核对目标地址与模型，将服务商 API Key 放入所选通道的进程环境变量 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`。下列两条命令任选一条，替换示例地址和模型后再执行：
+
+```sh
+swarmctl studio test-model controller https://example.com/v1 api/planner --confirm
+swarmctl studio test-model worker https://example.com/v1 api/editor --confirm
+```
+
+`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
+
+单次生成检查的等待上限为 12 秒，适用于创建前和运行中的实例；目录查询仍为 7 秒。上层取消或更短的截止时间优先。`timeout` 或 `unknown` 不能证明服务商没有处理请求，请先核对服务端记录。单次测试不能替代完整交付验收。
+
+在本机明确核对服务地址后，可用 `swarmctl studio list-models controller https://example.com/v1` 或把 `controller` 换成 `worker`。请用实际服务地址替换示例。命令只使用所选通道对应环境变量中的模型服务 API Key，一次 GET 请求访问该地址的 `/models`，不跟随跳转、不带项目内容、不创建实例、不生成回复。命令不读取 CLI 登录状态，不接受命令行密钥。不要把密钥放进地址。
+
+`status: ok` 时 `models` 为可选上游 ID，不带 Runtime 的本地前缀。列表去重排序，最多 2048 项。`filtered: true` 表示有条目被过滤或达到上限。Studio 在写入配置时给 ID 加上本地服务前缀，例如通用网关返回 `vendor/code`，保存为 `api/vendor/code`，实际发送 `vendor/code`。目录不支持或未列出时仍可手填；查询成功不代表模型支持对应的生成接口。已有实例的 `studio catalog` 仍只核对原有绑定，不列出其他模型。
 
 ## 预检诊断与冷启动复验
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `classifier`、`controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/1`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+`swarmctl agent-status` 可在创建项目之前单独运行。它在根目录使用精简环境调用 `codex login status` 和 `jcode auth status --json`，每条命令限时 4 秒。只报告 `codex` 登录状态和 `jcode_deepseek` 配置状态；其他提供商已配置不代表 DeepSeek 已配置。缺少工具返回 `missing`，无法识别、超时或输出超限返回 `unknown`。命令成功退出仅表示返回了报告。
 
-两条命令都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
+Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_available` 为真时，报告为 `configured`。仅在终端设置 `DEEPSEEK_API_KEY` 时，精简环境可能报告 `not_configured`。此检查不向子进程转交服务密钥，也不能判断 Swarm 实例的模型请求是否会成功。
+
+结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
+
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/3`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+
+`route-check` 和 `doctor`都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
+
+本机 Swarm Studio 还能在项目、实例启动标识、程序、授权和策略均核对后，由用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID`。运行中的 Studio 服务使用其原环境向每个唯一地址的 `/models` 发起认证 GET。未授权或只读请求不执行目录核验；该操作不进入任务引擎、不发送任务内容，不发出推理请求。输出仅含两个角色、模型名和目录状态，不含 URL、密钥、模型目录原文或响应正文。相同地址与凭据合并为一次请求，不同凭据分开。目录不支持、模型未列出、认证失败、无权限、429、重定向、超时与未知响应分别标记。它只能检查目录，不能确认推理能力、费用或额度。
+
+### 单独测试一次生成
+
+仅限 `studio setup` 创建的、已配置双通道和控制权限的本机实例。保持原服务运行，在同一 `SWARM_HOME` 下使用该实例的 `instance`、`binding` 和当前 `boot_id`。先核对 `swarmctl studio providers INSTANCE BINDING` 的地址和模型，再按需选择一条命令。每次显式确认最多向选中的通道发出一个可能计费的请求。
+
+```sh
+swarmctl studio test-controller INSTANCE BINDING BOOT_ID --confirm
+swarmctl studio test-worker INSTANCE BINDING BOOT_ID --confirm
+```
+
+总控走 Responses，并行执行走 Chat Completions。复用原生模型与判档策略，只发固定文本 `Reply with exactly OK.`，非流式，最多 64 个输出 token。无项目、对话或工具内容，不写 Run，不自动重试，不跟随重定向。目录结果不影响能否单独测试。
+
+`generated` 仅表示返回的模型 ID 与请求一致，且接口按预期完成并返回 `OK`。`model_mismatch` 表示返回的 ID 不一致（包括可能的版本别名），`rejected` 表示请求参数被拒绝，目录检查和单次生成的 HTTP 429 使用任务执行时相同的错误分类：`quota_exhausted` 表示额度耗尽，`rate_limited` 表示请求限流，`limit_unspecified` 表示未说明原因或证据冲突。仅根据结构化错误码判断，不从正文猜测原因，不回传原文，不自动重试。`unknown`、超时或未取得回执时，请求可能已被处理；先核对服务端记录。生成测试不证明工具调用、实际推理档位、剩余额度或完整交付。
 
 ## 每轮推理强度
 
-分类器只接收当前任务描述，不接收生成请求里的完整对话、仓库快照或工具输出。规划、评审、每个 Worker 任务和侧问独立分类；同一轮的工具续调复用首个决定。`choices[0].message.content` 必须是单个数字字符串。分类失败、超时或格式不符时，本轮不发生成请求。不会切换模型重试。
+运行时使用 [swarm/task-v1](internal-routing.md) 按任务范围、依赖、验收要求、修订和文本规模判档。任务内容不发送给额外分类服务，同轮工具续调沿用该决定。服务必须支持相应通道的出口档位；不支持时不切换模型。
 
-| 分类结果 | 建议档位 | Controller 出口 | Worker 出口 |
-| --- | --- | --- | --- |
-| `1` | low | low | low |
-| `2` | medium | medium | high |
-| `3` | high | high | high |
-| `4` | xhigh | xhigh | max |
+| 目标档位 | Controller 出口 | Worker 出口 |
+| --- | --- | --- |
+| low | low | low |
+| medium | medium | high |
+| high | high | high |
+| xhigh | xhigh | max |
 
 ## 观测边界
 
-`swarmctl evidence RUN_ID` 的 `requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、分类建议和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。首轮预留分类和生成两次请求，工具续调每次预留一次。预留数不等于实际生成次数。
+`swarmctl evidence RUN_ID` 中 `effort_reason` 是规则命中原因。`requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、内建目标和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。每次本机生成请求预留一次，判档不发请求。
+
+### 服务报告的生效档位
+
+`Swarm-Effective-Effort` 是供模型服务选择实现的 HTTP **响应头**，并非 OpenAI 或 DeepSeek 标准字段。它只表示所连服务的声明，不能独立证明供应商身份或内部执行。普通服务无需修改配置，不需要额外密钥。Runtime 不把响应正文的 `reasoning.effort`、`reasoning_effort`、用量或模型名当作生效证据。
+
+仅当 HTTP 200、生成完成、响应 ID 非空、响应模型与发送模型匹配且响应头唯一时，才记录以下小写值之一：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`、`persistent`。缺失、重复、逗号列表、其他值或失败时，Runtime 写入 `unknown`。JSON 与 SSE 使用同一规则。流式生成必须收到成功结束事件，后续错误会使报告失效。
+
+`swarm/4` 的 `effective_effort` 字段始终必填。工具续调沿用同一目标与发送档位，服务声明逐请求记录，可以不同。缺字段或矛盾的回执不能作为交付证据，不做旧格式转换。
 
 ## 正式模型验收前的故障检查
 
-从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，覆盖两条路径各四档正常分类及 503、空值、越界、非法文本共 16 例。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。
+从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，覆盖总控三档、Worker 四档和两条路径各三类 429，共 13 例。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。
 
 ```sh
 make build
@@ -60,12 +117,54 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --repair
 python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 ```
 
-正常链路核对 1 个 Run、2 个 Worker、1 次集成、4 轮分类、6 次生成、检查回执、交付哈希和原检出干净。返工专项注入一次评审拒绝，核对只复用输入未变的任务并重新验证。故障专项覆盖分类超时、三个阶段的分类失败、分类连接中断及两条生成路径不可用。
+正常链路核对 1 个 Run、2 个 Worker、1 次集成、4 轮内建判档、6 次生成、检查回执、交付哈希和原检出干净。返工专项注入一次评审拒绝，核对只复用输入未变的任务并重新验证。故障专项覆盖总控、Worker、评审服务失败，模型错配及连接中断。
 
 ## 总控额度与限流对照
 
-执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`。两次模拟 429 都应只尝试一次。`swarmctl inspect RUN_ID` 中 `model_failure=quota_exhausted` 表示额度耗尽，`rate_limited` 表示限流；原因不确定时记录 `limit_unspecified`。`classification_failed` 表示该轮未生成，先核对分类服务。`responses_required` 表示需核对总控账户的 Responses 工具调用能力。
+执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`。两次模拟 429 都应只尝试一次。`swarmctl inspect RUN_ID` 中 `model_failure=quota_exhausted` 表示额度耗尽，`rate_limited` 表示限流；原因不确定时记录 `limit_unspecified`。`responses_required` 表示需核对总控账户的 Responses 工具调用能力。
+
+## 真实模型验收前的离线预检
+
+从 Runtime 源码根目录运行，默认检查 `bin/swarmctl`，也可用 `--bin` 指定自己已核验的程序。普通用户试用离线 Demo 无需配置供应商。
+
+```sh
+make build
+python3 -B integrations/live.py --preflight
+python3 -B integrations/live.py --preflight --entry studio --studio-dir /path/to/swarm-studio
+```
+
+已有 Studio 配置时，在「确认项目与权限」选择「导出连接配置…」，将文件存入项目外的空文件夹。用绝对路径指定导出的文件，不必再复制到默认位置：
+
+```sh
+python3 -B integrations/live.py --preflight --providers "/absolute/path/to/providers.json"
+```
+
+`provider_source` 为 `explicit` 时只使用指定文件，文件缺失、指向软链或内容无效都不会回退。未提供 `--providers` 时为 `default`，读取 `~/.config/swarm/providers.json`。两种来源都不读取 Studio 钥匙串，密钥来自本次进程环境。`--entry studio` 指的是从 Studio 测试入口提交任务，与文件来源相互独立。
+
+预检不提交 Goal、不启动 Git、Codex、Jcode 或工作台，也不访问模型服务。仅在临时目录中初始化独立配置，以占位值运行 Runtime 的 `route-check`，退出后清理。不会使用或改写已有实例。报告不输出地址、模型名和密钥；用 `policy_fingerprint` 对照两次预检的路由配置，换密钥不会改变该值。
+
+| 结果 | 如何处理 |
+| --- | --- |
+| `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
+| `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
+| `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
+| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/4`、`native/3`、`swarm/task-v1`，重新构建后复查。 |
+| `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。空白、换行和非可打印 ASCII 字符会被拒绝。 |
+| `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |
+
+`ready=true`、退出码 0 仅表示本机输入齐备，不验证认证、网络、可用额度或模型能力。检查失败返回 1；参数错误返回 2。`--preflight` 不接受 `--output`，也不会自动进入真实执行。
 
 ## 显式使用真实上游的隔离测试
 
-仅在有授权且具备可用模型环境时运行。将三端点对象保存到各主机自己的 `~/.config/swarm/providers.json`，由当前用户持有，组和其他用户不可写，密钥仍来自本机进程环境。使用全新的输出目录：`python3 -B integrations/live.py --execute --output /new/evidence`。脚本先做本机模拟检查，再使用独立 Demo。分别保留模型实测、各工作台和[远端专项](stability-gate.md)的回执，不把模拟结果算成实测。
+确认有权使用两个服务后，才可运行 `python3 -B integrations/live.py --execute --output /new/evidence`。输出目录必须未使用。命令会重新预检，先运行本机模拟检查，再在临时 Git Demo 上执行一次可能消耗额度的任务。执行前核对本次预检与实际程序、路由指纹，发生变化则停止。预检报告中的 `runs`、`model_requests` 仅指预检阶段；实际结果查看 `evidence.json` 和退出码。
+
+使用显式文件时，执行必须带上已核对的预检 `policy_fingerprint`。默认文件也可以用同一参数固定路由。指纹绑定地址、模型和策略，不绑定凭据、权限或请求上限。
+
+```sh
+python3 -B integrations/live.py --execute --providers "/absolute/path/to/providers.json" \
+  --expect-policy "<policy_fingerprint>" --output /new/evidence
+```
+
+`evidence.json` 的 `models: configured` 表示执行使用了所选连接。`model_origin: unverified` 表示脚本不能判定端点背后是真实推理还是模拟响应。`verified_routes` 核对调用记录与策略，`verified` 核对交付结果，两者都不能证明模型来源。真实模型验收还需独立核对服务端调用记录；回环模拟单列。
+
+任务只允许修改 `intervals.py`、`serialize.py`，保护 `verify.py`。默认 CLI、T3、Orca 和 Studio 最多 16 次生成请求；Studio 加 `--question` 最多 20 次，`--entry repair` 专项最多 28 次。单个 Run 最长 210 秒，不含构建和预检。Orca 使用模拟聊天身份。每个入口独立验收，[远端专项](stability-gate.md)另行执行。

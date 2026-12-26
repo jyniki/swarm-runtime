@@ -15,7 +15,7 @@ type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(status int, body io.Reader, group string) string {
+func rejectedFailure(status int, body io.Reader, group, expected string) string {
 	var rejected struct {
 		Error *struct {
 			gatewayError
@@ -30,7 +30,7 @@ func rejectedFailure(status int, body io.Reader, group string) string {
 		}
 		if status == http.StatusBadRequest && group == routing.ControllerGroup && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
 			var message string
-			model := strings.TrimPrefix(routing.ControllerModel, "openai/")
+			model := modelID(expected)
 			if json.Unmarshal(rejected.Error.Message, &message) == nil && message == "OpenAI: "+model+" requires Responses for tool calls; this account only supports Chat Completions" {
 				return "responses_required"
 			}
@@ -190,15 +190,32 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 	}
 }
 
+func (r *Route) observeEffort(header http.Header) {
+	r.Effective = "unknown"
+	if strings.TrimSpace(r.Response) == "" {
+		return
+	}
+	if values := header.Values("Swarm-Effective-Effort"); len(values) == 1 {
+		r.Effective = values[0]
+		if !r.validEffectiveEffort() {
+			r.Effective = "unknown"
+		}
+	}
+}
+
 func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model string, publish func()) {
 	const limit = 16 << 20
 	observer := responseObserver{Route: row}
+	observe := func(data []byte, name string, stream bool) {
+		observer.observeResponse(data, model, name, stream)
+		row.observeEffort(res.Header)
+	}
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		if err != nil || len(data) > limit {
 			return
 		}
-		observer.observeResponse(data, model, "", false)
+		observe(data, "", false)
 		publish()
 		if row.Failure == "" {
 			w.Write(data)
@@ -228,7 +245,7 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 		}
 		if len(event) > 0 {
 			before := *row
-			observer.observeResponse(bytes.TrimSpace(event), model, name, true)
+			observe(bytes.TrimSpace(event), name, true)
 			event = event[:0]
 			if before != *row {
 				publish()

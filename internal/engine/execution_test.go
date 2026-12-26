@@ -98,9 +98,6 @@ func TestRelayDelayedEOF(t *testing.T) {
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if answerClassifier(t, w, q, "1") {
-			return
-		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()

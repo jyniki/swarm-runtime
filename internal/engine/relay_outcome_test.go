@@ -32,7 +32,7 @@ func TestRelayConcurrentAdmission(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if sent.Load() != 1 || countRequests(id) != 2 || len(proxy.snapshot()) != 1 {
+	if sent.Load() != 1 || countRequests(id) != 1 || len(proxy.snapshot()) != 1 {
 		t.Fatal("overlapping generations admitted for one turn")
 	}
 }
@@ -125,25 +125,22 @@ func TestRelayOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				if answerClassifier(t, w, q, "2") {
-					return
-				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprint(w, tc.body)
 			}))
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
+			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			a := &Attempt{ID: uid(), Task: "test", Kind: tc.kind, Node: "local", Status: "failed", Error: "jcode: exit status 1"}
 			r.Attempts = []*Attempt{a}
 			proxy, err := serveRelay(t.Context(), c, r, a)
 			must(t, err)
 			defer proxy.close()
-			path, group, model := "/responses", c.ControllerGroup, routing.ControllerModel
+			path, group, model := "/responses", c.ControllerGroup, testControllerModel
 			if tc.kind == "worker" {
-				path, group, model = "/chat/completions", c.WorkerGroup, routing.WorkerModel
+				path, group, model = "/chat/completions", c.WorkerGroup, testWorkerModel
 			}
 			req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+path, strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":true,"reasoning_effort":"low"}`, group)))
 			must(t, err)
@@ -171,7 +168,7 @@ func TestRelayOutcome(t *testing.T) {
 				retry, err := http.DefaultClient.Do(next)
 				must(t, err)
 				defer retry.Body.Close()
-				if retry.StatusCode != http.StatusConflict || len(proxy.snapshot()) != 1 || countRequests(r.ID) != 2 {
+				if retry.StatusCode != http.StatusConflict || len(proxy.snapshot()) != 1 || countRequests(r.ID) != 1 {
 					t.Error("failed turn allowed another generation")
 				}
 			}
@@ -179,48 +176,7 @@ func TestRelayOutcome(t *testing.T) {
 	}
 }
 
-func TestClassifierFailureStopsGenerationResultAndContinuation(t *testing.T) {
-	t.Setenv("SWARM_HOME", t.TempDir())
-	for _, value := range []string{"FAILED", "timeout", "fallback", "2 3", "5", ""} {
-		t.Run(value, func(t *testing.T) {
-			var calls atomic.Int32
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				calls.Add(1)
-				if !answerClassifier(t, w, q, value) {
-					t.Error("generation after invalid classification")
-					w.WriteHeader(500)
-				}
-			}))
-			defer up.Close()
-			c := defaults()
-			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
-			must(t, os.MkdirAll(runDir(r.ID), 0700))
-			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
-			must(t, err)
-			defer proxy.close()
-			for _, status := range []int{http.StatusBadGateway, http.StatusConflict} {
-				req, err := http.NewRequestWithContext(t.Context(), "POST", proxy.addr+"/chat/completions", strings.NewReader(`{"model":"group/swarm-worker","reasoning_effort":"low"}`))
-				must(t, err)
-				req.Header.Set("Authorization", "Bearer "+proxy.token)
-				res, err := http.DefaultClient.Do(req)
-				must(t, err)
-				data, err := io.ReadAll(res.Body)
-				res.Body.Close()
-				must(t, err)
-				if res.StatusCode != status || strings.Contains(string(data), "PRIVATE") {
-					t.Fatalf("expected blocked response %d, got %d", status, res.StatusCode)
-				}
-			}
-			rows := proxy.snapshot()
-			if len(rows) != 1 || rows[0].Failure != "classification failed" || calls.Load() != 1 || countRequests(r.ID) != 2 {
-				t.Fatal("classifier failure allowed a continuation or lost evidence")
-			}
-		})
-	}
-}
-
-func TestGenerationRejectionsAfterClassification(t *testing.T) {
+func TestGenerationRejectionsAfterLocalAssessment(t *testing.T) {
 	t.Setenv("SWARM_HOME", t.TempDir())
 	for _, tc := range []struct {
 		status, expected int
@@ -233,16 +189,13 @@ func TestGenerationRejectionsAfterClassification(t *testing.T) {
 	} {
 		t.Run(tc.failure, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-				if answerClassifier(t, w, q, "2") {
-					return
-				}
 				w.WriteHeader(tc.status)
 				fmt.Fprintf(w, `{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
 			}))
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{ID: uid(), Request: Request{Goal: "local demo"}}
+			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
 			must(t, err)
@@ -259,7 +212,7 @@ func TestGenerationRejectionsAfterClassification(t *testing.T) {
 				t.Errorf("wrong rejection: %d %s", res.StatusCode, data)
 			}
 			rows := proxy.snapshot()
-			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 2 {
+			if len(rows) != 1 || rows[0].Status != tc.status || rows[0].Failure != tc.failure || countRequests(r.ID) != 1 {
 				t.Fatalf("wrong failure or reservation: %+v", rows)
 			}
 		})
@@ -277,10 +230,63 @@ func TestGatewayJSON(t *testing.T) {
 	} {
 		row := Route{Kind: "worker", Failure: "response_truncated"}
 		w := httptest.NewRecorder()
-		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, routing.WorkerModel, func() {})
+		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, testWorkerModel, func() {})
 		if row.Failure != tc.failure || (w.Body.Len() == 0) != (tc.failure != "") {
 			t.Errorf("unexpected JSON outcome %+v", row)
 		}
+	}
+}
+
+func TestEffectiveEffortRequiresCompleteMatchingReceipt(t *testing.T) {
+	const worker = `{"id":"w","model":"deepseek-flash","reasoning_effort":"high","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`
+	const controller = `{"id":"c","model":"gpt-6.3-astra","reasoning":{"effort":"high"},"status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}]}`
+	completed := `data: {"type":"response.completed","response":` + controller + "}\n\n"
+	delta := `data: {"id":"w","model":"deepseek-flash","choices":[{"delta":{"content":"ok"}}]}` + "\n\n"
+	finish := `data: {"id":"w","choices":[{"finish_reason":"stop"}]}` + "\n\n"
+	for _, tc := range []struct {
+		name, body string
+		values     []string
+		want       string
+	}{
+		{"controller", controller, []string{"medium"}, "medium"},
+		{"worker", worker, []string{"low"}, "low"},
+		{"stream controller", completed, []string{"low"}, "low"},
+		{"stream worker", delta + finish, []string{"max"}, "max"},
+		{"request echo", controller, nil, "unknown"},
+		{"worker echo", worker, nil, "unknown"},
+		{"ambiguous", worker, []string{"low", "high"}, "unknown"},
+		{"duplicate", worker, []string{"low", "low"}, "unknown"},
+		{"list", worker, []string{"low, high"}, "unknown"},
+		{"private", worker, []string{"PRIVATE"}, "unknown"},
+		{"wrong model", strings.Replace(worker, "deepseek-flash", "other", 1), []string{"low"}, "unknown"},
+		{"no model", strings.Replace(worker, "deepseek-flash", "", 1), []string{"low"}, "unknown"},
+		{"no ID", strings.Replace(worker, `"id":"w"`, `"id":""`, 1), []string{"low"}, "unknown"},
+		{"incomplete", delta, []string{"high"}, "unknown"},
+		{"late error", delta + finish + "data: {\"type\":\"error\"}\n\n", []string{"high"}, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := Route{Status: 200, Kind: "worker", Failure: "response_truncated", Sent: "high", Effective: "unknown", Routed: testWorkerModel}
+			if strings.Contains(tc.body, "gpt-6.3-astra") {
+				row.Kind, row.Routed = "controller", testControllerModel
+			}
+			header := make(http.Header)
+			if strings.HasPrefix(tc.body, "data:") {
+				header.Set("Content-Type", "text/event-stream")
+			}
+			for _, v := range tc.values {
+				header.Add("Swarm-Effective-Effort", v)
+			}
+			last := row
+			relayResponse(httptest.NewRecorder(), &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(tc.body))}, &row, row.Routed, func() {
+				if row.Failure != "" && row.Effective != "unknown" {
+					t.Fatal("premature effort publication")
+				}
+				last = row
+			})
+			if row.Effective != tc.want || last.Effective != tc.want || row.Sent != "high" {
+				t.Fatalf("receipt: %+v, published %q", row, last.Effective)
+			}
+		})
 	}
 }
 
@@ -293,7 +299,7 @@ func TestGatewayLimitEvidence(t *testing.T) {
 		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
 		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
 	} {
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), routing.ControllerGroup, testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
 		}
 	}
@@ -317,21 +323,21 @@ func TestControllerRequiresResponses(t *testing.T) {
 		{429, routing.ControllerGroup, raw, "limit_unspecified"},
 	} {
 		res := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
-		if got := rejectedFailure(res.StatusCode, res.Body, tc.group); got != tc.want {
+		if got := rejectedFailure(res.StatusCode, res.Body, tc.group, testControllerModel); got != tc.want {
 			t.Errorf("%s %d: want %s, got %s", tc.group, tc.status, tc.want, got)
 		}
 	}
 }
 
 func TestGatewayRejection(t *testing.T) {
-	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup); got != "gateway rejected" {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), routing.ControllerGroup, testControllerModel); got != "gateway rejected" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct{ code, failure string }{
 		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), routing.ControllerGroup, testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

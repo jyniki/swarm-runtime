@@ -2,6 +2,7 @@
 """Orca stdio bridge for an isolated Swarm pilot."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import socket
@@ -28,9 +29,9 @@ repo = root/'demo'
 env = dict(HOME=str(root), SWARM_HOME=str(state), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
            GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', NO_PROXY='127.0.0.1')
 
-def cli(*args, data=None):
+def cli(*args, data=None, timeout=35):
     return subprocess.run([ctl,*args], env=env, cwd=repo, input=data, capture_output=True,
-                          text=True, timeout=35, check=True).stdout
+                          text=True, timeout=timeout, check=True).stdout
 
 def current_chat():
     # Keep Orca's own context only in its CLI. Never forward chat text or
@@ -81,7 +82,16 @@ def shared_addr():
             raise ValueError('invalid shared port')
         return '127.0.0.1:'+port
 
+def check_installation():
+    manifest = json.loads((root/'runtime-manifest.json').read_bytes())
+    if manifest != dict(version='4.0.0-alpha.3', protocol='swarm/4', policy='native/3',
+                        controller_group='group/swarm-controller', worker_group='group/swarm-worker',
+                        swarmctl_sha256=hashlib.sha256(Path(ctl).read_bytes()).hexdigest()):
+        raise ValueError('Demo installation mismatch')
+
+
 def handle(text):
+    check_installation()
     env.pop('SWARM_DEMO_HOST_CHAT', None)
     req = json.loads(text)
     if req.get('method')!='tools/call':
@@ -97,7 +107,7 @@ def handle(text):
         shared=shared_addr()
         if shared:
             env['SWARM_ADDR']=shared
-            if not json.loads(cli('health'))['running']:
+            if not json.loads(cli('health', timeout=3))['running']:
                 raise RuntimeError('coordinator not ready')
             # The caller does not own a shared coordinator. Do not wait for the
             # work or create a second runtime if it is unavailable.
@@ -110,7 +120,7 @@ def handle(text):
             for _ in range(60):
                 if daemon.poll() is not None:raise RuntimeError('demo startup')
                 try:
-                    if json.loads(cli('health'))['running']:break
+                    if json.loads(cli('health', timeout=3))['running']:break
                 except subprocess.CalledProcessError:pass
                 time.sleep(.08)
             else:raise RuntimeError('demo health')

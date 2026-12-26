@@ -1,6 +1,6 @@
 # 产品化路线与放行门槛
 
-Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 `swarm/4`；Studio 只连接当前协议、当前实例和明确授权。Studio 版本由独立仓库的 `Packaging/Info.plist` 定义，配对时按成品核对 `pair.json`。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
+Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.3`，只接受 `swarm/4`；Studio 只连接当前协议、当前实例和明确授权。Studio 版本由独立仓库的 `Packaging/Info.plist` 定义，配对时按成品核对 `pair.json`。旧协议、旧状态库和旧配置不迁移、不覆盖、不隐式降级。
 
 ## 当前状态
 
@@ -11,7 +11,7 @@ Runtime 和 Studio 独立发版。Runtime 当前是 `4.0.0-alpha.1`，只接受 
 - Runtime Engine、生命周期、存储、执行分派、工作区和 LayerFS 已拆分。
 - Goal、自主执行、回执、事件、侧问、跨修订审查和 Git Worktree 交付已接入。
 - CLI、HTTP/SSE、ACP、MCP 和 Multica Profile 共享同一 Runtime 状态。
-- 原生路由 固定双组路由，Jev 只判断当前轮次的推理强度；请求、出口和实际生效信息分开记录。
+- 原生路由绑定两个组，内建策略只判断当前轮次的推理强度；请求、出口和实际生效信息分开记录。
 - 失败、响应中断、回执未知和评审拒绝进入有限返工或核销流程，不自动静默重发。
 - 本机、`rt_dev` Linux 原生、混合 CLI、断线恢复、Studio 托管服务、T3、Multica 和 Orca MCP 隔离 Demo 已有独立验收记录。
 - 旧版原型和历史验收已移到 `docs/archive/`，不再作为当前产品入口。

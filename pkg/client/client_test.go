@@ -14,7 +14,7 @@ import (
 )
 
 func TestAdminFence(t *testing.T) {
-	for _, mode := range []string{"policy", "protocol", "missing", "drift", "instance", "capability", "redirect", "conflict", "lost"} {
+	for _, mode := range []string{"old-runtime", "no-runtime", "future-runtime", "legacy", "policy", "protocol", "missing", "drift", "instance", "capability", "redirect", "conflict", "lost"} {
 		t.Run(mode, func(t *testing.T) {
 			var writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,8 +24,17 @@ func TestAdminFence(t *testing.T) {
 				if r.URL.Path == "/v1/health" {
 					version, id, capability := "swarm/4", r.Header.Get("X-Swarm-Instance"), "admin"
 					bindings := `{"commander":"codex","worker":"jcode","provider":"native"}`
-					policy := `{"controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"openai/gpt-6.3-astra","worker_model":"deepseek/deepseek-flash","classifier":"jevgo/jev-latest","stays":"turn","effort":"auto","routing":"order"}`
+					policy := `{"policy_version":"native/3","controller_group":"group/swarm-controller","worker_group":"group/swarm-worker","controller_model":"demo/plan","worker_model":"demo/task","classifier":"swarm/task-v1","stays":"turn","effort":"auto","routing":"order"}`
+					release := fmt.Sprintf(`"version":%q,`, protocol.RuntimeVersion)
 					switch mode {
+					case "old-runtime":
+						release = `"version":"4.0.0-alpha.2",`
+					case "future-runtime":
+						release = `"version":"4.0.0-alpha.4",`
+					case "no-runtime":
+						release = ""
+					case "legacy":
+						policy = strings.Replace(policy, `"policy_version":"native/3",`, "", 1)
 					case "policy":
 						policy = strings.Replace(policy, "auto", "high", 1)
 					case "missing":
@@ -42,7 +51,7 @@ func TestAdminFence(t *testing.T) {
 						http.Redirect(w, r, "/outside", http.StatusFound)
 						return
 					}
-					fmt.Fprintf(w, `{"protocol":%q,"instance":%q,"capabilities":[%q],"adapters":%s,"routing_policy":%s}`, version, id, capability, bindings, policy)
+					fmt.Fprintf(w, `{%s"protocol":%q,"instance":%q,"capabilities":[%q],"adapters":%s,"routing_policy":%s}`, release, version, id, capability, bindings, policy)
 					return
 				}
 				writes.Add(1)

@@ -22,7 +22,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
-const Version = "4.0.0-alpha.1"
+const Version = protocol.RuntimeVersion
 const Protocol = protocol.Version
 const MaxPayload = protocol.MaxPayload
 
@@ -147,8 +147,8 @@ func config() (Config, error) {
 		return c, e
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) {
-		return c, errors.New("providers must specify controller, worker and classifier")
+	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) || (c.Providers != (adapter.Endpoints{}) && !c.Providers.ModelsConfigured()) {
+		return c, errors.New("providers must specify two URLs and two provider/model names")
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
 		return c, errors.New("configuration requires swarm/4 format and instance; use an empty directory")
@@ -245,6 +245,7 @@ type Request struct {
 type Command = protocol.Command
 
 type Route struct {
+	Reason            string  `json:"effort_reason"`
 	Kind              string  `json:"kind"`
 	Turn              int     `json:"turn"`
 	Effective         string  `json:"effective_effort"`
@@ -300,6 +301,7 @@ type Attempt struct {
 	Result       Result            `json:"result"`
 }
 type Run struct {
+	WorkerModel     string            `json:"worker_model,omitempty"`
 	Goal            *GoalState        `json:"goal,omitempty"`
 	ModelPolicy     string            `json:"model_policy,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`

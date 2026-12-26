@@ -4,12 +4,23 @@
 
 ## Unreleased
 
-- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/1` 和三个独立的 Controller、Worker、Classifier 端点。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
-- **固定职责**：Codex 负责 `group/swarm-controller`，Jcode 负责 `group/swarm-worker`；分类器只决定当前任务的推理强度。请求模型、分类建议、实际模型、有效档位和费用分别记录，未知值不推断。
-- **Fail-closed 路由**：分类超时、空值、非法响应、服务失败或端点检查失败时，不发送生成请求，也不跨模型重试。
+- **并行证据**：正常网关对照要求 `worker_overlap_ns` 为正整数，按 UTC 纳秒核对两个 Worker 的执行窗口，并核对各自写入的文件。旧对照记录不能用作当前验收。
+- **生成等待时间**：创建前与托管实例的单次生成检查上限调整为 12 秒，目录仍为 7 秒。超时不自动重发。
+- **单端验证**：`studio test-model` 在创建实例前按指定通道、地址和模型发送一次固定请求，必须显式确认。不会创建 Run，也不要求另一端配置。
+- **仅同版恢复**：安装记录绑定当前 Runtime 发行版本。旧版或无发行版本的记录只返回诊断；请在新的空目录创建实例。
+
+- **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
+- **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
+- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/4:native/3:4.0.0-alpha.3` 安装头。只支持全新安装和同版恢复，不转换旧状态。
+- **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
+- **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
+- **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。
+- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/3` 和 Controller、Worker 两个显式服务地址及对应模型名（可共用同一网关）。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
+- **固定职责**：Codex 负责 `group/swarm-controller`，Jcode 负责 `group/swarm-worker`；分类器只决定当前任务的推理强度。请求模型、本地判档建议、实际模型、有效档位和费用分别记录，未知值不推断。
+- **Fail-closed 路由**：判档无效或端点检查失败时，不发送生成请求，也不跨模型重试。
 - **原生诊断**：`swarmctl route-check` 只检查端点和密钥配置，不发送模型请求；`swarmctl doctor` 额外检查本机工具、项目基线和公开路由证据。
-- **Provider 配置**：Studio 和 CLI 只接受项目外的三字段 JSON 文件或三个显式端点。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段；密钥只从 Runtime 进程环境读取。
-- **公共协议**：公开输出固定为 `swarm/4`，诊断中的 `route_checks` 顺序为 `classifier`、`controller`、`worker`。协议或 Provider 版本不匹配时只返回诊断，不读写业务项目、不派工。
+- **Provider 配置**：Studio 和 CLI 只接受项目外的四字段 JSON 文件或两个显式端点与对应模型名。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段；密钥只从 Runtime 进程环境读取。
+- **公共协议**：公开输出固定为 `swarm/4`，诊断中的 `route_checks` 顺序为 `controller`、`worker`。协议或 Provider 版本不匹配时只返回诊断，不读写业务项目、不派工。
 - **平台包安装**：macOS arm64 和 Linux amd64 归档附带安装器、校验清单和双语安装指南。安装、卸载及同版恢复都拒绝覆盖其他版本或软链目标。
 - **工作台边界**：Orca、T3、Multica 和 Swarm Studio 是平级入口，共享 Runtime 的状态、证据和交付判定，不各自维护调度器或路由配置。
 

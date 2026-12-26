@@ -106,7 +106,7 @@ func executeWorkerTurn(ctx context.Context, c Config, r *Run, t Task, a *Attempt
 	if e != nil {
 		return "", "", rows, e
 	}
-	if e = verifyRoutes(rows, routing.WorkerModel); e != nil {
+	if e = verifyRoutes(rows, c.Providers.WorkerModel); e != nil {
 		diag.Stage = "route"
 		return "", "", rows, e
 	}

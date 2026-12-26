@@ -146,7 +146,7 @@ def main():
             tasks.append(dict(id=step, goal='complete '+step, action=step, write=[step],
                               depends=['step'+str(i-1)] if i>1 else []))
         check = "from pathlib import Path; assert all(Path('step'+str(i)).read_text().strip()=='step'+str(i) for i in range(1,4))"
-        conf.update(providers=route_fixture.endpoints(stack.enter_context(route_fixture.Loopback(route_fixture.Provider, 2)).url),workspace='git', worktrees=str(root/'trees'), require_checks=True,
+        conf.update(providers=route_fixture.endpoints(stack.enter_context(route_fixture.Loopback(route_fixture.Provider)).url),workspace='git', worktrees=str(root/'trees'), require_checks=True,
                     checks={'verify':[sys.executable,'-I','-B','-c',check]}, max_inference_requests=8)
         setting.write_text(json.dumps(conf))
         p = start()

@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
@@ -84,11 +83,7 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	if blocked {
 		return -1, http.StatusConflict
 	}
-	requests := 1
-	if index == 0 {
-		requests++
-	}
-	if reserve(ctx, id, max, requests) != nil {
+	if reserve(ctx, id, max, 1) != nil {
 		return -1, http.StatusForbidden
 	}
 	p.mu.Lock()
@@ -157,18 +152,11 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	if err != nil {
 		return nil, err
 	}
-	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", routing.WorkerModel
+	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", c.Providers.WorkerModel
 	if one(a.Kind, "plan", "review", "selection", "handoff") {
-		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", routing.ControllerModel
+		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", c.Providers.ControllerModel
 	}
-	task := r.Request.Goal
-	if kind == "controller" && task != "" {
-		task = controllerOperation(a.Kind, c.MaxTasks) + "\nGoal: " + task
-	} else if kind == "worker" {
-		if goal := r.task(a.Task).Goal; goal != "" {
-			task = goal
-		}
-	}
+	assessment := assessAttempt(r, a, kind)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return nil, e
@@ -198,7 +186,7 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
+		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: assessment.Target, Reason: assessment.Reason, Served: "unknown", Routed: "unknown"}
 		index, status := p.admit(ctx, r.ID, c.MaxRequests, row)
 		if status == http.StatusConflict {
 			http.Error(w, "previous generation unresolved or failed", status)
@@ -215,17 +203,11 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			p.rows[index] = row
 			p.mu.Unlock()
 		}
-		previous := ""
-		if index > 0 {
-			p.mu.Lock()
-			previous = p.rows[index-1].Target
-			p.mu.Unlock()
-		}
 		sub, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(q.Context(), cancel)
 		defer stop()
 		defer cancel()
-		res, d, err := registry.provider.Generate(sub, adapter.ProviderRequest{Group: group, Payload: body, Task: task, PreviousTarget: previous, Session: a.ID, Accept: q.Header.Get("Accept")})
+		res, d, err := registry.provider.Generate(sub, adapter.ProviderRequest{Group: group, Payload: body, Target: assessment.Target, Reason: assessment.Reason, Session: a.ID, Accept: q.Header.Get("Accept")})
 		row.recordDecision(d, res, err)
 		if err != nil {
 			publish()

@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/jyniki/swarm-runtime/internal/lifecycle"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
@@ -31,8 +30,6 @@ func (a *Attempt) modelFailure() string {
 	case "", "responses_required", "quota_exhausted", "rate_limited", "limit_unspecified",
 		"response_truncated", "response_invalid", "response_incomplete", "response_failed", "response_empty":
 		return failure
-	case "classification failed":
-		return "classification_failed"
 	case "gateway rejected":
 		return "gateway_rejected"
 	case "gateway unavailable":
@@ -278,7 +275,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Method == "GET" && q.URL.Path == "/v1/health" {
-			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "routing_policy": adapter.CurrentPolicy(), "adapters": en.c.bindings(), "coordinator": en.coordinator})
+			reply(w, 200, object{"protocol": Protocol, "version": Version, "instance": en.c.Instance, "client": principal.Client, "capabilities": principal.caps(), "demo": en.c.StudioDemo, "routing_policy": en.c.Providers.Policy(), "adapters": en.c.bindings(), "coordinator": en.coordinator})
 			return
 		}
 		if q.Method == "POST" && principal.Client != "studio" && q.URL.Path != "/v1/runs" {

@@ -10,13 +10,24 @@
 python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" --output "$REPORT/gateway"
 ```
 
-先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮分类、六次生成及补丁。成功时 `control.json` 保留实际观察到的分类与出口。正常对照被阻塞时只保留 Run、网关、脱敏失败分类、Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
+下载的完整制品目录使用下面的命令。`CHECKSUMS` 来自可信构建记录，或从已按 GitHub 记录核验大小和 SHA-256 的 ZIP 中取得 `SHA256SUMS` 的 SHA-256。不能从待验目录自行生成。准备与发行构建相同的 Go 补丁版本、模块缓存及 [原生复验环境](release.md#复验同一批成品)。
 
-正常对照通过后，用同版网关执行 [16 例独立回放](model-chain.md#正式模型验收前的故障检查)。`replay.json` 记录两组的出口映射、503、空值、越界和无效文本的拦截结果。`summary.json` 的 `replay` 记录完成数、失败原因和文件摘要；失败时 `gateway.failed=["replay"]`，不再运行故障链或真实服务。回放仅在临时 Demo 中创建 Run。
+```sh
+python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDATE" \
+  --checksums-sha256 "$CHECKSUMS" --output "$REPORT/gateway"
+```
 
-接着执行[七项故障检查](model-chain.md#正式模型验收前的故障检查)，将每个独立 Run 的结果写入 `gateway.jsonl`。最后执行[额度耗尽和限流对照](model-chain.md#总控额度与限流对照)，写入 `limits.jsonl`。十个 Run 必须互不重复，使用同一版本的网关。`summary.json` 分别在 `gateway`、`limits` 下记录两组检查的完成数、失败项及文件摘要，`gateway.passed` 表示整个网关检查通过。`request_limit=0` 指无真实模型样本，合成上游仍会收到请求。异常时查看 `active` 指向的步骤，已写入的行保留。故障输出中的 `injected` 记录在 Worker 或评审阶段收到 503 的分类请求，重复条目是网关重试，不能据此推算派工次数。
+跨平台或原文件缺少执行权限时必须提供该摘要。提供后即使同平台也先完整复验，随后复制本机程序到临时目录，核对副本摘要后仅给副本执行权限。`summary.json` 的 `candidate.host` 是构建平台，`gateway_host` 是实际执行平台。支持 Apple Silicon 和 Linux x86-64。下载件复验仅适用于合成网关；真实序列仍需本机原生构建。
 
-两种 429 都必须在唯一一次规划请求后停止，且结构化回执与注入的错误相符。`limits.failed` 中的 `stop` 表示未证实只请求一次且停止，`cause` 表示已停止但无法准确区分原因，`identity` 表示原生路由版本或 Run 身份不匹配。原七项故障与这两项独立计数，任一失败都不能进入真实验收。
+先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮本地判档、六次生成及补丁。两个 Worker 须分别写入 `intervals.py` 和 `serialize.py`，各一次。成功时 `control.json` 保留实际观察到的判档、出口和 `worker_overlap_ns`。该值是两次 Worker 尝试中较早的结束时间减去较晚的开始时间，按 UTC 纳秒计算，必须为正整数。它只说明任务执行窗口有重叠，不代表供应商同时处理了两次推理。
+
+正常对照被阻塞时只保留 Run、网关、脱敏失败原因、Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
+
+正常对照通过后，用同版网关执行 [13 例独立回放](model-chain.md#正式模型验收前的故障检查)。`replay.json` 记录两组的出口映射、额度耗尽、限流及原因不明的 429。`summary.json` 的 `replay` 记录完成数、失败原因和文件摘要；失败时 `gateway.failed=["replay"]`，不再运行故障链或真实服务。回放仅在临时 Demo 中创建 Run。
+
+接着执行[五项故障检查](model-chain.md#正式模型验收前的故障检查)，将每个独立 Run 的结果写入 `gateway.jsonl`。最后执行[额度耗尽和限流对照](model-chain.md#总控额度与限流对照)，写入 `limits.jsonl`。八个 Run 必须互不重复，使用同一版本的网关。`summary.json` 分别在 `gateway`、`limits` 下记录两组检查的完成数、失败项及文件摘要，`gateway.passed` 表示整个网关检查通过。`request_limit=0` 指无真实模型样本，合成上游仍会收到请求。异常时查看 `active` 指向的步骤，已写入的行保留。核对每条失败回执与实际生成计数，不从故障注入次数推断派工次数。
+
+两种 429 都必须在唯一一次规划请求后停止，且结构化回执与注入的错误相符。`limits.failed` 中的 `stop` 表示未证实只请求一次且停止，`cause` 表示已停止但无法准确区分原因，`identity` 表示原生路由版本或 Run 身份不匹配。原五项故障与这两项独立计数，任一失败都不能进入真实验收。
 
 只有进程退出 0 且 `passed=true` 才算本机工具与合成上游通过。配置预检不能证明这一点；此检查也不能证明生产模型服务或远端服务的实际行为。
 
@@ -24,7 +35,7 @@ python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDA
 
 ## 单次远端验收
 
-真实模型测试统一从 `stability_gate.py` 启动。只有在隔离节点已经安装同版 Runtime，且有真实模型调用授权时，才从以下命令中选择一条。每条命令都要指定本机干净提交的发布检查目录 `CANDIDATE` 和全新输出目录。首次 SSH 前会自动重新执行正常对照、16 例分类回放、七项故障检查及两项 429 对照。不读取上次的通过结论。
+真实模型测试统一从 `stability_gate.py` 启动。只有在隔离节点已经安装同版 Runtime，且有真实模型调用授权时，才从以下命令中选择一条。每条命令都要指定本机干净提交的发布检查目录 `CANDIDATE` 和全新输出目录。首次 SSH 前会自动重新执行正常对照、13 例路由回放、五项故障检查及两项 429 对照。不读取上次的通过结论。
 
 ```sh
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series hybrid-once --output "$REPORT/cli"

@@ -54,6 +54,21 @@ def check(exe):
         assert evidence['configured_checks_passed'] and not evidence['calls']
         for value in (admin, client, error, receipt, page, evidence):
             validator.validate(value)
+        for record in (admin, client):
+            for other in ('4.0.0-alpha.2', '4.0.0-alpha.4'):
+                reject('wrong runtime version', dict(record, version=other))
+        offline = client['routing_policy']
+        assert offline['classifier'] == 'swarm/task-v1' and offline['policy_version'] == 'native/3'
+        assert all(offline[key] == 'unknown' for key in ('controller_model', 'worker_model'))
+        configured = dict(offline, controller_model='acme/org/reason:3', worker_model='acme/worker_2')
+        validator.validate(dict(client, routing_policy=configured))
+        validator.validate(dict(client, routing_policy=dict(configured, worker_model='a/' + 'b'*126)))
+        reject('missing policy version', dict(client, routing_policy={k:v for k,v in configured.items() if k != 'policy_version'}))
+        for key, bad in [('policy_version', 'native/2'), ('effort', 'high'), ('controller_model', 'unknown'),
+                         ('classifier', 'vendor/rank'), ('classifier', 'unknown'), ('worker_model', 'a/' + 'b'*127),
+                         ('worker_model', 'GrOUp/a'), ('worker_model', 'provider/unknown'), ('worker_model', 'vendor/.agent'),
+                         ('worker_model', 'vendor//model'), ('worker_model', 'vendor/model\n'), ('worker_model', '供应商/model')]:
+            reject(key, dict(client, routing_policy=dict(configured, **{key:bad})))
         reject('admin/client fields mixed', dict(client, workers=1))
         reject('running as text', dict(admin, running='true'))
         reject('health leaking a credential', dict(client, token='sentinel'))
@@ -66,15 +81,39 @@ def check(exe):
                     task_index=1, attempt_index=2, revision=1, attempt_status='done', attempt_ms=None,
                     policy_fingerprint='a' * 64, requested_model='group/swarm-worker',
                     sent_model='deepseek/deepseek-flash', served_model='deepseek-flash',
-                    requested_effort='auto', target_effort='unknown', sent_effort='high',
+                    requested_effort='auto', target_effort='medium', sent_effort='high', effort_reason='acceptance',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
-        for key, bad in [('http_status', '200'), ('request_index', 0), ('effective_effort', None),
+        validator.validate(dict(evidence, calls=[dict(call, effective_effort='low')]))
+        for change in (dict(effective_effort='private'), dict(effective_effort='auto'),
+                       dict(effective_effort='low', http_status=429), dict(effective_effort='low', failure='response_empty'),
+                       dict(effective_effort='low', sent_model='unknown'), dict(effective_effort='low', served_model='unknown')):
+            reject('invalid service effort receipt', dict(evidence, calls=[dict(call, **change)]))
+        reject('missing effort reason', dict(evidence, calls=[{k:v for k,v in call.items() if k != 'effort_reason'}]))
+        for reason, target, sent in [('bounded', 'low', 'low'), ('acceptance', 'medium', 'high'),
+                                     ('wide_scope', 'xhigh', 'max'), ('dependencies', 'high', 'high'),
+                                     ('cross_file', 'high', 'high'), ('complex_goal', 'high', 'high'),
+                                     ('revision', 'high', 'high'), ('candidate', 'high', 'high')]:
+            valid = dict(call, target_effort=target, sent_effort=sent, effort_reason=reason)
+            validator.validate(dict(evidence, calls=[valid]))
+            controller = dict(valid, kind='controller', requested_model='group/swarm-controller', sent_effort=target)
+            validator.validate(dict(evidence, calls=[controller]))
+            reject('mismatched worker effort', dict(evidence, calls=[dict(valid, sent_effort='medium')]))
+            reject('mismatched controller effort', dict(evidence, calls=[dict(controller, sent_effort='max')]))
+            reject('mismatched reason', dict(evidence, calls=[dict(valid, target_effort='medium' if target != 'medium' else 'high')]))
+        unavailable = dict(call, http_status=0, sent_model='unknown', sent_effort='unknown', served_model='unknown', failure='gateway unavailable')
+        validator.validate(dict(evidence, calls=[unavailable]))
+        reject('missing sent effort after response', dict(evidence, calls=[dict(call, sent_effort='unknown')]))
+        for key, bad in [('sent_effort', 'high'), ('effective_effort', 'high'), ('reported_tokens', 1), ('reported_usd', 1)]:
+            reject('unobserved response reported ' + key, dict(evidence, calls=[dict(unavailable, **{key: bad})]))
+        for key, bad in [('classifier_status', 429), ('effort_reason', 'unknown'), ('effort_reason', 'private'),
+                         ('http_status', '200'), ('turn', 2), ('request_index', 0), ('effective_effort', None),
                          ('raw_request_id', 'sentinel'), ('reported_tokens', -1)]:
             reject(key, dict(evidence, calls=[dict(call, **{key: bad})]))
         assert len(cli('list')) == 1
     def diagnostic(report):
         validator.validate(report)
+        reject('wrong diagnostic version', dict(report, version='4.0.0-alpha.2'))
         reject('contradictory diagnostic verdict', dict(report, ok=not report['ok']))
         reject('unknown diagnostic field', dict(report, private='sentinel'))
         if report.get('nodes'):
@@ -86,7 +125,10 @@ def check(exe):
             return
         reject('missing tool path field', {k: v for k, v in report.items() if k != 'git'})
         route = report['routing']
-        for key, value in [('classifier_configured', False), ('provider_version', ''),
+        custom = dict(route, controller=dict(route['controller'], expected_model='vendor/team/model:2'))
+        validator.validate(dict(report, routing=custom))
+        reject('ready without model', dict(report, routing=dict(route, worker=dict(route['worker'], expected_model='unknown'))))
+        for key, value in [('classifier_configured', True), ('provider_version', 'native/2'),
                            ('effort', 'high'), ('stays', 'session'), ('classifier', 'other')]:
             reject(key, dict(report, routing=dict(route, **{key: value})))
         for role in ('controller', 'worker'):
@@ -96,6 +138,7 @@ def check(exe):
                 binding = dict(route[role], **{key: value})
                 reject(f'{role}.{key}={value!r}', dict(report, routing=dict(route, **{role: binding})))
         probes = report['route_checks']
+        reject('external probe', dict(report, route_checks=[dict(probes[0], stage='classifier'), *probes]))
         reject('incomplete probes', dict(report, route_checks=probes[:-1]))
         reject('duplicate provider probe', dict(report, route_checks=[*probes[:-1], probes[0]]))
         reject('reordered probes', dict(report, route_checks=probes[::-1]))
