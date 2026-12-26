@@ -472,6 +472,21 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
     return report
 
 
+def add_provider_options(parser):
+    parser.add_argument('--providers', type=Path, action='append', help='Absolute path to a Studio export')
+    parser.add_argument('--expect-policy', action='append', help='Expected policy_fingerprint from --preflight')
+
+
+def provider_options(parser, args, *, execute):
+    if args.providers and (len(args.providers) != 1 or not args.providers[0].is_absolute() or '..' in args.providers[0].parts):
+        parser.error('specify one absolute --providers path without parent traversal')
+    if args.expect_policy and (len(args.expect_policy) != 1 or not re.fullmatch('[a-f0-9]{64}', args.expect_policy[0])):
+        parser.error('expected one policy_fingerprint from --preflight')
+    if execute and args.providers and not args.expect_policy:
+        parser.error('using a Studio export requires --expect-policy from --preflight')
+    return args.providers[0] if args.providers else None, args.expect_policy[0] if args.expect_policy else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -479,8 +494,7 @@ def main(argv=None):
     mode.add_argument('--execute', action='store_true', help='Run a live demo that can consume provider quota')
     parser.add_argument('--bin')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--providers', type=Path, action='append', help='Absolute path to a Studio export')
-    parser.add_argument('--expect-policy', action='append', help='Expected policy_fingerprint from --preflight')
+    add_provider_options(parser)
     parser.add_argument('--entry', choices=['cli', 'studio', 'orca', 't3', 'repair'], default='cli')
     parser.add_argument('--studio-dir', type=Path)
     parser.add_argument('--question', action='store_true', help='Studio only: one bounded side question')
@@ -491,14 +505,7 @@ def main(argv=None):
         parser.error('use --output only with --execute; a fresh output directory is required')
     if args.entry != 'studio' and (args.question or args.studio_dir is not None):
         parser.error('--studio-dir and --question require --entry studio')
-    if args.providers and (len(args.providers) != 1 or not args.providers[0].is_absolute() or '..' in args.providers[0].parts):
-        parser.error('specify one absolute --providers path without parent traversal')
-    if args.expect_policy and (len(args.expect_policy) != 1 or not re.fullmatch('[a-f0-9]{64}', args.expect_policy[0])):
-        parser.error('expected one policy_fingerprint from --preflight')
-    if args.execute and args.providers and not args.expect_policy:
-        parser.error('using a Studio export requires --expect-policy from --preflight')
-    provider_file = args.providers[0] if args.providers else None
-    expected_policy = args.expect_policy[0] if args.expect_policy else None
+    provider_file, expected_policy = provider_options(parser, args, execute=args.execute)
     try:
         exe = binary(args.bin)
     except (SystemExit, OSError, RuntimeError):

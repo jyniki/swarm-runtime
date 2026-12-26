@@ -75,6 +75,13 @@ class LabModes(unittest.TestCase):
                 (['--cancel-goal'], 'Missing Goal tools'),
                 (['--live-goal', 'out'], 'Missing Goal tools'),
                 (['--interop', '--live-goal', 'out'], 'not allowed'),
+                (['--preflight', '--goal'], 'not allowed'),
+                (['--goal', '--providers', '/demo.json'], 'only with'),
+                (['--expect-policy', 'a'*64], 'only with'),
+                (['--preflight', '--providers', 'demo.json'], 'absolute'),
+                (['--preflight', '--providers', '/a', '--providers', '/b'], 'one absolute'),
+                (['--live-goal', 'out', '--providers', '/demo.json'], 'requires --expect-policy'),
+                (['--live-goal', 'out', '--expect-policy', 'short'], 'policy_fingerprint'),
                 (['--live', 'out'], 'unrecognized arguments'),
             ]:
                 with self.subTest(flags=flags):
@@ -83,6 +90,58 @@ class LabModes(unittest.TestCase):
                     self.assertIn(expected, result.stderr)
                     self.assertFalse(result.stdout)
                     self.assertFalse(list(Path(root).iterdir()))
+
+    def test_export_preflight_and_changed_policy_stop_before_lab(self):
+        script = Path(__file__).resolve().with_name('lab.py')
+        tool = script.parents[2]/'bin/swarmctl'
+        if not tool.is_file():
+            self.skipTest('run make build for the Multica preflight check')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            env = dict(HOME=str(root), PATH=str(root), PG_BIN=str(root), SWARM_TEST_BIN=str(tool),
+                       SWARM_CONTROLLER_KEY='fixture-plan', SWARM_WORKER_KEY='fixture-work')
+            for name in ('multica', 'go', 'initdb', 'pg_ctl', 'codex', 'jcode', 'git'):
+                stub = root/name
+                script_text = 'echo started > "$HOME/started"\nexit 1'
+                if name == 'git':
+                    script_text = 'if [ "$3" = rev-parse ]; then echo c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b; fi'
+                stub.write_text('#!/bin/sh\n' + script_text + '\n')
+                stub.chmod(0o700)
+            config = dict(controller='https://plan.example/v1', worker='https://worker.example/v1',
+                          controller_model='lab/plan', worker_model='lab/work')
+            export = root/'private export.json'
+            export.write_text(json.dumps(config))
+            export.chmod(0o600)
+
+            def invoke(*args, code=0, source='explicit'):
+                selected = ['--providers', export] if source == 'explicit' else []
+                result = subprocess.run([sys.executable, '-B', script, root, *selected, *args],
+                                        cwd=root, env=env, text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertFalse((root/'started').exists() or (root/'out').exists())
+                for token in ('fixture-plan', 'fixture-work', 'plan.example', str(export)):
+                    self.assertNotIn(token, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual((report['entry'], report['provider_source']), ('multica', source))
+                self.assertEqual((report['runs'], report['model_requests']), (0, 0))
+                return report
+
+            first = invoke('--preflight')
+            self.assertTrue(first['ready'])
+            args = ['--live-goal', 'out', '--expect-policy', first['policy_fingerprint']]
+            export.write_text(json.dumps(dict(config, worker_model='lab/another')))
+            self.assertFalse(invoke(*args, code=1)['policy_matches'])
+            default = root/'.config/swarm/providers.json'
+            default.parent.mkdir(parents=True)
+            default.write_text(json.dumps(config))
+            default.chmod(0o600)
+            local = invoke('--preflight', source='default')
+            self.assertTrue(local['ready'])
+            self.assertEqual(local['policy_fingerprint'], first['policy_fingerprint'])
+            export.unlink()
+            self.assertEqual(invoke(*args, code=1)['providers'], 'missing')
+            default.write_text('{}')
+            self.assertFalse(invoke(*args, code=1, source='default')['ready'])
 
 
 class History(BaseHTTPRequestHandler):

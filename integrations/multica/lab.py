@@ -9,6 +9,7 @@ B = Path(__file__).resolve().parent
 S = B.parents[1]
 sys.path.insert(0, str(B.parent))
 from fixture import binary, git_env
+from live import ProviderConfigError, add_provider_options, preflight, provider_options
 from orca.install_demo import check_contract, write_bridge
 
 parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -17,8 +18,15 @@ mode = parser.add_mutually_exclusive_group()
 mode.add_argument('--interop', action='store_true', help='Also test T3 Code, the Orca MCP bridge and cross-origin cancellation')
 mode.add_argument('--goal', action='store_true', help='Test a Goal using the synthetic upstream')
 mode.add_argument('--cancel-goal', action='store_true', help='Test member cancellation of a synthetic Goal')
+mode.add_argument('--preflight', action='store_true', help='Check Multica and provider inputs offline without starting the lab')
 mode.add_argument('--live-goal', type=Path, metavar='NEW_DIR', help='Use real models after the gateway checks')
+add_provider_options(parser)
 options = parser.parse_args()
+if not __debug__:
+    parser.error('assertions required')
+if (options.providers or options.expect_policy) and not (options.live_goal or options.preflight):
+    parser.error('use provider options only with --preflight or --live-goal')
+provider_file, expected_policy = provider_options(parser, options, execute=options.live_goal is not None)
 live_output = options.live_goal.resolve() if options.live_goal else None
 cancel_lab = options.cancel_goal
 goal_lab = cancel_lab or options.goal or live_output is not None
@@ -48,6 +56,16 @@ if not M or not shutil.which('go'):
     parser.error('Install Multica CLI 0.16.1 and Go before starting the isolated workspace')
 if not G.is_absolute() or not all(os.access(G / tool, os.X_OK) for tool in ('initdb', 'pg_ctl')):
     parser.error('Set PG_BIN to the absolute PostgreSQL 17 bin directory containing initdb and pg_ctl')
+pin = None
+if options.preflight or live_output:
+    pin = preflight(C, 'multica', None, False, provider_file=provider_file, expected_policy=expected_policy)
+    print(json.dumps(pin, indent=2), flush=True)
+    if not pin['ready']:
+        raise SystemExit(1)
+    if options.preflight:
+        raise SystemExit(0)
+    if live_output.exists():
+        parser.error('--live-goal requires a new output directory')
 os.umask(0o077)
 
 
@@ -391,7 +409,11 @@ if os.getenv("MULTICA_TASK_ID"):
     say("agent ready")
     if goal_lab:
         from goal_probe import exercise_multica
-        exercise_multica(C, d, mc, M, url, wid, pid, aid, live_output, cancel_member=tok if cancel_lab else None)
+        try:
+            exercise_multica(C, d, mc, M, url, wid, pid, aid, live_output, cancel_member=tok if cancel_lab else None,
+                             pin=pin, provider_file=provider_file)
+        except ProviderConfigError as exc:
+            raise SystemExit(str(exc)) from None
         raise SystemExit(0)
     (d / "adapter.json").write_text(
         json.dumps(

@@ -141,6 +141,8 @@ python3 -B integrations/live.py --preflight --providers "/absolute/path/to/provi
 
 `provider_source` 为 `explicit` 时只使用指定文件，文件缺失、指向软链或内容无效都不会回退。未提供 `--providers` 时为 `default`，读取 `~/.config/swarm/providers.json`。两种来源都不读取 Studio 钥匙串，密钥来自本次进程环境。`--entry studio` 指的是从 Studio 测试入口提交任务，与文件来源相互独立。
 
+Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio-导出的配置)，可直接指定同一份 Studio 导出文件，无需先运行其他工作台。
+
 预检不提交 Goal、不启动 Git、Codex、Jcode 或工作台，也不访问模型服务。仅在临时目录中初始化独立配置，以占位值运行 Runtime 的 `route-check`，退出后清理。不会使用或改写已有实例。报告不输出地址、模型名和密钥；用 `policy_fingerprint` 对照两次预检的路由配置，换密钥不会改变该值。
 
 | 结果 | 如何处理 |

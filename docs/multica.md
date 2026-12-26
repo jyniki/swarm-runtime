@@ -20,7 +20,29 @@ make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1
 |`--goal`|仅 Multica 目标交付，核对双 Worker、交付哈希和同标题未授权 Issue 拒绝|Codex、Jcode，回环合成上游|
 |`--cancel-goal`|仅 Multica 成员取消，确认规划期间停止且零 Worker|同上|
 |`--interop`|固定验证后轮换三个发起端、显式关联、脱离和跨来源取消检查|T3 Code CLI；Orca 使用 MCP 启动器和模拟身份|
-|`--live-goal NEW_DIR`|真实模型专项，见源码 `docs/model-chain.md`。需要新输出目录和通过网关检查|已授权的真实模型环境|
+|`--preflight`|检查本机依赖、服务配置和密钥来源，不启动工作区、不调用模型|与 `--live-goal` 相同|
+|`--live-goal NEW_DIR`|使用配置的服务运行目标，需新输出目录和通过网关检查|Codex、Jcode、服务商 API Key|
+
+## 使用 Studio 导出的配置
+
+把 `providers.json` 保存在仓库外。运行进程通过 `SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 接收两端服务商的 API Key；不用申请 Swarm 密钥。下列预检只检查本机条件，不证明账号、配额或模型可用。
+
+```sh
+python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 \
+  --preflight --providers /absolute/path/to/providers.json
+```
+
+确认 `ready=true`，核对地址、模型和本次运行范围。下列命令会在隔离的 Multica 中创建测试任务并向选定服务发送请求，可能消耗额度。将 `POLICY` 设为上一步输出的 `policy_fingerprint`。
+
+```sh
+python3 -B integrations/multica/lab.py /path/to/clean/multica-v0.16.1 \
+  --live-goal /absolute/path/to/new-report \
+  --providers /absolute/path/to/providers.json --expect-policy "$POLICY"
+```
+
+显式指定文件后，执行必须带指纹。文件缺失或与预检不符时停止，不会改读默认文件。省略 `--providers` 时才会使用 `~/.config/swarm/providers.json`。启动临时工作区前先检查，启动协调器前再核对程序与路由。
+
+执行后，核对 `evidence.json` 中的 `preflight.provider_source` 为 `explicit`、`preflight.policy_matches` 为 `true`，且 `preflight.policy_fingerprint` 与预检结果一致。`models=configured` 仅表示使用所选服务，不能证明上游模型身份。指纹不包含密钥。其他预检结果见源码中的 `docs/model-chain.md`。
 
 ## 确认一次用户取消
 
