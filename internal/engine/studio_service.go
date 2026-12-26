@@ -185,7 +185,7 @@ func (s studioService) request(action string) error {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(studioCheckTimeout(action) + 3*time.Second))
 	if err := json.NewEncoder(conn).Encode(studioControl{s, action}); err != nil {
 		return err
 	}

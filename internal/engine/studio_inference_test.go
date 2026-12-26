@@ -112,6 +112,35 @@ func TestStudioInference(t *testing.T) {
 	}
 }
 
+func TestDraftSlowGenerationOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("delayed inference")
+	}
+	t.Setenv("SWARM_WORKER_KEY", "fixture-worker")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(8 * time.Second):
+			io.WriteString(w, `{"model":"worker","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]}`)
+		}
+	}))
+	defer server.Close()
+	args := []string{"worker", server.URL + "/v1", "vendor/worker", "--confirm"}
+	row, err := draftInference(t.Context(), args)
+	if err != nil || row.Status != "generated" || calls.Load() != 1 {
+		t.Fatal(row, err, calls.Load())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	row, err = draftInference(ctx, args)
+	if err != nil || row.Status != "timeout" || calls.Load() != 2 {
+		t.Fatal(row, err, calls.Load())
+	}
+}
+
 func TestStudioInferenceTimeout(t *testing.T) {
 	t.Setenv("SWARM_CONTROLLER_KEY", "fixture-controller")
 	t.Setenv("SWARM_WORKER_KEY", "fixture-worker")

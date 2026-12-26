@@ -18,6 +18,8 @@ type inferenceReceipt struct {
 	modelCheckRow
 }
 
+const studioGenerationTimeout = 12 * time.Second
+
 func inferenceAction(action string) bool { return one(action, "test-controller", "test-worker") }
 
 type draftReceipt struct {
@@ -34,7 +36,7 @@ func draftInference(parent context.Context, args []string) (draftReceipt, error)
 	if !validCatalogKey(key) || routing.ValidateEndpoint(endpoint) != nil || !adapter.ValidModel(model) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
 		return draftReceipt{}, errProviders
 	}
-	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	ctx, cancel := context.WithTimeout(parent, studioGenerationTimeout)
 	defer cancel()
 	return draftReceipt{Protocol, inferOnce(ctx, role, endpoint, model)}, nil
 }

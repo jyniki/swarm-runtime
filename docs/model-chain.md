@@ -44,7 +44,9 @@ swarmctl studio test-model controller https://example.com/v1 api/planner --confi
 swarmctl studio test-model worker https://example.com/v1 api/editor --confirm
 ```
 
-`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。超时或未知先核对服务端记录；不要将单次测试作为完整交付证据。正式启动和派工仍要求两端配置。
+`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
+
+单次生成检查的等待上限为 12 秒，适用于创建前和运行中的实例；目录查询仍为 7 秒。上层取消或更短的截止时间优先。`timeout` 或 `unknown` 不能证明服务商没有处理请求，请先核对服务端记录。单次测试不能替代完整交付验收。
 
 在本机明确核对服务地址后，可用 `swarmctl studio list-models controller https://example.com/v1` 或把 `controller` 换成 `worker`。请用实际服务地址替换示例。命令只使用所选通道对应环境变量中的模型服务 API Key，一次 GET 请求访问该地址的 `/models`，不跟随跳转、不带项目内容、不创建实例、不生成回复。命令不读取 CLI 登录状态，不接受命令行密钥。不要把密钥放进地址。
 

@@ -180,11 +180,19 @@ func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]modelChec
 	return rows, nil
 }
 
+func studioCheckTimeout(action string) time.Duration {
+	if inferenceAction(action) {
+		return studioGenerationTimeout
+	}
+	return 7 * time.Second
+}
+
 func (s studioService) serveModelCheck(parent context.Context, conn net.Conn, c Config, action string) {
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	limit := studioCheckTimeout(action)
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(limit + time.Second))
 	binding, _, err := studioBinding(c)
 	if err != nil || binding != s.Binding || !c.Grants[0].Control || !c.Grants[0].valid(ctx, c) {
 		return
