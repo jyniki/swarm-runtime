@@ -106,13 +106,13 @@ func controllerOperation(kind string, maxTasks int) string {
 	switch kind {
 	case "plan":
 		op = fmt.Sprintf(`Return a topologically valid plan for this goal. If accepted, return 1 to %d Worker tasks in total, including read-only tasks. Runtime handles integration, configured checks and final review separately. If the goal cannot be safely met within the limit, set accepted=false, explain why and return no tasks.
-Use independent tasks when safe. Only Jcode actions, node auto. Include relevant requirements from the goal and context in each task, never raw attachments or secrets. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Do not modify files yourself.`, maxTasks)
+Use independent tasks when safe. Only Jcode actions, node auto. Include relevant requirements from the goal and context in each task, never raw attachments or secrets. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Only when comparing alternative implementations, give those leaf tasks the same candidate group ID in the optional "candidate" field, identical ordered depends arrays and identical acceptance criteria. No task may depend on a candidate. Do not modify files yourself.`, maxTasks)
 	case "review":
 		op = "Review the actual integrated patch, verification evidence, constraints and goal. For write-only Jcode attempts, result.jcode_write_calls counts completed write tool calls; missing means unknown. Use these counts rather than worker prose or model request counts to check write-once requirements. Reused outputs reference the original attempt. Accept only if all acceptance criteria were met. Return an empty tasks array."
 	case "handoff":
 		op = "Check if the new commander can resume using the following handoff and preserve the goal, limits and permissions. Do not change the plan. Set accepted true only if it can."
 	case "selection":
-		op = "Choose exactly one successful implementation per candidate group. Return selections as a JSON object mapping group to task id. Set accepted true only when all choices are valid. No other action."
+		op = "Compare the candidate patches and evidence against each group's shared acceptance criteria and the goal. Choose exactly one successful implementation per candidate group. Explain each choice in reason. Return selections as a JSON object mapping group to task id. Set accepted true only when all choices are valid. No other action."
 	default:
 		return ""
 	}
