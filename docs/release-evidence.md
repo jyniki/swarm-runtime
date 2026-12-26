@@ -1,8 +1,24 @@
 # Runtime 4.0.0-alpha.3 · 开发候选验收
 
-完整交付使用自建 Git Demo 和回环模型。本批不调用真实模型服务。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
+完整交付使用自建 Git Demo 和回环模型。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
 ## 验收对象
+
+当前候选为 Runtime `52678c94bbd8fb7e5a77a95acb5b5a559890fa33` 与 Studio Build 40 `47d0e412298f317e3bce1ef9ee21e66bb09a7cce`。本机 `make verify` 和 `make release-check` 通过（包含 `make acceptance`），Go 1.27.5，macOS arm64 原生，Linux amd64 交叉构建。源码输入摘要 `dbbef64a858e4205083c668cea90042e2ec70c3f93dc8edfce1835b43a07fb2b`，`SHA256SUMS` 摘要 `4db4bc98005697673cca0405a8601e60682fa643d760ea8fc9f8e57175b42ed9`。
+
+```text
+swarmctl-darwin-arm64             78680c9e2de4756447a6f6d920f376d1d7240537a03bc0f4cffb37ac500b54e6
+swarmctl-linux-amd64              c671ce5bae79ed81a03d83bb3c15d4d649dc6a30a6f33448b858b11b59ab8601
+swarm-runtime-darwin-arm64.tar.gz ef14163fd54270924e9d2aab42e319bac9e9ef2744bb2adc3767cdbc01e4e0a9
+swarm-runtime-linux-amd64.tar.gz  4c5bcae4fcf885b0f055bd0809c3d5cb19e65b47dc829fcc9fa1aac18dcfafaa
+swarm-native-demo.tar.gz          15ebfd4eeb924505779df8c2d6a802961a25f746ffd68ff6dc930af1a3dae84a
+```
+
+配对 ZIP SHA-256 `7164fdb40c00dee359f936c6328c034a558b9ad4b8b11bdff049f0d2848c178a`。8 秒回环生成在修复前第 7 秒超时，修复后通过。托管 Responses 延迟 10.5 秒后成功，仅 1 次请求。SSE 续读 257 条，未新增 Run 或尝试。合成服务另验 1 Run、2 个并行 Worker、1 次集成，副本补丁通过测试，重启未重发。该候选没有真实模型生成或正式签名证据。
+
+## 历史配对：Runtime d0f10e4
+
+Studio Build 40 首次配对此提交时真实 DeepSeek 目录返回 2 项，单次生成超时，未重发。此结果不适用于当前候选。以下历史记录也只对应各自的配对包。
 
 | 对象 | 标识 | 本批验证范围 |
 | --- | --- | --- |
@@ -11,7 +27,7 @@
 | Studio | `0.10.0-alpha.36` Build 38 · `1422a730f41b89a2ad34b9f11af4b443e0682eea` | 同一 Runtime 配对 ZIP SHA-256 `ce0fa3362aa3195579760dfd0d7a3202e5d1d6b6304c71e8acddf082a8555252`。合成服务完成 1 Run、2 个并行 Worker、1 次集成，补丁副本测试通过，重启新增尝试和请求均为 0 |
 | Studio | `0.10.0-alpha.37` Build 39 · `3a791bc22d928c26ba074393b6f30d537d7e9bc4` | 配对 ZIP SHA-256 `ceabc8023f054a24221fe66eb35b38672b0d38596ebae2137d24035d171cbb2b`。实连续读 257 条事件，无新增 Run 或尝试；另以合成服务完成 1 Run、2 个并行 Worker 和 1 次集成，重启未重复派工 |
 
-只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。历史批次保留在 `docs/archive/`，不得作为当前候选的通过证据。
+Runtime 和 Studio 分别使用各自的干净检出。复验历史批次时请固定完整提交，即使版本号相同也不要复用其他提交的回执。
 
 本次本机候选目录的 `local-check.json` 为 `preflight_only=false`，源码输入摘要为 `562d47c05440fe563635e6b5c0d0517ddd78b4c84fa50d02bb4f873158f54fa0`，Go 为 `go1.27.5 darwin/arm64`。成品摘要如下：
 
@@ -62,6 +78,6 @@ Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原�
 | Orca | MCP 与模拟聊天身份 | `python3 -B integrations/test_model_chain.py bin/swarmctl --orca` |
 | Multica | 隔离 v0.16.1 服务、独立工作区与原生 Profile；未授权同名任务零派工，重跑未新增尝试 | `SWARM_TEST_BIN=bin/swarmctl python3 -B integrations/multica/lab.py /path/to/multica --goal` |
 
-复核成品时将 `bin/swarmctl` 替换为 `$CANDIDATE/swarmctl-darwin-arm64`。`CANDIDATE` 指向本机完整发布检查目录；`APP` 指向从配对 ZIP 解压、旁边带 `pair.json` 的应用。`RUNTIME_SOURCE` 和 `RUNTIME_COMMIT` 指向表中 Runtime 的干净检出和完整提交号。`REPORT` 是仓库外的报告目录，子目录必须未使用。
+复核成品时将 `bin/swarmctl` 替换为 `$CANDIDATE/swarmctl-darwin-arm64`。`CANDIDATE` 指向本机完整发布检查目录；`APP` 指向从配对 ZIP 解压、旁边带 `pair.json` 的应用。`RUNTIME_SOURCE` 和 `RUNTIME_COMMIT` 应与待测包 `pair.json` 中的 Runtime 完整提交相符。`REPORT` 是仓库外的报告目录，子目录必须未使用。
 
 Orca 固定动作 Demo 在隔离身份下检查了安装清单和无上下文拒绝。模拟身份与外部终端不能代替实际 Bot 的两次聊天切换。其余放行条件见[当前发布记录](release-4.md#尚未放行)。
