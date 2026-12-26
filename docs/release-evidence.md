@@ -7,7 +7,9 @@
 | 对象 | 标识 | 本批验证范围 |
 | --- | --- | --- |
 | Runtime | [`d0f10e4ec7abedaa086391c497f5ed154ec3272f`](https://github.com/jyniki/swarm-runtime/commit/d0f10e4ec7abedaa086391c497f5ed154ec3272f) | 本机 `make acceptance` 与 `make release-check` 全绿；macOS arm64 原生包、Linux amd64 交叉包、SBOM、Demo、安装/卸载/重装与同版恢复均通过 |
-| Studio | `0.10.0-alpha.34` Build 36 · `8ecf2e1` | 独立 Studio 检出完成 Swift/Python 回归、项目发现离屏回归、Runtime 配对、SSE 重连与隔离安装；真实模型和 Developer ID 公证仍单列为待验 |
+| Studio | `0.10.0-alpha.34` Build 36 · `8a8bf3eac6cf8211ecb566a6a2c5f73fdb6e0c1e` | 独立 Studio 检出完成 Swift/Python 回归、项目发现离屏回归、Runtime 配对、SSE 重连与隔离安装；真实模型和 Developer ID 公证仍单列为待验 |
+| Studio | `0.10.0-alpha.36` Build 38 · `1422a730f41b89a2ad34b9f11af4b443e0682eea` | 同一 Runtime 配对 ZIP SHA-256 `ce0fa3362aa3195579760dfd0d7a3202e5d1d6b6304c71e8acddf082a8555252`。合成服务完成 1 Run、2 个并行 Worker、1 次集成，补丁副本测试通过，重启新增尝试和请求均为 0 |
+| Studio | `0.10.0-alpha.37` Build 39 · `3a791bc22d928c26ba074393b6f30d537d7e9bc4` | 配对 ZIP SHA-256 `ceabc8023f054a24221fe66eb35b38672b0d38596ebae2137d24035d171cbb2b`。实连续读 257 条事件，无新增 Run 或尝试；另以合成服务完成 1 Run、2 个并行 Worker 和 1 次集成，重启未重复派工 |
 
 只对上述提交和成品有效。Runtime 和 Studio 分别使用各自的干净检出。复验本批时请固定完整提交，即使版本号相同也不要复用其他提交的回执。历史批次保留在 `docs/archive/`，不得作为当前候选的通过证据。
 
@@ -47,6 +49,8 @@ Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原�
 | Studio 本机配置 | 双服务预览、目录、错误绑定、只读授权与基线变化；核对配置不启动任务 | `python3 -B integrations/test_studio_setup.py bin/swarmctl` 与 Studio `Packaging/integration.py` |
 
 ## CLI 与四个独立工作台
+
+以下五个入口的联合记录属于历史批次 Runtime `1b53a6dc265b4fc5d0e34ea1efe398ada346a621` 与 Studio Build 27 `902446edaea26038335b26a85447b50cbf96bcbc`。即使程序摘要相同，也不代表当前候选已重新验证这五个入口。当前结果以页首验收对象为准。
 
 本批以 macOS arm64 的 `swarmctl`（SHA-256 `e37eeebb5b9f237c97117d1867babf3bac381027c0006eb8afda05b99d28dd0b`）独立运行五个入口。所有行使用回环模拟模型，每行 1 个独立 Run、2 个并行 Worker、1 次集成、6 次生成。CLI、T3、Orca 和 Multica 使用相同区间任务，交付哈希 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。Studio 使用独立 Go 项目，交付哈希 `9621e382da7ec1959d686374564aa16ed7086f63f744bda04770fa3577479a8e`。
 
