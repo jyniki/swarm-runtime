@@ -19,7 +19,9 @@ python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDA
 
 跨平台或原文件缺少执行权限时必须提供该摘要。提供后即使同平台也先完整复验，随后复制本机程序到临时目录，核对副本摘要后仅给副本执行权限。`summary.json` 的 `candidate.host` 是构建平台，`gateway_host` 是实际执行平台。支持 Apple Silicon 和 Linux x86-64。下载件复验仅适用于合成网关；真实序列仍需本机原生构建。
 
-先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮本地判档、六次生成及补丁。成功时 `control.json` 保留实际观察到的判档与出口。正常对照被阻塞时只保留 Run、网关、脱敏失败Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
+先用临时 HOME 和回环合成上游跑正常对照，核对一个 Run、两个并行 Worker、一次集成、四轮本地判档、六次生成及补丁。两个 Worker 须分别写入 `intervals.py` 和 `serialize.py`，各一次。成功时 `control.json` 保留实际观察到的判档、出口和 `worker_overlap_ns`。该值是两次 Worker 尝试中较早的结束时间减去较晚的开始时间，按 UTC 纳秒计算，必须为正整数。它只说明任务执行窗口有重叠，不代表供应商同时处理了两次推理。
+
+正常对照被阻塞时只保留 Run、网关、脱敏失败原因、Worker 和生成请求计数等摘要。`summary.json` 中 `gateway.failed=["control"]` 表示未进入故障检查，此时不再运行后续检查。
 
 正常对照通过后，用同版网关执行 [13 例独立回放](model-chain.md#正式模型验收前的故障检查)。`replay.json` 记录两组的出口映射、额度耗尽、限流及原因不明的 429。`summary.json` 的 `replay` 记录完成数、失败原因和文件摘要；失败时 `gateway.failed=["replay"]`，不再运行故障链或真实服务。回放仅在临时 Demo 中创建 Run。
 

@@ -1,6 +1,21 @@
 """Shared boundaries for local synthetic checks."""
 import os
+import re
+from datetime import datetime
 from pathlib import Path
+
+
+def worker_overlap_ns(workers):
+    def stamp(value):
+        match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z', value)
+        assert match, 'expected a Runtime UTC timestamp'
+        seconds = int(datetime.fromisoformat(match[1] + '+00:00').timestamp())
+        return seconds * 1_000_000_000 + int((match[2] or '').ljust(9, '0'))
+
+    assert len(workers) == 2, 'expected two workers'
+    overlap = min(stamp(a['ended']) for a in workers) - max(stamp(a['started']) for a in workers)
+    assert overlap > 0, 'worker execution windows do not overlap'
+    return overlap
 
 
 def binary(path=None):

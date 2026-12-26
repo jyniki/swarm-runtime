@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import route_fixture
+from fixture import worker_overlap_ns
 import live
 import dual_node
 import managed_live
@@ -250,7 +251,19 @@ class GateTests(unittest.TestCase):
 
     def control(self):
         return dict(status='PASS', models='synthetic', entry='CLI', gateway='native/3', run='control',
-                    runs=1, workers=2, integrations=1, turns=4, generation_requests=6, requests=6, delivery_hash='a'*64)
+                    runs=1, workers=2, integrations=1, turns=4, generation_requests=6, requests=6, delivery_hash='a'*64,
+                    worker_overlap_ns=1000)
+
+    def test_worker_overlap_uses_runtime_precision_and_requires_two_active_workers(self):
+        def window(start, end):
+            return dict(started='2026-01-01T00:00:' + start + 'Z', ended='2026-01-01T00:00:' + end + 'Z')
+        first = window('00', '01.1')
+        second = window('01.099999999', '02')
+        self.assertEqual(worker_overlap_ns([first, second]), 1)
+        for batch in ([first], [first, second, second], [first, window('01.1', '02')],
+                      [first, window('01.11', '02')], [first, window('01', '00.9')]):
+            with self.assertRaises(AssertionError):
+                worker_overlap_ns(batch)
 
     def test_standalone_remote_scripts_are_never_live(self):
         common = ['--host', 'example.invalid', '--release', 'abcdef1', '--peer-sha256', 'a'*64]
@@ -417,6 +430,7 @@ class GateTests(unittest.TestCase):
 
     def test_gateway_control_must_match_before_faults(self):
         for change in [dict(gateway='other'), dict(models='live'), dict(run=''), dict(turns=3),
+                       dict(worker_overlap_ns=0), dict(worker_overlap_ns=True), dict(worker_overlap_ns=None),
                        dict(generation_requests=5), dict(requests=7), dict(status='FAIL'), dict(delivery_hash='')]:
             with tempfile.TemporaryDirectory() as folder, patch.object(gate, 'local_tools', return_value={'git': 'g'}), \
                  patch.object(gate, 'gateway_control', return_value=dict(self.control(), **change)), \

@@ -123,6 +123,7 @@ def check_gateway(exe, out, summary, save, current):
         summary['gateway']['failed'] = ['control']
         raise RuntimeError('gateway control failed: ' + control['failure'])
     if (not control.get('run') or control.get('gateway') != 'native/3'
+            or type(control.get('worker_overlap_ns')) is not int or control['worker_overlap_ns'] <= 0
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests', 'requests')] != [1, 2, 1, 4, 6, 6]):

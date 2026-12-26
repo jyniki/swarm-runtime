@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import route_fixture
-from fixture import binary, fixture_env, git_env
+from fixture import binary, fixture_env, git_env, worker_overlap_ns
 from quickstart import request as demo_request
 from studio_demo import TITLE, demo
 
@@ -458,9 +458,7 @@ def check_client(exe, control):
             for a in view["attempts"]
             if a["kind"] == "worker" and a["status"] == "done"
         ]
-        assert len(workers) == 2 and max(a["started"] for a in workers) < min(
-            a["ended"] for a in workers
-        )
+        worker_overlap_ns(workers)
         rev = view["revision"]
         api(path + "/events?after=invalid", expect=400)
         api(path + "/turns?after=invalid", expect=400)

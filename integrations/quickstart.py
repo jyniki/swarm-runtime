@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from fixture import binary, git_env
+from fixture import binary, git_env, worker_overlap_ns
 from studio_demo import PROGRAMS, TITLE, VERIFY, demo
 
 
@@ -87,8 +87,9 @@ def deliver(exe, output):
             raise RuntimeError(f"Demo not delivered: {row['state']}")
         workers = [a for a in row['attempts'] if a['kind'] == 'worker' and a['status'] == 'done']
         counts = [len(cli('list')), len(workers), sum(a['kind'] == 'integration' for a in row['attempts'])]
-        if counts != [1, 2, 1] or max(a['started'] for a in workers) >= min(a['ended'] for a in workers):
+        if counts != [1, 2, 1]:
             raise RuntimeError('Expected two parallel workers and one integration')
+        worker_overlap_ns(workers)
         work = Path(row['delivery']).resolve(strict=True)
         if not work.is_relative_to(state.parent / 'trees') or run('git', 'status', '--porcelain').stdout:
             raise RuntimeError('Unexpected workspace or source changes')

@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from fixture import binary, demo_keys, demo_providers, without_provider_keys
+from fixture import binary, demo_keys, demo_providers, without_provider_keys, worker_overlap_ns
 from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
@@ -284,9 +284,8 @@ assert not hub('for-each-ref')
         if studio:
             assert row["goal"]["accepted"] and row["request"]["source"] == "studio"
         workers = [a for a in row["attempts"] if a["kind"] == "worker"]
-        assert len(row["attempts"]) == 5 and max(a["started"] for a in workers) < min(
-            a["ended"] for a in workers
-        )
+        assert len(row["attempts"]) == 5
+        overlap = worker_overlap_ns(workers)
         verify_live(row, report, cli("route-check")["routing"])
         assert all(a["result"].get("routes") for a in workers)
         work = Path(row["delivery"])
@@ -303,6 +302,7 @@ assert not hub('for-each-ref')
         result["live"] = dict(
             inspect(row, ["local", "peer"]),
             parallel=True,
+            worker_overlap_ns=overlap,
             checks_replayed=True,
             nodes=[a["node"] for a in workers],
             attempts=evidence["observed"]["attempts"],

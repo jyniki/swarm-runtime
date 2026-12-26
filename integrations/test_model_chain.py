@@ -14,7 +14,8 @@ import uuid
 from pathlib import Path
 
 from route_fixture import KEYS, MODELS, command, endpoints, env_for, service
-from interval_demo import VERIFY, verify_evidence, verify_routes
+from fixture import worker_overlap_ns
+from interval_demo import VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 GATEWAY_FAULTS = ('controller_down', 'worker_down', 'review_down', 'wrong_model', 'gateway_down')
 LIMIT_FAILURES = {'insufficient_quota': 'quota_exhausted', 'rate_limit_exceeded': 'rate_limited'}
@@ -291,6 +292,9 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert len(ctl("list")) == 1
     assert [a["kind"] for a in run["attempts"]] == ["plan", "worker", "worker", "integration", "review"]
     assert all(a["status"] == "done" for a in run["attempts"])
+    workers = [a for a in run['attempts'] if a['kind'] == 'worker']
+    overlap = worker_overlap_ns(workers)
+    verify_demo_writes(workers)
     assert [a["result"].get("jcode_write_calls") for a in run["attempts"]] == [None, 1, 1, None, None]
     assert not cmd("git", "status", "--porcelain")
     work = Path(run["delivery"])
@@ -326,7 +330,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert observed == [(r['served_model'], r['sent_effort']) for r in report['calls']]
     return dict(status="PASS", models="synthetic", entry=entry, run=rid,
                 gateway=check["routing"]["provider_version"], runs=1, workers=2, integrations=1,
-                turns=len(turns), generation_requests=len(calls), requests=run["inference_requests"],
+                turns=len(turns), generation_requests=len(calls), requests=run["inference_requests"], worker_overlap_ns=overlap,
                 delivery_hash=run["goal"]["delivery_hash"], observed=calls)
 
 

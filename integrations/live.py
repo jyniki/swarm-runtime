@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from fixture import binary, demo_keys, demo_providers, fixture_env
+from fixture import binary, demo_keys, demo_providers, fixture_env, worker_overlap_ns
 from interval_demo import (
     ACCEPTANCE, GOAL, REPAIR_CHECK, VERIFY, check_failure, verify_demo_writes, verify_evidence, verify_routes,
 )
@@ -340,9 +340,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
             for revision in range(1, row["revision"] + 1):
                 batch = [a for a in workers if a["revision"] == revision]
                 verify_demo_writes(batch)
-                assert len(batch) == 2 and max(a["started"] for a in batch) < min(
-                    a["ended"] for a in batch
-                )
+                worker_overlap_ns(batch)
             work = Path(row["delivery"])
             assert work.is_relative_to(root / "trees")
             patch = subprocess.check_output(
