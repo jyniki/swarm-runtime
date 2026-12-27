@@ -105,3 +105,12 @@ func TestFailedCheckMutatingCandidateCannotTriggerReplan(t *testing.T) {
 		t.Fatal(r.Reason, r.Goal.Repairs)
 	}
 }
+
+func TestGoBuildFailureIncludesPackageOutput(t *testing.T) {
+	out := []byte("{" + `"Action":"start","Package":"example.invalid/demo"` + "}\n" +
+		"{" + `"Action":"output","Package":"example.invalid/demo","Output":"# example.invalid/demo\\nlevel.go:3: syntax error\\n"` + "}\n" +
+		"{" + `"Action":"fail","Package":"example.invalid/demo"` + "}\n")
+	if got := goBuildFailure(out); !strings.Contains(got, "level.go:3: syntax error") {
+		t.Fatalf("missing compiler output: %q", got)
+	}
+}

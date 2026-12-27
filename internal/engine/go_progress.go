@@ -114,8 +114,8 @@ func goFailures(check string, out []byte) (*TestProgress, string) {
 func goBuildFailure(out []byte) string {
 	var detail strings.Builder
 	for line := range bytes.Lines(out) {
-		var event struct{ Action, Output string }
-		if json.Unmarshal(line, &event) == nil && event.Action == "build-output" {
+		var event struct{ Action, Package, Test, Output string }
+		if json.Unmarshal(line, &event) == nil && event.Test == "" && event.Package != "" && (event.Action == "output" || event.Action == "build-output") {
 			detail.WriteString(event.Output)
 			if detail.Len() >= 1500 {
 				break
