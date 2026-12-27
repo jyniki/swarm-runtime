@@ -70,7 +70,14 @@ SWARM_TEST_T3_CONTROLS=1 python3 -B examples/swarm-demo/test_t3.py
 
 ## 回执和进度续读
 
-- 变更已获回执，但后续查询失败：使用返回的 Run ID 和 `/status` 续查。不要重发目标。只有变更回执本身未知时才用 `/recover`。
+T3 的 `failed` 表示本轮交互失败，不能据此判断后台任务是否执行。先看同一线程的消息：
+
+| 提示 | 操作 |
+| --- | --- |
+| `Operation not sent` 或 `Command not sent` | 提交前检查失败。核对连接、实例和项目后重新发起。明确的 Runtime 拒绝按返回原因处理。 |
+| `Swarm receipt unconfirmed` | 操作可能已生效。不要重发，也不要另开线程重试。在原线程发送 `/recover`；重启 T3 后仍用原线程。查不到或回执不匹配时，保留原操作键，待原实例可核对后再查。 |
+| `confirmed. Progress unavailable` | 已获得或找回回执。使用返回的 Run ID 和 `/status` 续查进度，无需再次 `/recover`。 |
+
 - 通用 ACP 读取运行快照的 `event_cursor`，分页追到这个序号。快照之后产生的事件留到下一轮查询；中途读失败保留上次已保存的游标。缺失或回退的游标直接拒绝。Demo 从隔离会话的 `status` 续读。
 - 尝试恢复时可能只有 `recovered` 事件。ACP 根据当前尝试状态补齐已展示工具的结束通知，重复查询不会重复通知。
 - 通用 MCP 的 `swarm_events` 保持数组返回格式。第一次传 `{"id":"RUN_ID"}`；后续将上一页最后一条 `seq` 作为十进制字符串，例如 `{"id":"RUN_ID","after":"256"}`，读到空数组为止。游标必须来自同一 Run；不同 Run 的事件可以交错，不能用行数推算下一页。

@@ -58,6 +58,10 @@ func problem(w http.ResponseWriter, code string) {
 	if _, ok := publicErrors[code]; !ok {
 		code = protocol.CodeInternal
 	}
+	reply(w, problemStatus(code), protocol.Error{Code: code, Message: publicErrors[code]})
+}
+
+func problemStatus(code string) int {
 	status := http.StatusConflict
 	switch code {
 	case protocol.CodeBadRequest:
@@ -73,7 +77,7 @@ func problem(w http.ResponseWriter, code string) {
 	case protocol.CodeBudgetExhausted:
 		status = http.StatusTooManyRequests
 	}
-	reply(w, status, protocol.Error{Code: code, Message: publicErrors[code]})
+	return status
 }
 func (en *Engine) api(token string) http.Handler {
 	m := http.NewServeMux()

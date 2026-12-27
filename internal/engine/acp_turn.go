@@ -12,6 +12,8 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
+const acpUnconfirmed = "Swarm receipt unconfirmed. The operation may have taken effect. Use /recover in this thread. Do not resubmit."
+
 func (s *acpService) say(r *acpRecord, text string) error {
 	update := acpText("agent", text+"\n")
 	r.History = append(r.History, update)
@@ -52,7 +54,55 @@ func (s *acpService) demoCall(ctx context.Context, r *acpRecord, op, key, value 
 	}
 	return v, e
 }
-func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) {
+
+func acpRejection(err error) error {
+	if errors.Is(err, client.ErrPreflight) {
+		return errors.New("Swarm health check failed. Operation not sent.")
+	}
+	if errors.Is(err, client.ErrContract) {
+		return errors.New("Swarm contract or instance mismatch. Operation not sent.")
+	}
+	var failure *client.HTTPError
+	if !errors.As(err, &failure) || problemStatus(failure.Code) != failure.StatusCode {
+		return nil
+	}
+	message, ok := publicErrors[failure.Code]
+	if !ok || one(failure.Code, protocol.CodeInternal, protocol.CodeUnknownReceipt, protocol.CodeUnavailable) {
+		return nil
+	}
+	return fmt.Errorf("HTTP %d: %s", failure.StatusCode, message)
+}
+
+func (s *acpService) submit(ctx context.Context, r *acpRecord, p *acpPending) (acpView, error) {
+	if !s.demo && p.Op != "new" {
+		if _, err := s.trustedSnapshot(ctx, r); err != nil {
+			return acpView{}, errors.New("Swarm could not verify the run. Command not sent.")
+		}
+	}
+	// Journal before crossing the process boundary.
+	r.Pending = p
+	if err := s.save(r); err != nil {
+		return acpView{}, err
+	}
+	v, err := s.dispatchPending(ctx, r)
+	if err == nil {
+		if err = s.confirm(r, v); err != nil {
+			return acpView{}, errors.New(acpUnconfirmed)
+		}
+		return v, nil
+	}
+	rejection := acpRejection(err)
+	if rejection == nil {
+		return acpView{}, errors.New(acpUnconfirmed)
+	}
+	r.Pending = nil
+	if e := s.save(r); e != nil {
+		return acpView{}, e
+	}
+	return acpView{}, rejection
+}
+
+func (s *acpService) dispatchPending(ctx context.Context, r *acpRecord) (acpView, error) {
 	p := r.Pending
 	var v acpView
 	if s.demo {
@@ -68,9 +118,6 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 			q := Request{Project: s.project, Goal: p.Text, Mode: "local", Source: "t3", Reference: s.environment + ":" + r.ID}
 			b, e = s.call(ctx, "runs", q, p.Key)
 		} else {
-			if _, e = s.trustedSnapshot(ctx, r); e != nil {
-				return v, e
-			}
 			b, e = s.call(ctx, "runs/"+r.RunID+"/commands", Command{Op: p.Op, Value: p.Text, Epoch: p.Epoch, Revision: p.Revision}, p.Key)
 		}
 		if e != nil {
@@ -85,22 +132,24 @@ func (s *acpService) submit(ctx context.Context, r *acpRecord) (acpView, error) 
 		}
 		v.ID, v.State = row.ID, row.State
 	}
-	return s.confirm(r, v)
+	return v, nil
 }
 
-func (s *acpService) confirm(r *acpRecord, v acpView) (acpView, error) {
+func (s *acpService) confirm(r *acpRecord, v acpView) error {
 	if !acpID.MatchString(v.ID) {
-		return v, errors.New("malformed run receipt")
+		return errors.New("malformed run receipt")
 	}
+	confirmed := *r
 	if r.RunID != v.ID {
-		r.Cursor = 0
+		confirmed.Cursor = 0
 	}
-	r.RunID = v.ID
-	r.Pending = nil
-	if e := s.save(r); e != nil {
-		return v, e
+	confirmed.RunID = v.ID
+	confirmed.Pending = nil
+	if e := s.save(&confirmed); e != nil {
+		return e
 	}
-	return v, nil
+	*r = confirmed
+	return nil
 }
 
 func (s *acpService) recoverPending(ctx context.Context, r *acpRecord) error {
@@ -142,18 +191,14 @@ func (s *acpService) recoverPending(ctx context.Context, r *acpRecord) error {
 		}
 		v.ID = rec.RunID
 	}
-	_, err := s.confirm(r, v)
-	return err
+	return s.confirm(r, v)
 }
 
 func (s *acpService) operation(ctx context.Context, r *acpRecord, msg string) (*acpPending, error) {
 	p := &acpPending{Key: "acp-" + r.ID + "-" + uid()}
 	if r.Pending != nil {
-		if msg != "/recover" {
-			return nil, errors.New("operation pending; use /recover before sending new commands")
-		}
-		if err := s.recoverPending(ctx, r); err != nil {
-			return nil, err
+		if msg != "/recover" || s.recoverPending(ctx, r) != nil {
+			return nil, errors.New(acpUnconfirmed)
 		}
 		return &acpPending{Op: "status"}, nil
 	}
@@ -234,20 +279,7 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 		return "end_turn", s.say(r, string(jsonBytes(v.History)))
 	}
 	if p.Op != "status" {
-		// Journal before crossing the process boundary.
-		r.Pending = p
-		if e = s.save(r); e != nil {
-			return "", e
-		}
-		_, e = s.submit(parent, r)
-		var conflict *client.HTTPError
-		if errors.As(e, &conflict) && conflict.StatusCode == 409 {
-			r.Pending = nil
-			if err := s.save(r); err != nil {
-				return "", err
-			}
-		}
-		if e != nil {
+		if _, e = s.submit(parent, r, p); e != nil {
 			return "", e
 		}
 	}
@@ -255,7 +287,7 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 	// Losing a progress query is not a reason to retry a confirmed mutation.
 	v, e := s.snapshot(parent, r)
 	if e != nil {
-		if p.Op == "status" {
+		if p.Op == "status" && text != "/recover" {
 			return "", e
 		}
 		return "end_turn", s.progressUnavailable(r)
@@ -285,11 +317,7 @@ func (s *acpService) turn(parent, ctx context.Context, r *acpRecord, text string
 				if e != nil {
 					return "", e
 				}
-				r.Pending = stop
-				if e = s.save(r); e != nil {
-					return "", e
-				}
-				out, e := s.submit(parent, r)
+				out, e := s.submit(parent, r, stop)
 				if e != nil {
 					return "", e
 				}

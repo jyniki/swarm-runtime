@@ -20,6 +20,7 @@ import (
 )
 
 var ErrContract = errors.New("runtime contract or instance mismatch")
+var ErrPreflight = errors.New("runtime health check failed before dispatch")
 
 type HTTPError struct {
 	StatusCode int
@@ -60,6 +61,9 @@ func (c *Client) Call(ctx context.Context, route string, payload any, key string
 	}
 	health, err := c.request(ctx, "health", nil, "")
 	if err != nil {
+		if payload != nil {
+			return nil, fmt.Errorf("%w: %w", ErrPreflight, err)
+		}
 		return nil, err
 	}
 	var h struct {
