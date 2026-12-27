@@ -6,7 +6,27 @@
 
 完整交付使用自建 Git Demo 和回环模型。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
 
-## 当前候选的返工验收
+## 双平台与 Studio Build 96 · 2026-12-28
+
+本次只验证 Runtime [`dc355b3827ff1eb227195da73c0fdbcf5bd92c5b`](https://github.com/jyniki/swarm-runtime/commit/dc355b3827ff1eb227195da73c0fdbcf5bd92c5b) 与 Studio `0.10.0-alpha.94` Build 96（`fd466b4355dc6abb6a5af589ddda9ec36bbb6505`）。两个平台通过 Git 取得相同源码，分别运行 `make release-check`，Go 1.26.12。两个命令行程序、两个平台包、两份 CycloneDX 和 Demo 包共七项摘要一致；安装、卸载、重装和解包后运行均有原生平台记录。配对 ZIP 使用临时开发签名，未公证。此记录不证明其他提交或正式发布已通过。
+
+| 成品 | SHA-256 |
+|---|---|
+| macOS arm64 程序 | `314b89d57074d76983c328e51ae9bef77b7acfe37622ac2c301cf0befed92317` |
+| Linux amd64 程序 | `f2d09aaaa800b78a41af7b3e0a9531d37d9d9ac88cc827061f1dea1fd0bc6755` |
+| Studio 与 Runtime 配对 ZIP | `df0079359999fed1c2f12cf2d004accbd783fe9eeeaacccb7180906a19aefdbb` |
+
+| 场景 | 实测及边界 |
+|---|---|
+| 独立交付 | CLI、Studio Swift 桥接、T3 ACP、Orca MCP（模拟聊天身份）、隔离 Multica 各创建一个 Run，两个并行 Worker 成功，一次集成。五份补丁分别重放通过。交付 SHA-256 均为 `7ac37536388d5dae9660ea9840413ab1ae0feac898df6b2b0515175ab93dbb0c`。 |
+| 模型配置 | Studio 导出的同一份四字段配置在五个入口分别使用。缺密钥、执行端地址变化或总控模型变化时，预检或策略核对拒绝执行，零派工。正常组共 30 次回环请求。实际供应商生效档位未知。 |
+| 会话与取消 | T3 拒绝修订无新增请求，接受修订后复用原 Run，`/new` 产生第二个 Run。Multica 在规划期间取消后无 Worker 和交付。跨端显式关联没有重复执行。 |
+| 持续返工 | 固定动作中同一缺口连续出现 17 次，第 18 轮才满足检查，累计 54 次尝试。另一个 Run 在第 5 轮暂停、重启后恢复，第 8 轮取消；再次重启无重派。 |
+| 无默认请求上限 | 单个合成 Worker 经本机 stdio 模拟节点发出 257 次回环请求，登记数与路由数一致；同键重投没有新增请求。257 是样本大小。 |
+| 额度停止 | HTTP 200 事件流内明确报告额度耗尽，总控组与并行 Worker 组分别在 1、3 次请求后阻塞，均无返工和交付。成功对照为 6 次请求。仅验证模拟错误，不推断账户余额。 |
+| 跨机与容量 | [远端验收](remote-acceptance.md)区分固定动作与回环模型；[容量对照](capacity.md)只评估本机小文件样本。 |
+
+## 返工回归测试
 
 `make acceptance` 使用隔离 Git 项目。`TestRepeatedIdenticalFailureEventuallyDelivers` 要求相同缺口和相同检查通过数连续出现四次，第五版同时满足两个检查，只有最终修订的回执和哈希可用于验收。`TestGoalRejectionCycleAndRevisedHistory` 覆盖评审拒绝 A → B → A 后继续排队。`TestChangingPatchWithoutCheckProgressHonoursOnlyExplicitLimit` 要求显式上限为 12 时恰好返工 12 次，仍失败时不能标记交付。
 
@@ -44,7 +64,7 @@ CLI 和四个平级工作台分别使用 Studio 导出配置，每次完成 1 �
 
 ## 历史构建：Runtime ea774ff
 
-最近一次双端程序验收使用 Runtime [`ea774ff76546f9dfbff136082b8bc65023ac05b2`](https://github.com/jyniki/swarm-runtime/commit/ea774ff76546f9dfbff136082b8bc65023ac05b2)。[托管预演](https://github.com/jyniki/swarm-runtime/actions/runs/51920049039)的 Linux amd64 清单和远端从 Git 独立构建的七项制品一致，Go 1.26.12。该清单 `SHA256SUMS` 的 SHA-256 为 `7da96085ce90997238257c29712537b54957075f7e1f6820f3d080e3ffb53248`。这些摘要只标识本批制品，不包括后来修改的验收脚本。
+该次双端程序验收使用 Runtime [`ea774ff76546f9dfbff136082b8bc65023ac05b2`](https://github.com/jyniki/swarm-runtime/commit/ea774ff76546f9dfbff136082b8bc65023ac05b2)。[托管预演](https://github.com/jyniki/swarm-runtime/actions/runs/51920049039)的 Linux amd64 清单和远端从 Git 独立构建的七项制品一致，Go 1.26.12。该清单 `SHA256SUMS` 的 SHA-256 为 `7da96085ce90997238257c29712537b54957075f7e1f6820f3d080e3ffb53248`。这些摘要只标识本批制品，不包括后来修改的验收脚本。
 
 | 程序 | SHA-256 |
 | --- | --- |

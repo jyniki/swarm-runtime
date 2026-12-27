@@ -1,5 +1,23 @@
 # Jcode 并行容量 · 独立进程与共享池
 
+## 独立进程复验 · 2026-12-28
+
+macOS arm64，Runtime [`dc355b3`](release-evidence.md)，Git Worktree 是默认选项，LayerFS 可选。用真实 Jcode 和本机回环服务，按手工计划每任务写一个小文件。每档三轮，每轮先 Git 后 LayerFS。下表取三轮中位数，P95 先在每轮计算，子进程峰值 RSS 不包含已脱离进程树的守护进程。
+
+|任务数|Git 任务/秒|LayerFS 任务/秒|Git / LayerFS 任务 P95（秒）|Git / LayerFS 子进程峰值 RSS（MiB）|
+|---:|---:|---:|---:|---:|
+|2|1.817|1.815|0.649 / 0.862|104.4 / 104.2|
+|4|3.616|2.746|0.748 / 0.993|211.0 / 215.8|
+|8|5.405|4.368|0.987 / 1.335|450.7 / 325.3|
+
+18 个 Run、84 个任务、168 次模拟请求。逐任务核对会话、文件归属及 LayerFS 检查点，原检出干净。测试结束后回收 9 个专属守护进程，无遗留测试挂载。本批未测共享池或真实模型。8 任务时 LayerFS 的子进程峰值 RSS 较低，但吞吐也较低；不同批次的结果不足以支持统一切换默认引擎。
+
+```sh
+python3 -B integrations/benchmark.py --bin bin/swarmctl --skip-replay --modes independent --workspaces git layerfs --sizes 2 4 8 --rounds 3
+```
+
+## 历史对照 · 2026-12-25
+
 2026-12-25，macOS arm64，Runtime `a5fbabb`、Jcode `1.11.7`。保留 Git Worktree 和独立进程为默认值。8 任务的小文件样本中，LayerFS 中位吞吐高约 13%，但 P95 略高，目录增量峰值也更大。[12 MiB 依赖树对照](layerfs.md)中 Git 用时更短。两种负载不支持统一切换默认值。
 
 ```sh
