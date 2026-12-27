@@ -47,7 +47,30 @@ func TestRepairAdvancesThroughChecks(t *testing.T) {
 	}
 }
 
-func TestChangingPatchWithoutCheckProgressStops(t *testing.T) {
+func TestRepeatedIdenticalFailureEventuallyDelivers(t *testing.T) {
+	c, q := goalDemo(t)
+	c.Checks["availability"] = []string{"sh", "-c", `echo try >> "$1"; test "$(wc -l < "$1")" -gt 4`, "check", filepath.Join(home(), "tries")}
+	q.Checks = append(q.Checks, "availability")
+	en := start(t, c)
+	r, err := en.create(context.Background(), q, "same-gap")
+	must(t, err)
+	r = waitFor(t, en, r.ID, "ready")
+	g := r.Goal
+	if g.Budget != (GoalBudget{}) || g.Repairs != 4 || len(g.RepairLog) != 4 || r.Revision != 5 || !g.Verified || g.Accepted {
+		t.Fatal("expected four repairs and one verified delivery", g)
+	}
+	for _, item := range g.RepairLog {
+		if item.Key == "" || item.Key != g.RepairLog[0].Key || item.Action != "replan" || item.PassedChecks != 1 {
+			t.Fatal("expected identical gaps with no check progress", item)
+		}
+	}
+	if len(g.Evidence) != 1 || g.Evidence[0].Revision != 5 || g.Evidence[0].Hash != g.DeliveryHash || len(g.Evidence[0].Receipts) != 2 {
+		t.Fatal("delivery lacks final revision receipts", g.Evidence)
+	}
+	must(t, r.validateAcceptance())
+}
+
+func TestChangingPatchWithoutCheckProgressHonoursOnlyExplicitLimit(t *testing.T) {
 	c, q := goalDemo(t)
 	c.Actions["one"] = []string{"sh", "-c", `echo "$PPID-$$" > a`}
 	c.Checks["pair"] = []string{"false"}
@@ -56,8 +79,8 @@ func TestChangingPatchWithoutCheckProgressStops(t *testing.T) {
 	r, err := en.create(context.Background(), q, "plateau")
 	must(t, err)
 	r = waitFor(t, en, r.ID, "blocked")
-	if r.Goal.Repairs != 2 || !strings.Contains(r.Reason, "no progress") || r.Goal.Verified || r.Goal.RepairLog[2].Action != "stop_no_progress" {
-		t.Fatal(r.Goal.Repairs, r.Reason)
+	if r.Goal.Repairs != 12 || len(r.Goal.RepairLog) != 13 || !strings.Contains(r.Reason, "budget exhausted") || r.Goal.Verified || r.Goal.RepairLog[12].Action != "stop_budget" {
+		t.Fatal(r.Goal.Repairs, r.Reason, len(r.Goal.RepairLog))
 	}
 }
 

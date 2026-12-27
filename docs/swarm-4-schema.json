@@ -11,7 +11,7 @@
     { "$ref": "#/$defs/turnPage" }
   ],
   "$defs": {
-    "runtimeVersion": {"const": "4.0.0-alpha.4"},
+    "runtimeVersion": {"const": "4.0.0-alpha.5"},
     "evidence": {
       "type": "object",
       "required": ["schema", "run_id", "goal_id", "goal_revision", "revision", "base", "delivery_hash", "state", "configured_checks_passed", "calls"],

@@ -55,13 +55,9 @@ func (r *Run) repairGoal(x *Attempt) {
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
 	passed := r.passedChecks(x)
-	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind), passed, x.Tests)
+	action := g.RepairAction(x.Kind, r.minimumRepairAttempts(x.Kind))
 	r.recordRepair(x, class, key, action, passed)
-	switch action {
-	case "stop_no_progress":
-		r.stopGoal("no progress: " + reason)
-		return
-	case "stop_budget":
+	if action == "stop_budget" {
 		r.stopGoal("goal repair budget exhausted: " + reason)
 		return
 	}

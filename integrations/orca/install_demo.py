@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 
-VERSION = '4.0.0-alpha.4'
+VERSION = '4.0.0-alpha.5'
 PROTOCOL = 'swarm/4'
 POLICY = 'native/3'
 GROUPS = {'controller': 'group/swarm-controller', 'worker': 'group/swarm-worker'}

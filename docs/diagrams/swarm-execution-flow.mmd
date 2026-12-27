@@ -23,13 +23,13 @@ flowchart TD
     G --> H[运行注册检查与证据核验]
     H --> I{Goal Judge}
     I -- 达标 --> J[生成交付哈希与 Worktree]
-    I -- 缺口且有预算 --> K[创建修订并有限重规划]
+    I -- 可恢复失败 --> K[新建修订并重规划]
     K --> F
-    I -- 必须由用户决定 --> L[Decision Inbox<br/>暂停相关依赖，其他任务继续]
+    I -- 需要批准 --> L[Decision Inbox<br/>暂停相关依赖]
     L --> M{用户决定}
     M -- 批准 --> G
-    M -- 拒绝 --> K
-    I -- 结果未知或预算耗尽 --> N[blocked<br/>保留现场，等待核销]
+    M -- 拒绝或过期 --> N
+    I -- 未知结果、额度耗尽或达到上限 --> N[blocked<br/>保留现场，核销未知结果]
     J --> O[工作台读取回执、证据和交付]
 
     classDef input fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a

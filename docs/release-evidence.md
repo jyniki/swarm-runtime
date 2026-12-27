@@ -1,8 +1,20 @@
-# Runtime 4.0.0-alpha.4 · 开发候选验收
+# Runtime 4.0.0-alpha.5 · 开发候选验收
+
+本页按提交记录历史行为；同一 Alpha 中后续候选发生变化时，必须以当前候选的源码和验收为准。早期 Build 样本不能替代当前候选的验证。
 
 生成检查需在 `--confirm` 前传入独立的 `CLIENT_UUID`。`TestDraftInference` 和 `TestStudioInferenceTimeout` 分别核对草稿回执和托管请求头，错误编号在发请求前拒绝。验证方式见[生成检查](model-chain.md)。下列历史包和指纹均不作为本版的发布证明。
 
 完整交付使用自建 Git Demo 和回环模型。运行时使用 `swarm/4`、`native/3` 与本地 `swarm/task-v1`，仅需总控与执行服务；[四字段示例](model-chain.md)不含密钥。
+
+## 当前候选的返工验收
+
+`make acceptance` 使用隔离 Git 项目。`TestRepeatedIdenticalFailureEventuallyDelivers` 要求相同缺口和相同检查通过数连续出现四次，第五版同时满足两个检查，只有最终修订的回执和哈希可用于验收。`TestGoalRejectionCycleAndRevisedHistory` 覆盖评审拒绝 A → B → A 后继续排队。`TestChangingPatchWithoutCheckProgressHonoursOnlyExplicitLimit` 要求显式上限为 12 时恰好返工 12 次，仍失败时不能标记交付。
+
+## 历史构建：Runtime 4.0.0-alpha.4
+
+`c48b34f3e06b4c09ac94640de09b927c947266cc` 的 macOS arm64 与 Linux amd64 原生复验使用 Go 1.26.12，七项程序和归档摘要一致。CLI 和 Studio Build 86 分别完成双节点交付；另测两次短断线、临时服务重启与移交，以及客户端离线 48 秒期间评审拒绝后仅重做一项任务。额度信号已达、最终回执丢失时，两次重启后核销原尝试，未放行续调。若信号和回执都丢失，在协调器获知前仍可能有新请求。
+
+CLI、Studio、T3、模拟聊天身份的 Orca MCP 和 Multica 分别完成一个 Run、两个并行 Worker、一次集成，五份补丁均独立重放通过。使用回环模型，不能证明供应商身份、真实额度、正式宿主或当前版本可用。
 
 ## 历史构建：Runtime 4.0.0-alpha.3
 

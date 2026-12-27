@@ -40,7 +40,7 @@ class LabModes(unittest.TestCase):
                                               policy_version='native/3', stays='turn', effort='auto', routing='order'))
             reply = connection.return_value.getresponse.return_value
             reply.status = 200
-            for change in [{}, dict(version='4.0.0-alpha.3'), dict(version='4.0.0-alpha.5')]:
+            for change in [{}, dict(version='4.0.0-alpha.4'), dict(version='4.0.0-alpha.6')]:
                 with self.subTest(change=change):
                     connection.reset_mock()
                     reply.read.side_effect = [json.dumps(dict(health, **change)).encode(), b'[]']

@@ -217,10 +217,11 @@ func TestGoalBoundedRepair(t *testing.T) {
 		t.Fatal("failed to repair check", r.Goal)
 	}
 	q.Checks = []string{"fail"}
+	q.Policy.Budget.MaxRepairs = 1
 	r, err = en.create(context.Background(), q, uid())
 	must(t, err)
 	r = waitFor(t, en, r.ID, "blocked")
-	if r.Goal.Repairs != 1 || !strings.Contains(r.Reason, "no progress") || r.Goal.Verified {
+	if r.Goal.Repairs != 1 || !strings.Contains(r.Reason, "budget exhausted") || r.Goal.Verified {
 		t.Fatal("unbounded retries or false verification", r.Reason)
 	}
 }
@@ -465,20 +466,19 @@ func TestGoalRejectionCycleAndRevisedHistory(t *testing.T) {
 	r := &Run{ID: uid(), Request: q, State: "running", Epoch: 1, Revision: 1, Tasks: q.Tasks}
 	must(t, initGoal(r, c))
 	r.Request.Commander = "codex"
-	r.Goal.Budget.MaxRepairs = 4
-	for i, content := range []string{"first", "second", "first"} {
+	for _, content := range []string{"first", "second", "first"} {
 		r.State = "running"
 		r.Tasks = q.Tasks
 		integration := &Attempt{ID: uid(), Task: "@integration", Kind: "integration", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Hash: digest([]byte(content)), Passed: true}}
 		review := &Attempt{ID: uid(), Task: "@review", Kind: "review", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Text: "new wording " + uid()}}
 		r.Attempts = append(r.Attempts, integration, review)
 		applyReceipt(r, review)
-		if i < 2 && r.State != "queued" {
+		if r.State != "queued" {
 			t.Fatal("premature stop")
 		}
 	}
-	if r.State != "blocked" || r.Goal.Repairs != 2 || len(r.Goal.History) != 2 || r.Goal.RepairLog[2].Action != "stop_no_progress" {
-		t.Fatal("rephrasing a repeated failure caused another repair")
+	if r.State != "queued" || r.Goal.Repairs != 3 || len(r.Goal.History) != 3 || r.Goal.RepairLog[2].Action != "replan" {
+		t.Fatal("repeated review failure stopped without an explicit limit")
 	}
 }
 

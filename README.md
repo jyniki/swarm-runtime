@@ -1,4 +1,4 @@
-# Swarm Runtime 4.0.0-alpha.4
+# Swarm Runtime 4.0.0-alpha.5
 
 [![Offline verification](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml) [![Security checks](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -28,7 +28,7 @@ python3 -B integrations/quickstart.py --verify "$trial/result"
 
 ## 产品能力
 
-Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提供项目、目标范围、不可破坏项和验收检查，Runtime 负责识别项目基线、规划任务、并行执行、集成验证、有限返工、记录证据并交付 Git Worktree。工作台只负责发起请求和展示结果，不能绕过 Runtime 直接派工。
+Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提供项目、目标范围、不可破坏项和验收检查，Runtime 负责识别项目基线、规划任务、并行执行、集成验证、持续返工、记录证据并交付 Git Worktree。工作台只负责发起请求和展示结果，不能绕过 Runtime 直接派工。
 
 |能力|行为|结果|
 |---|---|---|
@@ -36,7 +36,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 |Codex 总控|调查、规划、集成、评审和重规划|一个 Run 只有一个有效总控|
 |Jcode 并行|按文件和任务范围并行开发、测试和修复|独立 Worktree 隔离，结果带回执|
 |原生路由|显式选择总控和 Worker 模型，按任务逐轮选择推理强度|请求、建议、发送与服务报告的档位分开记录，未报告为 `unknown`|
-|自主修复|集成失败、检查失败或评审拒绝时有限重规划|普通失败不会直接丢失整个 Run，预算或无进展时停止|
+|自主修复|集成失败、检查失败或评审拒绝时持续修复与重规划|默认不设返工次数上限，不因重复缺口或暂时没有进展自动停止|
 |证据交付|检查结果、交付哈希、回执、事件和审查意见绑定到目标修订|可以复核“改了什么、为什么完成、依据是什么”|
 |恢复与幂等|断线、重启、响应丢失和重复键按原操作核销|不因重连自动重复派工或重复收费|
 |多工作台|CLI、Studio、Orca、T3、Multica 平级接入|任选一个入口使用，不要求其他工作台在线|
@@ -167,7 +167,7 @@ swarmctl route-check
 
 `inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。
 
-新建实例默认不设总时长、尝试、返工或模型调用次数上限。可选的 `max_run_seconds` 包含暂停时间，`max_attempts` 限制执行尝试次数。自动返工按[检查进展](docs/goal-contract.md#执行与停止规则)决定是否继续；重复缺口或连续两轮重规划没有可核验的进展时停止。除完整检查外，`go test -json ./...` 在测试清单不变且失败集合严格缩小时也计入进展，但不代表通过。单次操作超时和审批过期仍有效。可选的 `max_inference_requests` 限制实例内单次 Run 的请求数，Goal 的 `budget.max_requests` 在同一目标的多次 Run 间累计。两者均省略时只记次数。服务商明确报告额度耗尽后，停止该 Run 的新模型请求。当前契约不接受金额预算字段。
+新建实例默认不设总时长、尝试、返工、模型调用或追问次数上限。用户明确设置的 `max_run_seconds`、`max_attempts`、Goal 的 `budget.max_repairs` 或 `max_inference_requests` 仍然生效；Goal 的 `budget.max_requests` 在同一目标的多次 Run 间累计。未设置时只记录次数，不把重复缺口或连续没有新进展作为停止条件；自动返工会继续到目标达标或遇到明确的停止条件。服务商明确报告额度耗尽后，停止该 Run 的新模型请求。单次操作超时、授权边界、未知结果核销及用户取消仍按各自规则处理。当前契约不接受金额预算字段。
 
 ## 验证和发布
 

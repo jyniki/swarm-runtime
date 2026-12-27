@@ -1,4 +1,4 @@
-# Swarm Runtime 4.0.0-alpha.4
+# Swarm Runtime 4.0.0-alpha.5
 
 [简体中文](README.md) · English · [Architecture](#architecture) · [Clients](#choose-one-client) · [Release evidence](docs/release-evidence.md) · [Apache 2.0](LICENSE)
 
@@ -65,11 +65,11 @@ One coordinator owns scheduling, grants, SQLite state, receipts and delivery. Cl
 
 ## From goal to delivery
 
-![Validation, parallel execution, review, bounded repair, decisions and delivery](docs/diagrams/rendered/swarm-execution-flow.en.svg)
+![Validation, parallel execution, review, continuous repair, decisions and delivery](docs/diagrams/rendered/swarm-execution-flow.en.svg)
 
 [Diagram source](docs/diagrams/swarm-execution-flow.en.mmd) · [Goal policy](docs/goal-contract.md) · [Receipts and events](docs/turns.md)
 
-The coordinator pins the baseline and grant, records attempts against a revision and checks the integrated result. A failed check can lead to a bounded repair. A decision pauses affected work. A lost response calls for a receipt lookup with the original key, not a new submission. Closing a client does not cancel a run. The coordinator must stay online.
+The coordinator pins the baseline and grant, records attempts against a revision and checks the integrated result. Failed checks and rejected reviews keep the run in repair until the goal is met or an explicit stop condition applies. A decision pauses affected work. A lost response calls for a receipt lookup with the original key, not a new submission. Closing a client does not cancel a run. The coordinator must stay online.
 
 ## Configure a model-backed project
 
@@ -115,7 +115,7 @@ Before a live demo, run `python3 -B integrations/live.py --preflight` from the b
 
 Add `--providers /absolute/path/to/providers.json` to use a Studio export directly. An invalid or missing export never falls back to the default file. Live execution with an explicit file also requires `--expect-policy` with the `policy_fingerprint` from the reviewed preflight. Keys stay in the process environment and are not part of the export or fingerprint.
 
-New configurations do not impose a total runtime, attempt, repair or model request cap. Set `max_run_seconds` (including paused time), `max_attempts` or the Goal’s `budget.max_repairs` to opt in. A repeated gap stops automatic repair, as do two consecutive replans without verified progress. For `go test -json ./...`, a strict subset of the previous best failures on the same test inventory also counts as progress. Only a successful command earns a check receipt. Operation timeouts and approval expiry still apply. Set `max_inference_requests` to opt into a request limit; `budget.max_requests` on a Goal counts across its runs. The coordinator records one reservation per generation, including each remote tool follow-up. An explicit provider quota error stops further worker grants in that run. Previously granted calls may still complete. See [remote execution](docs/dual-node.md).
+New configurations do not impose a total runtime, attempt, repair, model request or follow-up question cap. Explicitly configured `max_run_seconds` (including paused time), `max_attempts`, Goal `budget.max_repairs`, `max_inference_requests` and Goal `budget.max_requests` still apply. Without an explicit cap, repeated gaps and consecutive replans without verified progress do not stop automatic repair; it continues until the Goal is met or an explicit stop condition applies. Single-operation timeouts, authorization boundaries, unknown-outcome reconciliation and user cancellation remain in effect. An explicit provider quota error stops further model grants in that run. Previously granted calls may still complete. See [remote execution](docs/dual-node.md).
 
 `route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 13 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `quota_exhausted` and `rate_limited`.
 ## Choose one client

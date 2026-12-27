@@ -2,7 +2,7 @@
 package protocol
 
 const Version = "swarm/4"
-const RuntimeVersion = "4.0.0-alpha.4"
+const RuntimeVersion = "4.0.0-alpha.5"
 const MaxPayload = 4 << 20
 
 type Command struct {

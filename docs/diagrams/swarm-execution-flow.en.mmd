@@ -23,13 +23,13 @@ flowchart TD
     G --> H[Run registered checks and verify evidence]
     H --> I{Goal Judge}
     I -- Pass --> J[Deliver worktree and patch hash]
-    I -- Repair allowed --> K[Revise and replan]
+    I -- Recoverable failure --> K[Revise and replan]
     K --> F
-    I -- Decision needed --> L[Decision Inbox<br/>Pause affected tasks only]
+    I -- Approval needed --> L[Decision Inbox<br/>Pause affected tasks]
     L --> M{User decision}
     M -- Approve --> G
-    M -- Reject --> K
-    I -- Uncertain or out of budget --> N[blocked<br/>Preserve state for review]
+    M -- Reject or expire --> N
+    I -- Unknown outcome, quota or explicit cap --> N[blocked<br/>Preserve state and reconcile unknowns]
     J --> O[Inspect receipt, evidence and diff]
 
     classDef input fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
