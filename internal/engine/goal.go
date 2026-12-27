@@ -66,7 +66,7 @@ func initGoal(r *Run, c Config) error {
 	if b.MaxRepairs == 0 {
 		b.MaxRepairs = min(c.MaxAttempts, 2)
 	}
-	if b.MaxAttempts < 1 || b.MaxAttempts > c.MaxAttempts || b.MaxSeconds < 1 || b.MaxSeconds > c.MaxSeconds || b.MaxRequests < 1 || b.MaxRequests > c.MaxRequests || b.MaxRepairs < 0 || b.MaxRepairs > c.MaxAttempts {
+	if b.MaxAttempts < 1 || b.MaxAttempts > c.MaxAttempts || b.MaxSeconds < 1 || b.MaxSeconds > c.MaxSeconds || b.MaxRequests < 0 || c.MaxRequests > 0 && b.MaxRequests > c.MaxRequests || b.MaxRepairs < 0 || b.MaxRepairs > c.MaxAttempts {
 		return errors.New("invalid or excessive goal budget")
 	}
 	if len(p.Criteria) == 0 {

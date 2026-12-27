@@ -316,7 +316,7 @@ func RunCLI(ctx context.Context, args []string) error {
 	if one(op, "doctor", "route-check") {
 		return diagnosticCLI(ctx, op)
 	}
-	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-receipt") {
+	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-worker", "node-receipt") {
 		c, e := config()
 		if e != nil {
 			return e
@@ -331,6 +331,8 @@ func RunCLI(ctx context.Context, args []string) error {
 			}
 			defer claim.release()
 			return serve(ctx, c, claim.owner)
+		case "node-worker":
+			return serveWorkerChannel(ctx, c, os.Stdin, os.Stdout)
 		case "nodes":
 			return nodesCLI(ctx, c, args)
 		case "project":

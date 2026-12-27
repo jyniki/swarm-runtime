@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -47,19 +48,49 @@ func countRequests(id string) int {
 		return 0
 	}
 	n, e := strconv.Atoi(string(b))
-	if e != nil {
-		return 1 << 30
+	if e != nil || n < 0 {
+		return math.MaxInt
 	}
 	return n
 }
+func requestCeiling(limit int) int {
+	if limit == 0 {
+		return math.MaxInt
+	}
+	return limit
+}
+
+func goalRequestLimit(g *GoalState, configured int) int {
+	if g.PriorRequests < 0 {
+		return -1
+	}
+	if g.Budget.MaxRequests == 0 {
+		return configured
+	}
+	if g.Budget.MaxRequests <= g.PriorRequests {
+		return -1
+	}
+	return min(requestCeiling(configured), g.Budget.MaxRequests-g.PriorRequests)
+}
+
 func reserve(ctx context.Context, id string, max, count int) error {
 	return reserveWithQuota(ctx, id, max, count, nil)
 }
 
-type workerQuota struct{ exhausted atomic.Bool }
+type workerQuota struct {
+	exhausted atomic.Bool
+	peer      *workerChannel
+}
+
+func (q *workerQuota) stop() {
+	if q != nil && q.exhausted.CompareAndSwap(false, true) && q.peer != nil {
+		q.peer.stop()
+	}
+}
 
 func (q *workerQuota) stopped() bool { return q != nil && q.exhausted.Load() }
 
+var errRequestLimit = errors.New("model request budget exhausted")
 var errWorkerQuota = errors.New("worker quota exhausted")
 
 func reserveWithQuota(ctx context.Context, id string, max, count int, quota *workerQuota) error {
@@ -72,15 +103,25 @@ func reserveWithQuota(ctx context.Context, id string, max, count int, quota *wor
 		return errWorkerQuota
 	}
 	n := countRequests(id)
-	if count <= 0 || n < 0 || count > max-n {
-		return errors.New("model request budget exhausted")
+	if count <= 0 || max < 0 || count > requestCeiling(max)-n {
+		return errRequestLimit
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if quota != nil && quota.peer != nil {
+		if err := quota.peer.allow(ctx); err != nil {
+			return err
+		}
 	}
 	return atomicFile(filepath.Join(runDir(id), "requests"), []byte(strconv.Itoa(n+count)))
 }
 
 type Relay struct {
 	quota       *workerQuota
-	quotaDenied atomic.Bool
+	workerCtx   context.Context
+	stopWorker  context.CancelFunc
+	workerErr   error
 	admission   sync.Mutex
 	mu          sync.Mutex
 	firstSend   time.Time
@@ -100,8 +141,8 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 		return -1, http.StatusConflict
 	}
 	if err := reserveWithQuota(ctx, id, max, 1, p.quota); err != nil {
+		p.finishWorker(err)
 		if errors.Is(err, errWorkerQuota) {
-			p.quotaDenied.Store(true)
 			return -1, http.StatusConflict
 		}
 		return -1, http.StatusForbidden
@@ -115,7 +156,21 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	return index, 0
 }
 
-func (p *Relay) close() { p.srv.Close() }
+func (p *Relay) finishWorker(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopWorker != nil && p.workerErr == nil {
+		p.workerErr = err
+		time.AfterFunc(time.Second, p.stopWorker)
+	}
+}
+
+func (p *Relay) close() {
+	if p.stopWorker != nil {
+		p.stopWorker()
+	}
+	p.srv.Close()
+}
 func (p *Relay) snapshot() []Route {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,10 +178,12 @@ func (p *Relay) snapshot() []Route {
 }
 
 func (p *Relay) workerOutcome(err error) ([]Route, error) {
-	if p.quotaDenied.Load() {
-		err = errWorkerQuota
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.workerErr != nil {
+		err = p.workerErr
 	}
-	return p.snapshot(), err
+	return append([]Route{}, p.rows...), err
 }
 
 // Each attempt owns exactly one Agent turn. Tool rounds on the same relay
@@ -190,6 +247,9 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	}
 	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid(), quota: c.workerQuota}
 
+	if kind == "worker" {
+		p.workerCtx, p.stopWorker = context.WithCancel(ctx)
+	}
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Header.Get("Authorization") != "Bearer "+p.token {
 			http.Error(w, "unauthorized", 401)
@@ -226,12 +286,15 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		// A client can finish its turn on [DONE] before the upstream sends
 		// EOF. Publish metadata before forwarding the corresponding bytes.
 		publish := func() {
-			if p.quota != nil && row.Failure == "quota_exhausted" {
-				p.quota.exhausted.Store(true)
+			if row.Failure == "quota_exhausted" {
+				p.quota.stop()
 			}
 			p.mu.Lock()
 			p.rows[index] = row
 			p.mu.Unlock()
+			if row.Failure == "quota_exhausted" {
+				p.finishWorker(errWorkerQuota)
+			}
 		}
 		sub, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(q.Context(), cancel)

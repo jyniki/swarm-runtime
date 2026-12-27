@@ -82,7 +82,7 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	c.Providers = idleProviders(t)
 	routes, err := checkRoutes(ctx, c)
 	must(t, err)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))

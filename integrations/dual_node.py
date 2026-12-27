@@ -58,26 +58,30 @@ import hashlib, json, os, subprocess, sys
 from pathlib import Path
 home=Path.home()
 exe=home/'.local/opt/swarm'/RELEASE/'swarmctl' if RELEASE else home/'.local/bin/swarmctl'
-def checked(*args, **kwargs):
+def checked(*args, stream=False, **kwargs):
     if RELEASE and exe.resolve(strict=True)!=exe:raise SystemExit('unexpected release symlink')
     with exe.open('rb') as program:
         digest=hashlib.sha256(program.read()).hexdigest()
         if digest!=EXPECTED:raise SystemExit('unexpected peer binary')
         fd=program.fileno()
-        return digest,subprocess.check_output([exe,*args],executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),**kwargs)
+        command=subprocess.check_call if stream else subprocess.check_output
+        return digest,command([exe,*args],executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),**kwargs)
 """
 
 NODE_WRAPPER = r"""
 import time
 base=Path(__file__).resolve().parent
+op=sys.argv[1]
+if op not in ('node-probe','node-exec','node-worker','node-receipt'):raise SystemExit(2)
+env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
+if op=='node-worker':
+    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home)[1])
+    checked(op,stream=True,env=env,cwd=base)
+    raise SystemExit(0)
 raw=sys.stdin.buffer.read()
 job=json.loads(raw)
-op=sys.argv[1]
-if op not in ('node-probe','node-exec','node-receipt'):raise SystemExit(2)
-env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
-if job.get('model_policy'):
-    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin')
-    env.update(demo_providers(home)[1])
+if job.get('model_policy') and op=='node-probe':
+    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home)[1])
 _,reply=checked(op,input=raw,env=env,cwd=base)
 if op=='node-exec' and not job.get('model_policy') and job['Task']['id']=='lost':
     if not (base/'state/node-jobs'/job['ID']/'receipt.json').is_file():raise SystemExit(99)

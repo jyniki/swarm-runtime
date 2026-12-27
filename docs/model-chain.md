@@ -70,7 +70,13 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 
 本机 Swarm Studio 还能在项目、实例启动标识、程序、授权和策略均核对后，由用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID`。运行中的 Studio 服务使用其原环境向每个唯一地址的 `/models` 发起认证 GET。未授权或只读请求不执行目录核验；该操作不进入任务引擎、不发送任务内容，不发出推理请求。输出仅含两个角色、模型名和目录状态，不含 URL、密钥、模型目录原文或响应正文。相同地址与凭据合并为一次请求，不同凭据分开。目录不支持、模型未列出、认证失败、无权限、429、重定向、超时与未知响应分别标记。它只能检查目录，不能确认推理能力、费用或额度。
 
-### 单独测试一次生成
+### 请求计数
+
+新建实例默认不设模型请求次数上限。`max_inference_requests` 与 Goal 的 `budget.max_requests` 均可选；省略或 `0` 表示该层不额外限制，负数无效。明确配置的实例限制仍是上界。Goal 继承实例默认值，累计之前 Run 的请求，追问在有限额度下须给执行留一次机会。已有配置中的正整数仍有效。测试脚本可单独设置小上限以复验停止行为。
+
+次数达到显式上限与服务商返回 `quota_exhausted` 是两个独立原因。即使不设次数上限，超时、取消、授权、返工和无进展检查仍然生效。
+
+## 单独测试一次生成
 
 仅限 `studio setup` 创建的、已配置双通道和控制权限的本机实例。保持原服务运行，在同一 `SWARM_HOME` 下使用该实例的 `instance`、`binding` 和当前 `boot_id`。先核对 `swarmctl studio providers INSTANCE BINDING` 的地址和模型，再按需选择一条命令。每次显式确认最多向选中的通道发出一个可能计费的请求。
 
@@ -96,7 +102,7 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 
 ## 观测边界
 
-`swarmctl evidence RUN_ID` 中 `effort_reason` 是规则命中原因。`requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、内建目标和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。每次本机生成请求预留一次，判档不发请求。
+`swarmctl evidence RUN_ID` 中 `effort_reason` 是规则命中原因。`requested_effort`、`target_effort`、`sent_effort` 分别记录客户端请求、内建目标和实际发送档位。`sent_model` 使用供应商限定名，`served_model` 只取生成响应，缺失或不符不能认定成功。不要从请求推断 `effective_effort` 或费用；无回执分别为 `unknown` 和 `null`。本机与远端每次生成前各计一次许可，判档不发请求。计数反映已发放的许可，断线时可能高于到达服务商的请求数。
 
 ### 服务报告的生效档位
 
@@ -129,7 +135,7 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --worker-quota`。两个本机 Jcode Worker 都发出首个请求后，回环服务向其中一个返回额度耗尽，另一个收到工具调用。预期上游只有 3 次请求（规划 1 次、Worker 各 1 次）。工具续调在本机被拒绝，不占用额外请求或返工次数。Run 停在 `blocked`，`blocking_attempt` 指向收到额度错误的 Worker，无集成或交付。
 
-停止范围是当前 Run 的并行本机 Jcode 请求。已获准的请求可能继续完成；不会撤销远端请求或停用其他 Run。限流、未说明原因的 429、401 和 403 不触发并行额度停止。若有结果未知的操作，仍须先核销。
+停止范围是当前 Run 的本机与远端 Jcode 请求。远端经同一 SSH 通道逐次申请，协调器收到明确额度信号后拒绝后续申请。已获准的请求可能继续完成；不会停用其他 Run。限流、未说明原因的 429、401 和 403 不触发并行额度停止。若有结果未知的操作，仍须先核销。
 
 ## 真实模型验收前的离线预检
 

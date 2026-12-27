@@ -100,7 +100,7 @@ func executeWorkerTurn(ctx context.Context, c Config, r *Run, t Task, a *Attempt
 		tools = "read,glob,grep"
 	}
 	session := workerSession{runID: r.ID, poolTools: c.JcodeTools, relay: proxy, trace: trace, diagnostic: diag}
-	response, e := registry.worker(session).Execute(ctx, adapter.WorkerRequest{Directory: wd, Home: h, Tools: tools, Goal: t.Goal, Acceptance: t.Acceptance, Instructions: slices.Clone(r.Instructions), Evidence: slices.Clone(evidence), Write: slices.Clone(t.Write)})
+	response, e := registry.worker(session).Execute(proxy.workerCtx, adapter.WorkerRequest{Directory: wd, Home: h, Tools: tools, Goal: t.Goal, Acceptance: t.Acceptance, Instructions: slices.Clone(r.Instructions), Evidence: slices.Clone(evidence), Write: slices.Clone(t.Write)})
 	rows, e := proxy.workerOutcome(e)
 
 	if e != nil {

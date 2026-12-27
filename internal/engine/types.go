@@ -114,7 +114,7 @@ type Config struct {
 	MaxTasks         int                 `json:"max_tasks"`
 	MaxAttempts      int                 `json:"max_attempts"`
 	MaxSeconds       int                 `json:"max_run_seconds"`
-	MaxRequests      int                 `json:"max_inference_requests"`
+	MaxRequests      int                 `json:"max_inference_requests,omitempty"`
 	Providers        adapter.Endpoints   `json:"providers"`
 	CommanderAdapter string              `json:"commander_adapter"`
 	WorkerAdapter    string              `json:"worker_adapter"`
@@ -134,7 +134,7 @@ type Node struct {
 }
 
 func defaults() Config {
-	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Native, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
+	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Native, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
 }
 func config() (Config, error) {
 	c := defaults()
@@ -160,7 +160,7 @@ func config() (Config, error) {
 	if err := store.Validate(home(), c.Instance); err != nil {
 		return c, err
 	}
-	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 1 || c.Timeout < 1 || c.MaxSeconds < 1 {
+	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 0 || c.Timeout < 1 || c.MaxSeconds < 1 {
 		return c, errors.New("limits must be positive")
 	}
 	if c.adapters, e = buildAdapterRegistry(c); e != nil {

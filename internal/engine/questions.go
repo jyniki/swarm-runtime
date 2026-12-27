@@ -66,7 +66,14 @@ func (en *Engine) recoverQuestions() error {
 // A side question consumes at most one turn (local assessment and one generation).
 // Keep at least one further turn for execution and stop when the request quota is exhausted.
 func questionLimit(c Config, r *Run) int {
-	return min(c.MaxRequests, r.Goal.Budget.MaxRequests-r.Goal.PriorRequests) - 1
+	limit := goalRequestLimit(r.Goal, c.MaxRequests)
+	if limit == 0 {
+		return 0
+	}
+	if limit <= 1 {
+		return -1
+	}
+	return limit - 1
 }
 func questionsAllowed(c Config, r *Run) bool {
 	if c.StudioDemo || c.DemoSessions || r == nil || r.Goal == nil || r.Request.Source != "studio" || r.Request.Commander != "codex" || !safeID.MatchString(r.ID) {
@@ -75,7 +82,7 @@ func questionsAllowed(c Config, r *Run) bool {
 	if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || r.CancelRequested || r.hasUnknown() || one(r.State, "cancelled", "cancelling") || !r.checksMatch(c) {
 		return false
 	}
-	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) <= questionLimit(c, r)-1
+	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) < requestCeiling(questionLimit(c, r))
 }
 
 func (en *Engine) questionAvailable(r *Run) bool {

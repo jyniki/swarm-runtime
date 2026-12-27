@@ -228,7 +228,7 @@ func TestQuestionBounds(t *testing.T) {
 	h := en.api("test-local-token")
 	for _, change := range []func(*Run){
 		func(r *Run) { r.Goal.Budget.MaxRequests = 1 },
-		func(r *Run) { r.Goal.PriorRequests = r.Goal.Budget.MaxRequests - 1 },
+		func(r *Run) { r.Goal.Budget.MaxRequests = 6; r.Goal.PriorRequests = 5 },
 		func(r *Run) { r.Deadline = 0 },
 		func(r *Run) { r.ModelPolicy = "" },
 		func(r *Run) { r.Epoch++ },
@@ -350,5 +350,22 @@ func TestQuestionKeysAndLostResponse(t *testing.T) {
 	callQuestion(t, h, ask, "55B97F96-5A83-480F-B7ED-51E130027005", in, 409)
 	if countRequests(r.ID) != 1 {
 		t.Fatal("replayed uncertain request")
+	}
+}
+
+func TestUnlimitedQuestionsKeepCountingAndHonourExplicitLimits(t *testing.T) {
+	en, r := questionFixture(t)
+	r.Goal.PriorRequests = 170
+	must(t, reserve(t.Context(), r.ID, en.c.MaxRequests, 129))
+	if !questionsAllowed(en.c, r) {
+		t.Fatal("default count blocked a question")
+	}
+	r.Goal.Budget.MaxRequests = 301
+	if !questionsAllowed(en.c, r) {
+		t.Fatal("two remaining requests should permit a question")
+	}
+	must(t, reserve(t.Context(), r.ID, questionLimit(en.c, r), 1))
+	if questionsAllowed(en.c, r) {
+		t.Fatal("last request reserved for execution")
 	}
 }

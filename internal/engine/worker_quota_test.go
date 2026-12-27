@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/workers"
 )
 
 func TestWorkerQuotaStopsSiblingGeneration(t *testing.T) {
@@ -161,5 +163,42 @@ func TestWorkerQuotaSurvivesParallelReceipts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorkerQuotaEndsClientBackoffBeforeReceiptDeadline(t *testing.T) {
+	c, repo := fixture(t)
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(429)
+		io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+	}))
+	defer upstream.Close()
+	c.Providers = nativeEndpoints(t, upstream.URL)
+	c.workerQuota = new(workerQuota)
+	probe := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(probe, "jcode"), []byte(`#!/usr/bin/env python3
+import http.client, os, pathlib, re, time
+address = re.search(r'base_url = "http://([^/]+)/v1"', (pathlib.Path.home()/'config.toml').read_text()).group(1)
+client = http.client.HTTPConnection(address, timeout=2)
+client.request('POST', '/v1/chat/completions', '{"model":"group/swarm-worker"}', {'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
+client.getresponse().read()
+time.sleep(15)
+`), 0700))
+	t.Setenv("PATH", probe+":"+os.Getenv("PATH"))
+	t.Setenv("SWARM_JCODE_MODE", "independent")
+	policy, err := checkRoutes(t.Context(), c)
+	must(t, err)
+	work := task("inspect", "jcode")
+	r := &Run{ID: uid(), ModelPolicy: policy.Fingerprint, Tasks: []Task{work}}
+	a := &Attempt{ID: uid(), Kind: "worker", Task: work.ID}
+	must(t, os.MkdirAll(attemptDir(r, a), 0700))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var diag workers.JcodeDiagnostic
+	_, _, rows, err := executeWorkerTurn(ctx, c, r, work, a, repo, nil, nil, &diag)
+	if !errors.Is(err, errWorkerQuota) || ctx.Err() != nil || len(rows) != 1 || rows[0].Failure != "quota_exhausted" || calls.Load() != 1 {
+		t.Fatalf("client outlived confirmed quota: err=%v, deadline=%v, calls=%d", err, ctx.Err(), calls.Load())
 	}
 }

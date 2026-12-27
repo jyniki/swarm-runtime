@@ -23,7 +23,7 @@ func TestCandidateChannelIsolation(t *testing.T) {
 	gitAt(t, repo, "config", "push.followTags", "true")
 	gitAt(t, repo, "-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", "tag", "-a", "private", "-m", "local tag")
 	c.Publish = map[string]string{"sample": "hub"}
-	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: gitAt(t, repo, "rev-parse", "HEAD"), Task: task("write", "one", "a"), Timeout: 30, Requests: 1}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: gitAt(t, repo, "rev-parse", "HEAD"), Task: task("write", "one", "a"), Timeout: 30}
 	out, err := node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	if out.Error != "" {

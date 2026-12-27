@@ -115,6 +115,8 @@ Before a live demo, run `python3 -B integrations/live.py --preflight` from the b
 
 Add `--providers /absolute/path/to/providers.json` to use a Studio export directly. An invalid or missing export never falls back to the default file. Live execution with an explicit file also requires `--expect-policy` with the `policy_fingerprint` from the reviewed preflight. Keys stay in the process environment and are not part of the export or fingerprint.
 
+New configurations do not cap model calls by default. Set `max_inference_requests` to opt into a request limit; `budget.max_requests` on a Goal counts across its runs. The coordinator records one reservation per generation, including each remote tool follow-up. An explicit provider quota error stops further worker grants in that run. Previously granted calls may still complete. See [remote execution](docs/dual-node.md).
+
 `route-check` checks configuration without contacting providers. After `make build`, run `python3 -B integrations/test_native_routes.py bin/swarmctl` for 13 loopback scenarios. See [native routing](docs/model-chain.md). Use `swarmctl inspect RUN_ID` to distinguish `quota_exhausted` and `rate_limited`.
 ## Choose one client
 

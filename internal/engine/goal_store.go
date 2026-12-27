@@ -55,10 +55,14 @@ func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	g.RepairLog = old.Goal.RepairLog
 	g.Revision = old.Goal.Revision + 1
 	g.AttemptsUsed = old.Goal.AttemptsUsed
-	g.PriorRequests = old.Goal.PriorRequests + max(old.Requests, countRequests(old.ID))
+	used := max(old.Requests, countRequests(old.ID))
+	if old.Goal.PriorRequests < 0 || used >= requestCeiling(g.Budget.MaxRequests)-old.Goal.PriorRequests {
+		return errGoalBudgetExhausted
+	}
+	g.PriorRequests = old.Goal.PriorRequests + used
 	g.Repairs, g.LastGap = old.Goal.Repairs, old.Goal.LastGap
 	r.Deadline = old.Deadline
-	if g.AttemptsUsed >= g.Budget.MaxAttempts || g.PriorRequests >= g.Budget.MaxRequests || r.Deadline <= time.Now().Unix() {
+	if g.AttemptsUsed >= g.Budget.MaxAttempts || r.Deadline <= time.Now().Unix() {
 		return errGoalBudgetExhausted
 	}
 	for i := range g.Decisions {

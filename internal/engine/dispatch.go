@@ -72,7 +72,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return nil
 	}
 	config := en.c
-	if kind == "worker" && node == "local" && one(t.Action, "", "jcode") {
+	if kind == "worker" && one(t.Action, "", "jcode") {
 		if quota == nil {
 			quota = new(workerQuota)
 		}
@@ -82,9 +82,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		if g.AttemptsUsed >= g.Budget.MaxAttempts {
 			return en.state(r, "blocked", "goal attempt budget exhausted")
 		}
-		config.MaxRequests = min(config.MaxRequests, g.Budget.MaxRequests-g.PriorRequests)
+		config.MaxRequests = goalRequestLimit(g, config.MaxRequests)
 		if kind != "integration" && (kind != "worker" || one(t.Action, "", "jcode")) {
-			if countRequests(r.ID) > config.MaxRequests-1 {
+			if countRequests(r.ID) >= requestCeiling(config.MaxRequests) {
 				return en.state(r, "blocked", "goal request budget exhausted")
 			}
 		}

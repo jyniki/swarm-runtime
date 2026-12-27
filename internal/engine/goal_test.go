@@ -537,3 +537,30 @@ func TestRepairEvidenceDoesNotEscapeItsScope(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalExplicitRequestLimitAcrossRuns(t *testing.T) {
+	for _, limit := range []int{0, 2} {
+		c, q := goalDemo(t)
+		q.Policy.GoalID = "carry"
+		q.Policy.Budget.MaxRequests = limit
+		en, err := engine(c)
+		must(t, err)
+		r, err := en.create(t.Context(), q, uid())
+		must(t, err)
+		if r.Goal.Budget.MaxRequests != limit {
+			t.Fatal("unexpected default request limit")
+		}
+		must(t, reserve(t.Context(), r.ID, limit, 2))
+		r.State = "cancelled"
+		must(t, en.store.record(r, "cancelled", nil))
+		next, err := en.create(t.Context(), q, uid())
+		en.store.close()
+		if limit > 0 {
+			if err == nil {
+				t.Fatal("explicit limit reset")
+			}
+		} else if err != nil || next.Goal.PriorRequests != 2 {
+			t.Fatal("lost unlimited goal accounting", err)
+		}
+	}
+}

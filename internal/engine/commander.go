@@ -37,7 +37,10 @@ func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, er
 		return ret, e
 	}
 	rules, _ := g(ctx, r.Path, "show", r.Request.Base+":AGENTS.md")
-	snapshot := map[string]any{"run": r, "tree": trim(files, 30000), "guidance": trim(rules, 10000), "remaining_worker_requests": c.MaxRequests - countRequests(r.ID)}
+	snapshot := map[string]any{"run": r, "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
+	if c.MaxRequests > 0 {
+		snapshot["remaining_worker_requests"] = max(0, c.MaxRequests-countRequests(r.ID))
+	}
 	if a.Kind == "plan" {
 		snapshot["max_tasks"] = c.MaxTasks
 	}
