@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestGoSuiteRepairContinuesWhileFailuresShrink(t *testing.T) {
@@ -107,10 +108,42 @@ func TestFailedCheckMutatingCandidateCannotTriggerReplan(t *testing.T) {
 }
 
 func TestGoBuildFailureIncludesPackageOutput(t *testing.T) {
-	out := []byte("{" + `"Action":"start","Package":"example.invalid/demo"` + "}\n" +
-		"{" + `"Action":"output","Package":"example.invalid/demo","Output":"# example.invalid/demo\\nlevel.go:3: syntax error\\n"` + "}\n" +
-		"{" + `"Action":"fail","Package":"example.invalid/demo"` + "}\n")
-	if got := goBuildFailure(out); !strings.Contains(got, "level.go:3: syntax error") {
+	out := []byte(`{"Action":"output","Package":"ok","Output":"unrelated\n"}
+{"Action":"pass","Package":"ok"}
+{"Action":"start","Package":"example.invalid/demo"}
+{"Action":"output","Package":"example.invalid/demo","Test":"TestOne","Output":"private\n"}
+{"Action":"output","Package":"example.invalid/demo","Output":"# example.invalid/demo\nlevel.go:3: syntax error\n"}
+{"Action":"fail","Package":"example.invalid/demo"}
+`)
+	if got := goBuildFailure(out); got != "# example.invalid/demo\nlevel.go:3: syntax error" {
 		t.Fatalf("missing compiler output: %q", got)
+	}
+}
+
+func TestGoBuildFailureRealCompiler(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.invalid/demo\n\ngo 1.23\n"), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "level.go"), []byte("package demo\nconst Wrong = missingSymbol\n"), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "level_test.go"), []byte("package demo\n"), 0600))
+	out, err := execute(context.Background(), dir, baseEnv(), nil, goSuite...)
+	if progress, _ := goFailures("suite", out); err == nil || progress != nil {
+		t.Fatal(err, progress)
+	}
+	if got := goBuildFailure(out); !strings.Contains(got, "level.go:2:15: undefined: missingSymbol") {
+		t.Fatalf("missing compiler output: %q", got)
+	}
+}
+
+func TestGoBuildFailureSelectsFailedDependency(t *testing.T) {
+	out := []byte(`{"Action":"output","Package":"ok","Output":"` + strings.Repeat("noise", 500) + `"}
+{"Action":"pass","Package":"ok"}
+{"Action":"build-output","ImportPath":"ok","Output":"irrelevant"}
+{"Action":"build-output","ImportPath":"dep","Output":"dep.go:3: ` + strings.Repeat("错", 600) + `"}
+{"Action":"build-fail","ImportPath":"dep"}
+{"Action":"output","Package":"app","Output":"FAIL app [build failed]"}
+{"Action":"fail","Package":"app","FailedBuild":"dep"}
+`)
+	if got := goBuildFailure(out); !strings.HasPrefix(got, "dep.go:3: 错") || len(got) > 1500 || !utf8.ValidString(got) {
+		t.Fatalf("unexpected failure detail: %.80q", got)
 	}
 }

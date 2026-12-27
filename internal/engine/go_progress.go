@@ -112,18 +112,54 @@ func goFailures(check string, out []byte) (*TestProgress, string) {
 }
 
 func goBuildFailure(out []byte) string {
-	var detail strings.Builder
+	var compiler, fallback strings.Builder
+	failedBuilds := map[string]bool{}
+	failedPackages := map[string]bool{}
 	for line := range bytes.Lines(out) {
-		var event struct{ Action, Package, Test, Output string }
-		if json.Unmarshal(line, &event) == nil && event.Test == "" && event.Package != "" && (event.Action == "output" || event.Action == "build-output") {
-			detail.WriteString(event.Output)
-			if detail.Len() >= 1500 {
-				break
+		var event struct{ Action, ImportPath, Package, Test, FailedBuild string }
+		if json.Unmarshal(line, &event) != nil || event.Test != "" {
+			continue
+		}
+		switch event.Action {
+		case "build-fail":
+			failedBuilds[goBuildPackage(event.ImportPath)] = true
+		case "fail":
+			failedPackages[event.Package] = true
+			if event.FailedBuild != "" {
+				failedBuilds[goBuildPackage(event.FailedBuild)] = true
 			}
 		}
 	}
-	if detail.Len() > 0 {
-		return trim(detail.String(), 1500)
+	const limit = 1500
+	for line := range bytes.Lines(out) {
+		var event struct{ Action, ImportPath, Package, Test, Output string }
+		if json.Unmarshal(line, &event) != nil || event.Test != "" {
+			continue
+		}
+		switch {
+		case event.Action == "build-output" && event.ImportPath != "" && failedBuilds[goBuildPackage(event.ImportPath)]:
+			compiler.WriteString(event.Output)
+		case event.Action == "output" && event.Package != "" && failedPackages[event.Package] && fallback.Len() < limit:
+			fallback.WriteString(event.Output)
+		}
+		if compiler.Len() >= limit {
+			break
+		}
+	}
+	for _, output := range []string{compiler.String(), fallback.String()} {
+		if detail := strings.TrimSpace(output); detail != "" {
+			if len(detail) > limit {
+				return strings.ToValidUTF8(detail[:limit-len("…")], "") + "…"
+			}
+			return detail
+		}
 	}
 	return "Go test failed without a complete test inventory"
+}
+
+func goBuildPackage(path string) string {
+	if index := strings.IndexByte(path, ' '); index >= 0 {
+		return path[:index]
+	}
+	return path
 }
