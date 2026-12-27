@@ -206,6 +206,27 @@ func (r *Route) observeEffort(header http.Header) {
 	}
 }
 
+func eventLines() bufio.SplitFunc {
+	var afterCR bool
+	var scanned int
+	return func(data []byte, _ bool) (int, []byte, error) {
+		start := 0
+		if afterCR && len(data) > 0 && data[0] == '\n' {
+			start = 1
+		}
+		afterCR = false
+		offset := start + scanned
+		if i := bytes.IndexAny(data[offset:], "\r\n"); i >= 0 {
+			end := offset + i
+			scanned = 0
+			afterCR = data[end] == '\r'
+			return end + 1, data[start:end], nil
+		}
+		scanned = len(data) - start
+		return start, nil, nil
+	}
+}
+
 func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model string, publish func()) {
 	const limit = 16 << 20
 	observer := responseObserver{Route: row}
@@ -213,7 +234,15 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 		observer.observeResponse(data, model, name, stream)
 		row.observeEffort(res.Header)
 	}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+	contentType := res.Header.Get("Content-Type")
+	media, _, _ := strings.Cut(contentType, ";")
+	stream := strings.EqualFold(strings.TrimSpace(media), "text/event-stream")
+	if stream {
+		contentType = "text/event-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	if !stream {
 		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		if err != nil || len(data) > limit {
 			return
@@ -227,10 +256,16 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 	}
 	scanner := bufio.NewScanner(res.Body)
 	scanner.Buffer(nil, limit)
+	scanner.Split(eventLines())
 	var frame, event []byte
 	var name string
+	first := true
 	for scanner.Scan() {
 		field := scanner.Bytes()
+		if first {
+			field = bytes.TrimPrefix(field, []byte("\ufeff"))
+			first = false
+		}
 		if len(frame)+len(field)+1 > limit {
 			return
 		}

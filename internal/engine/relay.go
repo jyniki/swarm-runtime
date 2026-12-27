@@ -317,8 +317,6 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		}
 		row.Failure = "response_truncated"
 		publish()
-		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
-		w.WriteHeader(res.StatusCode)
 		relayResponse(w, res, &row, model, publish)
 	})}
 	go p.srv.Serve(l)

@@ -18,25 +18,29 @@ import (
 )
 
 func TestWorkerQuotaStopsSiblingGeneration(t *testing.T) {
+	const exhausted = `data: {"error":{"type":"usage_limit_reached"}}`
 	for _, tc := range []struct {
 		name   string
 		status int
+		media  string
 		body   string
 		block  bool
 	}{
-		{"rejection", 429, `{"error":{"code":"insufficient_quota"}}`, true},
-		{"stream", 200, "data: {\"error\":{\"type\":\"usage_limit_reached\"}}\n\n", true},
-		{"rate", 429, `{"error":{"code":"rate_limit_exceeded"}}`, false},
-		{"unspecified", 429, `{"error":{"message":"insufficient_quota"}}`, false},
+		{"rejection", 429, "application/json", `{"error":{"code":"insufficient_quota"}}`, true},
+		{"stream", 200, "text/event-stream", exhausted + "\n\n", true},
+		{"media case", 200, "Text/Event-Stream; charset=UTF-8", exhausted + "\n\n", true},
+		{"CR only", 200, "text/event-stream", exhausted + "\r\r", true},
+		{"UTF-8 signature", 200, "text/event-stream", "\ufeff" + exhausted + "\r\n\r\n", true},
+		{"incomplete event", 200, "text/event-stream", exhausted + "\r\n", false},
+		{"rate", 429, "application/json", `{"error":{"code":"rate_limit_exceeded"}}`, false},
+		{"unspecified", 429, "application/json", `{"error":{"message":"insufficient_quota"}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := fixture(t)
 			var calls atomic.Int32
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 				if calls.Add(1) == 2 {
-					if tc.status == 200 {
-						w.Header().Set("Content-Type", "text/event-stream")
-					}
+					w.Header().Set("Content-Type", tc.media)
 					w.WriteHeader(tc.status)
 					fmt.Fprint(w, tc.body)
 					return

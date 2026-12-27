@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/jyniki/swarm-runtime/internal/routing"
 )
@@ -98,6 +99,27 @@ func TestScopedRoutesOmitGatewayIdentifiers(t *testing.T) {
 	body := string(jsonBytes(scopedSnapshot(&Grant{Client: "studio"}, runSnapshot{Run: r})))
 	if strings.Contains(body, "PRIVATE") || !strings.Contains(body, "quota_exhausted") || r.Attempts[0].Result.Routes[0].Response != "PRIVATE-response" {
 		t.Fatal("scoped view exposed private identifiers or changed the original receipt")
+	}
+}
+
+func TestRelaySplitEventBoundaries(t *testing.T) {
+	const created = `data: {"type":"response.created","response":{"id":"resp"}}`
+	const complete = `data: {"type":"response.completed","response":{"id":"resp","status":"completed","output":[{"content":[{"type":"output_text","text":"ok"}]}]}}`
+	for _, tc := range []struct{ name, event, want, failure string }{
+		{"completed", complete + "\r\n\r\n", complete + "\n\n", ""},
+		{"quota", "event: error\r\ndata: {\"code\":\r\ndata: \"insufficient_quota\",\"message\":\"PRIVATE\"}\r\r", "", "quota_exhausted"},
+		{"incomplete", complete + "\r\n", "", "response_truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := "\ufeff" + created + "\r\r" + tc.event
+			res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"Text/Event-Stream; charset=UTF-8"}}, Body: io.NopCloser(iotest.OneByteReader(strings.NewReader(stream)))}
+			w := httptest.NewRecorder()
+			row := Route{Kind: "controller", Failure: "response_truncated"}
+			relayResponse(w, res, &row, testControllerModel, func() {})
+			if w.Result().Header.Get("Content-Type") != "text/event-stream" || row.Response != "resp" || row.Failure != tc.failure || w.Body.String() != created+"\n\n"+tc.want {
+				t.Errorf("response=%q failure=%q forwarded=%q", row.Response, row.Failure, w.Body.String())
+			}
+		})
 	}
 }
 

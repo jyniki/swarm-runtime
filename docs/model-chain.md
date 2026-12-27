@@ -139,6 +139,8 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 停止范围是当前 Run 的本机与远端 Jcode 请求。远端经同一 SSH 通道逐次申请，协调器收到明确额度信号后拒绝后续申请。已获准的请求可能继续完成；不会停用其他 Run。限流、未说明原因的 429、401 和 403 不触发并行额度停止。若有结果未知的操作，仍须先核销。
 
+HTTP 200 的流式响应也可能在中途报告额度耗尽。Runtime 按完整 SSE 事件读取结构化错误，支持 `text/event-stream` 的大小写变体和参数、流开头的 UTF-8 BOM，以及 LF、CRLF 和 CR 换行。未收到空行结束的事件不作为额度证据。已确认的额度错误会在转发前停止同一 Run 的后续请求，不向客户端转发这条错误的原文。
+
 ## 真实模型验收前的离线预检
 
 从 Runtime 源码根目录运行，默认检查 `bin/swarmctl`，也可用 `--bin` 指定自己已核验的程序。普通用户试用离线 Demo 无需配置供应商。
