@@ -227,6 +227,7 @@ func TestGoalBoundedRepair(t *testing.T) {
 
 func TestGoalReadOnlyAndScope(t *testing.T) {
 	c, q := goalDemo(t)
+	c.MaxAttempts = 48
 	en := start(t, c)
 	for _, p := range []*GoalPolicy{{Autonomy: "L4", Protected: []string{"A"}}, {Autonomy: "L0"}, {Scope: []string{"a"}}, {Autonomy: "L8"}, {Quality: "skip"}, {Budget: GoalBudget{MaxAttempts: c.MaxAttempts + 1}}} {
 		q.Policy = p

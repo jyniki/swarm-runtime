@@ -1,6 +1,9 @@
 package lifecycle
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // GoalPolicy is the immutable grant for a goal. Autonomy never widens it.
 // Scope is an optional additional restriction inside the granted project.
@@ -87,6 +90,7 @@ type GoalRevision struct {
 }
 
 type GoalRepair struct {
+	PassedChecks int    `json:"passed_checks"`
 	Run          string `json:"run"`
 	GoalRevision int    `json:"goal_revision"`
 	Revision     int    `json:"revision"`
@@ -132,13 +136,34 @@ func (g *GoalState) Reset(at time.Time) {
 	g.Evidence = []GoalEvidence{}
 }
 
-func (g *GoalState) RepairAction(key, kind string, minimumAttempts int) string {
+func Allows(limit, used, needed int) bool {
+	if limit == 0 {
+		limit = math.MaxInt
+	}
+	return used >= 0 && needed > 0 && limit >= used && limit-used >= needed
+}
+
+func (g *GoalState) RepairAction(key, kind string, minimumAttempts, passedChecks int) string {
+	best, stalled := -1, 0
 	for _, previous := range g.RepairLog {
-		if previous.GoalRevision == g.Revision && previous.Key == key {
+		if previous.GoalRevision != g.Revision {
+			continue
+		}
+		if previous.Key == key {
 			return "stop_no_progress"
 		}
+		if previous.Action == "replan" {
+			if previous.PassedChecks > best {
+				best, stalled = previous.PassedChecks, 0
+			} else {
+				stalled++
+			}
+		}
 	}
-	if g.Repairs >= g.Budget.MaxRepairs || minimumAttempts < 1 || g.Budget.MaxAttempts-g.AttemptsUsed < minimumAttempts {
+	if kind != "worker" && passedChecks <= best && stalled >= 1 {
+		return "stop_no_progress"
+	}
+	if !Allows(g.Budget.MaxRepairs, g.Repairs, 1) || !Allows(g.Budget.MaxAttempts, g.AttemptsUsed, minimumAttempts) {
 		return "stop_budget"
 	}
 	if kind == "worker" {

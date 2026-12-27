@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
 
@@ -79,7 +80,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		config.workerQuota = quota
 	}
 	if g := r.Goal; g != nil {
-		if g.AttemptsUsed >= g.Budget.MaxAttempts {
+		if !lifecycle.Allows(g.Budget.MaxAttempts, g.AttemptsUsed, 1) {
 			return en.state(r, "blocked", "goal attempt budget exhausted")
 		}
 		config.MaxRequests = goalRequestLimit(g, config.MaxRequests)
@@ -89,7 +90,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 			}
 		}
 	}
-	if r.Goal == nil && len(r.Attempts) >= en.c.MaxAttempts {
+	if r.Goal == nil && !lifecycle.Allows(en.c.MaxAttempts, len(r.Attempts), 1) {
 		return en.state(r, "blocked", "attempt budget exhausted")
 	}
 	if err := diskAdmission(en.c); err != nil {
@@ -122,7 +123,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if snap.Goal != nil && kind == "review" && len(snap.Request.Policy.Criteria) > 1 {
 		snap.Instructions = append(snap.Instructions, `If accepting, the reason string MUST encode a JSON array [{"check":"check-key","finding":"specific evidence"}, ...] in policy.criteria order, one row per criterion. Use keys from its criterion_checks. Keep reason within 3900 UTF-8 bytes.`)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), minTime(time.Now().Add(time.Duration(en.c.Timeout)*time.Second), time.Unix(r.Deadline, 0)))
+	ctx, cancel := context.WithDeadline(context.Background(), r.deadlineWithin(time.Duration(en.c.Timeout)*time.Second))
 	en.lastServed = r.ID
 	en.live[a.ID] = slot{run: r.ID, node: node, kind: kind, write: len(t.Write) > 0, cancel: cancel, quota: config.workerQuota}
 	en.wg.Add(1)

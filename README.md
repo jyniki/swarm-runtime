@@ -165,7 +165,9 @@ swarmctl route-check
 
 `project_checks` 自动追加。代码交付至少有一个已注册检查，支持 `policy.criteria` 和 `criterion_checks`。多项总控审查需逐项引用已绑定的检查。只读报告单独交付。仅对可信合成项目运行命令，文件范围校验不是操作系统沙箱。
 
-`inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。`max_run_seconds` 包含暂停时间，默认不按模型请求次数停止。可选的 `max_inference_requests` 限制实例内单次 Run 的请求数，Goal 的 `budget.max_requests` 在同一目标的多次 Run 间累计。两者均省略时只记次数。服务商明确报告额度耗尽后，停止该 Run 的新模型请求。当前契约不接受金额预算字段。
+`inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。
+
+新建实例默认不设总时长、尝试、返工或模型调用次数上限。可选的 `max_run_seconds` 包含暂停时间，`max_attempts` 限制执行尝试次数。自动返工按[检查进展](docs/goal-contract.md#执行与停止规则)决定是否继续；重复缺口或连续两轮重规划未超过此前通过的检查数时停止。单次操作超时和审批过期仍有效。可选的 `max_inference_requests` 限制实例内单次 Run 的请求数，Goal 的 `budget.max_requests` 在同一目标的多次 Run 间累计。两者均省略时只记次数。服务商明确报告额度耗尽后，停止该 Run 的新模型请求。当前契约不接受金额预算字段。
 
 ## 验证和发布
 

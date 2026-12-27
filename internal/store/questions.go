@@ -18,8 +18,8 @@ func (s *Database) MarkUnknown(id string, payload []byte) error {
 }
 func (s *Database) QuestionAvailable(goal, run string) bool {
 	var allowed bool
-	err := s.conn.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?) AND count(*) < 3
- AND count(*) FILTER (WHERE status IN ('running','unknown'))=0 FROM questions WHERE goal=?`, goal, run, goal).Scan(&allowed)
+	err := s.conn.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?)
+ AND NOT EXISTS(SELECT 1 FROM questions WHERE goal=? AND status IN ('running','unknown'))`, goal, run, goal).Scan(&allowed)
 	return err == nil && allowed
 }
 func (s *Database) Question(id, owner string) (Question, error) {

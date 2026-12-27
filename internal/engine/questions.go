@@ -82,7 +82,7 @@ func questionsAllowed(c Config, r *Run) bool {
 	if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || r.CancelRequested || r.hasUnknown() || one(r.State, "cancelled", "cancelling") || !r.checksMatch(c) {
 		return false
 	}
-	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) < requestCeiling(questionLimit(c, r))
+	return c.Timeout > 0 && !r.expired() && r.blockingAttempt().modelFailure() != "quota_exhausted" && max(r.Requests, countRequests(r.ID)) < requestCeiling(questionLimit(c, r))
 }
 
 func (en *Engine) questionAvailable(r *Run) bool {
@@ -231,7 +231,7 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 	if en.questions.active == nil {
 		en.questions.active = map[string]questionJob{}
 	}
-	deadline := minTime(time.Now().Add(time.Duration(min(en.c.Timeout, 60))*time.Second), time.Unix(r.Deadline, 0))
+	deadline := r.deadlineWithin(time.Duration(min(en.c.Timeout, 60)) * time.Second)
 	job, cancel := context.WithDeadline(context.Background(), deadline)
 	en.questions.active[key] = questionJob{goal: r.Goal.ID, cancel: cancel}
 	en.wg.Add(1)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
@@ -62,11 +63,11 @@ func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	g.PriorRequests = old.Goal.PriorRequests + used
 	g.Repairs, g.LastGap = old.Goal.Repairs, old.Goal.LastGap
 	r.Deadline = old.Deadline
-	if g.AttemptsUsed >= g.Budget.MaxAttempts || r.Deadline <= time.Now().Unix() {
+	if !lifecycle.Allows(g.Budget.MaxAttempts, g.AttemptsUsed, 1) || r.expired() {
 		return errGoalBudgetExhausted
 	}
 	for i := range g.Decisions {
-		g.Decisions[i].Expires = minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour)).UTC().Format(time.RFC3339Nano)
+		g.Decisions[i].Expires = r.deadlineWithin(time.Hour).UTC().Format(time.RFC3339Nano)
 	}
 	return tx.ClaimGoal(g.ID, r.ID, current)
 }

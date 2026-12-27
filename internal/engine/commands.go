@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
 
@@ -114,11 +115,11 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 			return nil, bad
 		}
 		if r.Goal != nil {
-			if r.Goal.Repairs >= r.Goal.Budget.MaxRepairs || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
+			if !lifecycle.Allows(r.Goal.Budget.MaxRepairs, r.Goal.Repairs, 1) || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
 				return nil, bad
 			}
 			r.Goal.Repairs++
-			r.recordRepair(a, "reconciled_inactive", r.gapKey(a), "explicit_retry")
+			r.recordRepair(a, "reconciled_inactive", r.gapKey(a), "explicit_retry", 0)
 		}
 		a.Status = "superseded"
 		r.State = "queued"

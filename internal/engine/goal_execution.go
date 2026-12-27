@@ -54,8 +54,9 @@ func (r *Run) repairGoal(x *Attempt) {
 		reason = x.Result.Text
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
-	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind))
-	r.recordRepair(x, class, key, action)
+	passed := r.passedChecks(x)
+	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind), passed)
+	r.recordRepair(x, class, key, action, passed)
 	switch action {
 	case "stop_no_progress":
 		r.stopGoal("no progress: " + reason)
@@ -92,6 +93,21 @@ func (r *Run) repairGoal(x *Attempt) {
 	if r.State != "pausing" {
 		r.State = "queued"
 	}
+}
+
+func (r *Run) passedChecks(a *Attempt) int {
+	if a.Kind == "review" {
+		a = r.latest("@integration")
+	}
+	if a == nil || a.Kind != "integration" || a.Revision != r.Revision || a.Epoch != r.Epoch || len(a.Result.Hash) != 64 {
+		return 0
+	}
+	for i, key := range r.Request.Checks {
+		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
+			return i
+		}
+	}
+	return len(r.Request.Checks)
 }
 
 func (r *Run) resetPlan() {

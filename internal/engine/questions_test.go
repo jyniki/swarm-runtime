@@ -229,7 +229,8 @@ func TestQuestionBounds(t *testing.T) {
 	for _, change := range []func(*Run){
 		func(r *Run) { r.Goal.Budget.MaxRequests = 1 },
 		func(r *Run) { r.Goal.Budget.MaxRequests = 6; r.Goal.PriorRequests = 5 },
-		func(r *Run) { r.Deadline = 0 },
+		func(r *Run) { r.Deadline = 1 },
+		func(r *Run) { r.Goal.Budget.MaxSeconds = 60; r.Deadline = 0 },
 		func(r *Run) { r.ModelPolicy = "" },
 		func(r *Run) { r.Epoch++ },
 		func(r *Run) { r.Attempts = []*Attempt{{Status: "unknown"}} },
@@ -250,6 +251,7 @@ func TestQuestionBounds(t *testing.T) {
 	if calls.Load() != 0 || countRequests(r.ID) != 0 {
 		t.Fatal("denied ask dispatched")
 	}
+	en.c.MaxRequests = 4
 	for i := range 4 {
 		id := fmt.Sprintf("%08d-5A83-480F-B7ED-51E130027005", i)
 		if i == 3 {
@@ -264,7 +266,45 @@ func TestQuestionBounds(t *testing.T) {
 		}
 	}
 	if calls.Load() != 3 || countRequests(r.ID) != 3 {
-		t.Fatal("goal question limit bypassed")
+		t.Fatal("execution request was not reserved")
+	}
+}
+
+func TestQuestionNoFixedCount(t *testing.T) {
+	en, r := questionFixture(t)
+	h := en.api("test-local-token")
+	var calls atomic.Int32
+	en.questions.respond = func(context.Context, Config, questionPrompt) (questionResult, error) {
+		calls.Add(1)
+		return questionResult{Answer: "waiting", Sources: []string{"state"}}, nil
+	}
+	for i := range 6 {
+		key := fmt.Sprintf("%08d-5A83-480F-B7ED-51E130027005", i)
+		path := "runs/" + r.ID + "/questions"
+		in := questionInput{"status?", 1, 1, 1}
+		callQuestion(t, h, path, key, in, 200)
+		en.wg.Wait()
+		if out := callQuestion(t, h, path, key, in, 200); out.Status != "answered" || out.ID != key {
+			t.Fatal(out)
+		}
+	}
+	after, err := en.store.get(r.ID)
+	must(t, err)
+	if calls.Load() != 6 || countRequests(r.ID) != 6 || len(after.Attempts) != 0 || after.State != "waiting" {
+		t.Fatal("questions spent twice or started execution")
+	}
+}
+
+func TestQuestionStopsAtConfirmedRunQuota(t *testing.T) {
+	en, r := questionFixture(t)
+	a := &Attempt{ID: "failure", Kind: "plan", Task: "@plan", Epoch: r.Epoch, Revision: r.Revision, Status: "failed", Error: "stopped", Result: Result{Routes: []Route{{Failure: "quota_exhausted"}}}}
+	r.State, r.Reason, r.Attempts = "blocked", "@plan: stopped", []*Attempt{a}
+	if en.questionAvailable(r) {
+		t.Fatal("question still offered after confirmed quota exhaustion")
+	}
+	a.Epoch--
+	if !en.questionAvailable(r) {
+		t.Fatal("stale failure prevented a question")
 	}
 }
 
