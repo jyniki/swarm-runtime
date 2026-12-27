@@ -80,8 +80,25 @@ class LivePreflightTests(unittest.TestCase):
         code, result = self.invoke('--preflight', '--entry', 'repair')
         self.assertNotEqual(code, 0)
         self.assertEqual(result['providers'], 'invalid')
-        self.assertEqual(result['missing_keys'], ['SWARM_WORKER_KEY'])
+        self.assertEqual(result['invalid_keys'], ['SWARM_WORKER_KEY'])
         self.assertEqual(result['limits']['max_inference_requests'], 28)
+
+    def test_invalid_input_stops_even_with_matching_policy(self):
+        self.providers.parent.mkdir(parents=True)
+        self.providers.write_text(json.dumps(route_fixture.endpoints('https://example.invalid/v1')))
+        self.providers.chmod(0o600)
+        with patch.object(live, 'binary', return_value=Path(__file__)), patch.object(live.shutil, 'which', return_value='ok'), \
+             patch.object(live, 'offline_route', return_value=('valid', 'a'*64)):
+            for value in ('Dummy', 'placeholder', 'UNUSED', 'none', 'not-needed', 'empty', 'local', 'magpie',
+                          'eyJPRIVATE_SENTINEL', 'header.payload.signature', 'bad key', 'x'*16385):
+                self.env.update(SWARM_CONTROLLER_KEY=value, SWARM_WORKER_KEY='demo.key_2-3+=')
+                code, report = self.invoke('--execute', '--output', str(self.out), '--expect-policy', 'a'*64)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(report['invalid_keys'], ['SWARM_CONTROLLER_KEY'])
+                self.assertEqual(report['missing_keys'], [])
+                self.assertFalse(report['ready'])
+                self.assertEqual(report['runs'], 0)
+                self.assertEqual(report['model_requests'], 0)
 
     def test_execution_reuses_selected_export_without_printing_its_path(self):
         exported = self.home/'PRIVATE_SENTINEL.json'

@@ -144,9 +144,44 @@ func TestRoleRelay(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+func TestDirectProviderInputBoundaries(t *testing.T) {
+	ctx := t.Context()
+	const checkID = "aaaaaaaa-1111-4444-8888-123456789abc"
+	c, _ := fixture(t)
+	c.Providers = idleProviders(t)
+	for _, stage := range []string{"controller", "worker"} {
+		name := "SWARM_" + strings.ToUpper(stage) + "_KEY"
+		for i, value := range []string{"Dummy", "placeholder", "UNUSED", "none", "not-needed", "empty", "local", "magpie", "eyJdemo", "header.payload.signature", "eyJdemo.payload.signature", "bad input", "bad\n", "非英文", strings.Repeat("x", 16385)} {
+			t.Setenv(name, value)
+			if _, err := discoverModels(ctx, []string{stage, c.Providers.Controller}); err == nil {
+				t.Fatalf("%s discovery accepted input %d", stage, i)
+			}
+			if _, err := checkCatalog(ctx, c.Providers); err == nil {
+				t.Fatalf("catalog accepted input %d", i)
+			}
+			if _, err := draftInference(ctx, []string{stage, c.Providers.Controller, "demo/model", checkID, "--confirm"}); err == nil {
+				t.Fatalf("%s draft accepted input %d", stage, i)
+			}
+			if _, err := checkInference(ctx, c.Providers, stage, checkID); err == nil {
+				t.Fatalf("%s check accepted input %d", stage, i)
+			}
+			if res, err := nativePost(ctx, stage, c.Providers.Controller, "/responses", "application/json", nil, checkID); err == nil {
+				res.Body.Close()
+				t.Fatalf("%s sent input %d", stage, i)
+			}
+		}
+		for _, value := range []string{"demo.key_2-3+=", strings.Repeat("k", 16384)} {
+			t.Setenv(name, value)
+			if _, err := checkRoutes(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestRouteAdmissionDiagnostics(t *testing.T) {
 	for i, stage := range []string{"controller", "worker"} {
-		for _, code := range []string{"missing_key", "missing_endpoint", "invalid_endpoint"} {
+		for _, code := range []string{"missing_key", "invalid_key", "missing_endpoint", "invalid_endpoint"} {
 			t.Run(stage+"/"+code, func(t *testing.T) {
 				c, _ := fixture(t)
 				c.Providers = idleProviders(t)
@@ -154,6 +189,8 @@ func TestRouteAdmissionDiagnostics(t *testing.T) {
 				switch code {
 				case "missing_key":
 					t.Setenv("SWARM_"+strings.ToUpper(stage)+"_KEY", "")
+				case "invalid_key":
+					t.Setenv("SWARM_"+strings.ToUpper(stage)+"_KEY", "eyJPRIVATE_SENTINEL.session.value")
 				case "missing_endpoint":
 					*endpoint = ""
 				case "invalid_endpoint":

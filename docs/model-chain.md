@@ -58,13 +58,15 @@ swarmctl studio test-model worker https://example.com/v1 api/editor CLIENT_UUID 
 
 ## 预检诊断与冷启动复验
 
+独立 API Key 限 1–16384 个可打印且不含空格的 ASCII 字符。Runtime、Studio 和 Demo 会拒绝已知占位值、以 `eyJ` 开头（不区分大小写）或以点分隔成至少三段非空内容的值。这是一项保守的本地筛选，可能拒绝形状相同的服务商 Key。`invalid_key` 不代表供应商拒绝请求，`ok` 也不保证可用或有额度。双通道检查中任一端未通过均不会派工；单通道测试只检查指定的一端。
+
 `swarmctl agent-status` 可在创建项目之前单独运行。它在根目录使用精简环境调用 `codex login status` 和 `jcode auth status --json`，每条命令限时 4 秒。只报告 `codex` 登录状态和 `jcode_deepseek` 配置状态；其他提供商已配置不代表 DeepSeek 已配置。缺少工具返回 `missing`，无法识别、超时或输出超限返回 `unknown`。命令成功退出仅表示返回了报告。
 
 Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_available` 为真时，报告为 `configured`。仅在终端设置 `DEEPSEEK_API_KEY` 时，精简环境可能报告 `not_configured`。此检查不向子进程转交服务密钥，也不能判断 Swarm 实例的模型请求是否会成功。
 
 结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint` 或 `missing_key`。`provider_version` 为 `native/3`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受）。`provider_version` 为 `native/3`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 `route-check` 和 `doctor`都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
@@ -165,7 +167,8 @@ Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio
 | `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
 | `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/4`、`native/3`、`swarm/task-v1`，重新构建后复查。 |
-| `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。空白、换行和非可打印 ASCII 字符会被拒绝。 |
+| `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。 |
+| `invalid_keys` 非空 | 已提供但格式不符合上述要求。检查指定通道的服务商 API Key，不使用登录令牌或占位值。 |
 | `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |
 
 `ready=true`、退出码 0 仅表示本机输入齐备，不验证认证、网络、可用额度或模型能力。检查失败返回 1；参数错误返回 2。`--preflight` 不接受 `--output`，也不会自动进入真实执行。

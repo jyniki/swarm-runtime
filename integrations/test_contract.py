@@ -202,12 +202,14 @@ def check_diagnostics(exe, *, validate=None):
         baseline = report["routing"]["policy_fingerprint"]
         assert check("route-check")["routing"]["policy_fingerprint"] == baseline
         for role, key in route_fixture.KEYS.items():
-            del env[role]
-            for command in ("doctor", "route-check"):
-                denied = check(command, "unavailable")
-                assert not denied["route_available"] and not denied["routing"].get("policy_fingerprint")
-                assert [(p["stage"], p["code"]) for p in denied["route_checks"] if p["code"] != "ok"] == [
-                    (role.split("_")[1].lower(), "missing_key")]
+            for value, reason in [("", "missing_key"), ("eyJPRIVATE_SENTINEL.payload.signature", "invalid_key")]:
+                env[role] = value
+                for command in ("doctor", "route-check"):
+                    denied = check(command, "unavailable")
+                    assert not denied["route_available"] and not denied["routing"].get("policy_fingerprint")
+                    assert [(p["stage"], p["code"]) for p in denied["route_checks"] if p["code"] != "ok"] == [
+                        (role.split("_")[1].lower(), reason)]
+                assert not upstream.records
             env[role] = key
         (tools / "jcode").unlink()
         (root / "jcode").symlink_to("/usr/bin/false")

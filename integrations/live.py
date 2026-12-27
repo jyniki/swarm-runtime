@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import socket
@@ -437,7 +438,9 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
     if entry == 'studio':
         found = studio and (studio/'Package.swift').is_file() and (studio/'Tests/StudioCoreTests/BridgeTests.swift').is_file()
         report['studio'] = 'present' if found else 'missing'
-    report['missing_keys'] = [name for name, value in demo_keys().items() if not value]
+    keys = demo_keys()
+    report['missing_keys'] = [name for name in keys if not os.getenv(name)]
+    report['invalid_keys'] = [name for name, value in keys.items() if not value and os.getenv(name)]
     if exe is not None:
         report['binary_sha256'] = stability_gate.digest(exe)
     try:
@@ -458,16 +461,16 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
             'Use --providers with an absolute path to a Studio export or configure ~/.config/swarm/providers.json. '
             if provider_file is None else 'Check the file selected by --providers. No default file will be used. '
         ) + 'The JSON contains two service URLs and model IDs only, never credentials.'
-    if report['missing_keys']:
+    if report['missing_keys'] or report['invalid_keys']:
         help_text['credentials'] = (
-            'Each name in missing_keys is an environment variable for the selected model provider API key, '
-            'not a key issued by Swarm. This CLI demo does not read Studio Keychain or CLI logins.'
+            'Use an independent provider API key for each variable in missing_keys or invalid_keys, '
+            'not a key issued by Swarm. Avoid placeholders and login tokens. This demo does not read Studio Keychain or CLI logins.'
         )
     if help_text:
         report['setup_help'] = help_text
     if expected_policy is not None:
         report['policy_matches'] = report.get('policy_fingerprint') == expected_policy
-    report['ready'] = (report.get('policy_matches', True) and not missing and not report['missing_keys'] and report['providers'] == 'valid'
+    report['ready'] = (report.get('policy_matches', True) and not missing and all(keys.values()) and report['providers'] == 'valid'
                        and report.get('studio') != 'missing')
     return report
 

@@ -84,7 +84,21 @@ func probeRoutes(ctx context.Context, c Config) (routing.Status, []routeProbe, e
 	}
 	return reg.provider.Probe(ctx)
 }
-func providerKey(stage string) string { return os.Getenv("SWARM_" + strings.ToUpper(stage) + "_KEY") }
+func providerKey(stage string) (key, problem string) {
+	key = os.Getenv("SWARM_" + strings.ToUpper(stage) + "_KEY")
+	if key == "" {
+		return "", "missing_key"
+	}
+	if len(key) > 16384 || strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
+		return "", "invalid_key"
+	}
+	lower := strings.ToLower(key)
+	if strings.HasPrefix(lower, "eyj") || one(lower, "dummy", "placeholder", "unused", "none", "not-needed", "empty", "local", "magpie") || len(strings.FieldsFunc(key, func(c rune) bool { return c == '.' })) >= 3 {
+		return "", "invalid_key"
+	}
+	return key, ""
+}
+
 func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []routeProbe, error) {
 	status := routing.InitialStatus(m.endpoints)
 	if m.endpoints != (adapter.Endpoints{}) && !m.endpoints.ModelsConfigured() {
@@ -95,13 +109,15 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	for _, item := range []struct{ stage, endpoint string }{{"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
 		start := time.Now()
 		code := "ok"
-		switch key := providerKey(item.stage); {
+		switch {
 		case item.endpoint == "":
 			code = "missing_endpoint"
 		case routing.ValidateEndpoint(item.endpoint) != nil:
 			code = "invalid_endpoint"
-		case strings.TrimSpace(key) == "" || strings.ContainsAny(key, "\r\n"):
-			code = "missing_key"
+		default:
+			if _, problem := providerKey(item.stage); problem != "" {
+				code = problem
+			}
 		}
 		checks = append(checks, routeProbe{Stage: item.stage, Code: code, Millis: time.Since(start).Milliseconds()})
 		if code != "ok" {

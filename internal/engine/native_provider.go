@@ -19,8 +19,8 @@ func nativePost(ctx context.Context, stage, endpoint, path, accept string, body 
 	if err != nil {
 		return nil, errProviders
 	}
-	key := providerKey(stage)
-	if strings.TrimSpace(key) == "" {
+	key, problem := providerKey(stage)
+	if problem != "" {
 		return nil, errProviders
 	}
 	req.Header.Set("Authorization", "Bearer "+key)

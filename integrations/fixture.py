@@ -73,9 +73,15 @@ def without_provider_keys():
 
 def demo_keys():
     import os
-    import re
 
-    return {name: value if re.fullmatch(r'[!-~]+', value := os.getenv(name, '')) else None
+    def valid(value):
+        if not value or len(value) > 16384 or not value.isascii() or not value.isprintable() or ' ' in value:
+            return False
+        lower = value.lower()
+        return (not lower.startswith('eyj') and len([part for part in value.split('.') if part]) < 3 and
+                lower not in {'dummy', 'placeholder', 'unused', 'none', 'not-needed', 'empty', 'local', 'magpie'})
+
+    return {name: value if valid(value := os.getenv(name, '')) else None
             for name in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY')}
 
 

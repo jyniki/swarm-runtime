@@ -117,16 +117,12 @@ type modelList struct {
 
 var privateModelPart = regexp.MustCompile(`(?i)(^|/)(sk[-_]|ghp_|github_pat_|xoxb-|bearer|eyj|akia|aiza|token-|secret-|[a-z0-9]{32,}(/|$))`)
 
-func validCatalogKey(key string) bool {
-	return key != "" && len(key) <= 16384 && strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) < 0
-}
-
 func discoverModels(parent context.Context, args []string) (modelList, error) {
 	if len(args) != 2 || !one(args[0], "controller", "worker") || routing.ValidateEndpoint(args[1]) != nil {
 		return modelList{}, errProviders
 	}
-	key := providerKey(args[0])
-	if !validCatalogKey(key) {
+	key, problem := providerKey(args[0])
+	if problem != "" {
 		return modelList{}, errProviders
 	}
 	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
@@ -160,8 +156,8 @@ func checkCatalog(ctx context.Context, endpoints adapter.Endpoints) ([]modelChec
 	type destination struct{ endpoint, key string }
 	groups := map[destination][]int{}
 	for i, address := range []string{endpoints.Controller, endpoints.Worker} {
-		key := providerKey(rows[i].Role)
-		if !validCatalogKey(key) {
+		key, problem := providerKey(rows[i].Role)
+		if problem != "" {
 			return nil, errProviders
 		}
 		dst := destination{strings.TrimSuffix(address, "/"), key}

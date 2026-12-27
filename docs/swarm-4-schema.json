@@ -177,7 +177,7 @@
         "type": "object", "additionalProperties": false, "required": ["stage", "code", "elapsed_ms"],
         "properties": {
           "stage": {"$ref": "#/$defs/text"},
-          "code": {"enum": ["ok", "missing_endpoint", "invalid_endpoint", "missing_key"]},
+          "code": {"enum": ["ok", "missing_endpoint", "invalid_endpoint", "missing_key", "invalid_key"]},
           "elapsed_ms": {"type": "integer", "minimum": 0}
         }
       },

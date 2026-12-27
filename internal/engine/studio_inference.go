@@ -35,8 +35,8 @@ func draftInference(parent context.Context, args []string) (draftReceipt, error)
 		return draftReceipt{}, errProviders
 	}
 	role, endpoint, model := args[0], args[1], args[2]
-	key := providerKey(role)
-	if !validCatalogKey(key) || routing.ValidateEndpoint(endpoint) != nil || !adapter.ValidModel(model) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
+	key, problem := providerKey(role)
+	if problem != "" || routing.ValidateEndpoint(endpoint) != nil || !adapter.ValidModel(model) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
 		return draftReceipt{}, errProviders
 	}
 	ctx, cancel := context.WithTimeout(parent, studioGenerationTimeout)
