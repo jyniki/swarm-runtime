@@ -122,28 +122,43 @@ func goBuildFailure(out []byte) string {
 		}
 		switch event.Action {
 		case "build-fail":
-			failedBuilds[goBuildPackage(event.ImportPath)] = true
+			if event.ImportPath != "" {
+				failedBuilds[event.ImportPath] = true
+			}
 		case "fail":
 			failedPackages[event.Package] = true
 			if event.FailedBuild != "" {
-				failedBuilds[goBuildPackage(event.FailedBuild)] = true
+				failedBuilds[event.FailedBuild] = true
 			}
 		}
 	}
 	const limit = 1500
+	buildOutput := map[string]string{}
 	for line := range bytes.Lines(out) {
 		var event struct{ Action, ImportPath, Package, Test, Output string }
 		if json.Unmarshal(line, &event) != nil || event.Test != "" {
 			continue
 		}
 		switch {
-		case event.Action == "build-output" && event.ImportPath != "" && failedBuilds[goBuildPackage(event.ImportPath)]:
-			compiler.WriteString(event.Output)
+		case event.Action == "build-output" && event.ImportPath != "":
+			buildOutput[event.ImportPath] += event.Output
 		case event.Action == "output" && event.Package != "" && failedPackages[event.Package] && fallback.Len() < limit:
 			fallback.WriteString(event.Output)
 		}
-		if compiler.Len() >= limit {
-			break
+	}
+	for path, output := range buildOutput {
+		if failedBuilds[path] {
+			compiler.WriteString(output)
+		}
+	}
+	if compiler.Len() == 0 {
+		for path, output := range buildOutput {
+			for failed := range failedBuilds {
+				if goBuildPackage(path) == goBuildPackage(failed) {
+					compiler.WriteString(output)
+					break
+				}
+			}
 		}
 	}
 	for _, output := range []string{compiler.String(), fallback.String()} {

@@ -147,3 +147,13 @@ func TestGoBuildFailureSelectsFailedDependency(t *testing.T) {
 		t.Fatalf("unexpected failure detail: %.80q", got)
 	}
 }
+
+func TestGoBuildFailureSeparatesTestVariant(t *testing.T) {
+	out := []byte(`{"Action":"build-output","ImportPath":"demo","Output":"unrelated warning\n"}
+{"Action":"build-output","ImportPath":"demo [demo.test]","Output":"demo_test.go:5: undefined: X\n"}
+{"Action":"fail","Package":"demo","FailedBuild":"demo [demo.test]"}
+`)
+	if got := goBuildFailure(out); got != "demo_test.go:5: undefined: X" {
+		t.Fatal(got)
+	}
+}
