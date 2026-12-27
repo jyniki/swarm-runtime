@@ -16,6 +16,9 @@ type gatewayError struct {
 }
 
 func rejectedFailure(status int, body io.Reader, group, expected string) string {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return "gateway rejected"
+	}
 	var rejected struct {
 		Error *struct {
 			gatewayError

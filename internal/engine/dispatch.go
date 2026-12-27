@@ -50,7 +50,14 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return nil
 	}
 	w, n, i := 0, 0, 0
+	var quota *workerQuota
 	for _, v := range en.live {
+		if v.run == r.ID && v.quota != nil {
+			if v.quota.stopped() {
+				return nil
+			}
+			quota = v.quota
+		}
 		if v.write {
 			w++
 		}
@@ -65,6 +72,12 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return nil
 	}
 	config := en.c
+	if kind == "worker" && node == "local" && one(t.Action, "", "jcode") {
+		if quota == nil {
+			quota = new(workerQuota)
+		}
+		config.workerQuota = quota
+	}
 	if g := r.Goal; g != nil {
 		if g.AttemptsUsed >= g.Budget.MaxAttempts {
 			return en.state(r, "blocked", "goal attempt budget exhausted")
@@ -111,7 +124,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), minTime(time.Now().Add(time.Duration(en.c.Timeout)*time.Second), time.Unix(r.Deadline, 0)))
 	en.lastServed = r.ID
-	en.live[a.ID] = slot{r.ID, node, kind, len(t.Write) > 0, cancel}
+	en.live[a.ID] = slot{run: r.ID, node: node, kind: kind, write: len(t.Write) > 0, cancel: cancel, quota: config.workerQuota}
 	en.wg.Add(1)
 	go func(x Attempt) {
 		defer en.wg.Done()

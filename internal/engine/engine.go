@@ -16,6 +16,7 @@ type slot struct {
 	run, node, kind string
 	write           bool
 	cancel          context.CancelFunc
+	quota           *workerQuota
 }
 type Engine struct {
 	executors   executors

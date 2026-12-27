@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **并行额度耗尽**：本机 Jcode 收到明确的额度耗尽错误后，同一 Run 的其他本机 Worker 不再发起新的模型请求。被拒绝的续调不消耗返工次数，后到的普通失败不会覆盖额度原因。已获准的请求仍可能完成。401、403 按网关拒绝处理。
+
 - **生成检查契约变化**：`test-model`、`test-controller` 和 `test-worker` 在 `--confirm` 前必须提供新的小写 UUIDv4。回执新增 `client_request_id`，只用于核对服务记录。当前 Runtime 为 `4.0.0-alpha.4`，不接管以前的实例。
 
 - **候选比较**：同组候选任务的 `depends` 列表（含顺序）和 `acceptance` 必须一致。此前可提交的混合输入计划现在会在 Worker 执行前被拒绝。详见[目标契约](docs/goal-contract.md)。

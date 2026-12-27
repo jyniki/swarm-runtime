@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,11 +53,24 @@ func countRequests(id string) int {
 	return n
 }
 func reserve(ctx context.Context, id string, max, count int) error {
+	return reserveWithQuota(ctx, id, max, count, nil)
+}
+
+type workerQuota struct{ exhausted atomic.Bool }
+
+func (q *workerQuota) stopped() bool { return q != nil && q.exhausted.Load() }
+
+var errWorkerQuota = errors.New("worker quota exhausted")
+
+func reserveWithQuota(ctx context.Context, id string, max, count int, quota *workerQuota) error {
 	unlock, e := lockFile(ctx, filepath.Join(runDir(id), "requests.lock"))
 	if e != nil {
 		return e
 	}
 	defer unlock()
+	if quota.stopped() {
+		return errWorkerQuota
+	}
 	n := countRequests(id)
 	if count <= 0 || n < 0 || count > max-n {
 		return errors.New("model request budget exhausted")
@@ -65,6 +79,8 @@ func reserve(ctx context.Context, id string, max, count int) error {
 }
 
 type Relay struct {
+	quota       *workerQuota
+	quotaDenied atomic.Bool
 	admission   sync.Mutex
 	mu          sync.Mutex
 	firstSend   time.Time
@@ -83,7 +99,11 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	if blocked {
 		return -1, http.StatusConflict
 	}
-	if reserve(ctx, id, max, 1) != nil {
+	if err := reserveWithQuota(ctx, id, max, 1, p.quota); err != nil {
+		if errors.Is(err, errWorkerQuota) {
+			p.quotaDenied.Store(true)
+			return -1, http.StatusConflict
+		}
 		return -1, http.StatusForbidden
 	}
 	p.mu.Lock()
@@ -100,6 +120,13 @@ func (p *Relay) snapshot() []Route {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]Route{}, p.rows...)
+}
+
+func (p *Relay) workerOutcome(err error) ([]Route, error) {
+	if p.quotaDenied.Load() {
+		err = errWorkerQuota
+	}
+	return p.snapshot(), err
 }
 
 // Each attempt owns exactly one Agent turn. Tool rounds on the same relay
@@ -161,7 +188,7 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	if e != nil {
 		return nil, e
 	}
-	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid()}
+	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid(), quota: c.workerQuota}
 
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Header.Get("Authorization") != "Bearer "+p.token {
@@ -199,6 +226,9 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		// A client can finish its turn on [DONE] before the upstream sends
 		// EOF. Publish metadata before forwarding the corresponding bytes.
 		publish := func() {
+			if p.quota != nil && row.Failure == "quota_exhausted" {
+				p.quota.exhausted.Store(true)
+			}
 			p.mu.Lock()
 			p.rows[index] = row
 			p.mu.Unlock()

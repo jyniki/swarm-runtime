@@ -123,6 +123,7 @@ type Config struct {
 	WorkerGroup      string              `json:"worker_group"`
 	JcodeTools       string              `json:"jcode_tools"`
 	adapters         *adapterRegistry
+	workerQuota      *workerQuota
 }
 type Node struct {
 	Fetch    map[string]string `json:"candidate_fetch_remote,omitempty"`

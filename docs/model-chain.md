@@ -123,9 +123,13 @@ python3 -B integrations/test_model_chain.py bin/swarmctl --gateway-faults
 
 正常链路核对 1 个 Run、2 个 Worker、1 次集成、4 轮内建判档、6 次生成、检查回执、交付哈希和原检出干净。返工专项注入一次评审拒绝，核对只复用输入未变的任务并重新验证。故障专项覆盖总控、Worker、评审服务失败，模型错配及连接中断。
 
-## 总控额度与限流对照
+## 额度与限流对照
 
 执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --limit-faults`。两次模拟 429 都应只尝试一次。`swarmctl inspect RUN_ID` 中 `model_failure=quota_exhausted` 表示额度耗尽，`rate_limited` 表示限流；原因不确定时记录 `limit_unspecified`。`responses_required` 表示需核对总控账户的 Responses 工具调用能力。
+
+执行 `python3 -B integrations/test_model_chain.py bin/swarmctl --worker-quota`。两个本机 Jcode Worker 都发出首个请求后，回环服务向其中一个返回额度耗尽，另一个收到工具调用。预期上游只有 3 次请求（规划 1 次、Worker 各 1 次）。工具续调在本机被拒绝，不占用额外请求或返工次数。Run 停在 `blocked`，`blocking_attempt` 指向收到额度错误的 Worker，无集成或交付。
+
+停止范围是当前 Run 的并行本机 Jcode 请求。已获准的请求可能继续完成；不会撤销远端请求或停用其他 Run。限流、未说明原因的 429、401 和 403 不触发并行额度停止。若有结果未知的操作，仍须先核销。
 
 ## 真实模型验收前的离线预检
 

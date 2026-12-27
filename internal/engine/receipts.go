@@ -30,6 +30,9 @@ func applyReceipt(r *Run, x *Attempt) {
 		x.Status = "superseded"
 		return
 	case lifecycle.Failed:
+		if prior := r.blockingAttempt(); prior != nil && prior.Kind == "worker" && prior.Node == "local" && prior.modelFailure() == "quota_exhausted" {
+			return
+		}
 		if r.Goal != nil && one(r.State, "running", "pausing") && r.goalRetryable(x) {
 			r.repairGoal(x)
 			return

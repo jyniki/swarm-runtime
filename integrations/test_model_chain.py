@@ -135,6 +135,18 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             call.update(task=name, done=done)
             if not done and not self.server.rejected:
                 self.server.barrier.wait(timeout=15)
+                if fault == 'worker_quota':
+                    if name == 'intervals':
+                        call['injected'] = name
+                        self.send_response(429)
+                        self.send_header('Content-Type', 'application/json')
+                        self.end_headers()
+                        self.wfile.write(b'{"error":{"code":"insufficient_quota"}}')
+                        self.wfile.flush()
+                        self.server.quota_sent.set()
+                        return
+                    assert self.server.quota_sent.wait(10)
+                    time.sleep(1)
             content = "done"
         else:
             self.send_error(403)
@@ -424,6 +436,16 @@ def observe_fault(ctl, cmd, rid, check, server):
     evidence = ctl('evidence', rid)
     assert len(ctl('list')) == 1 and not cmd('git', 'status', '--porcelain')
     assert run['id'] == evidence['run_id'] == rid and run['state'] == evidence['state']
+    if server.fault == 'worker_quota':
+        assert run['state'] == 'blocked' and run['model_failure'] == 'quota_exhausted'
+        assert run['goal']['repairs'] == 0 and not run['goal']['verified'] and not evidence['delivery_hash']
+        assert [(a['kind'], a['status']) for a in run['attempts']] == [
+            ('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
+        assert next(a['task'] for a in run['attempts'] if a['id'] == run['blocking_attempt']) == 'intervals'
+        assert run['inference_requests'] == len(server.records) == 3
+        assert sorted(c['http_status'] for c in evidence['calls']) == [200, 200, 429]
+        assert sorted((r['task'], r['done']) for r in server.records if 'task' in r) == [
+            ('intervals', False), ('serialize', False)]
     row = dict(fault=server.fault, models='synthetic', gateway=check['routing']['provider_version'],
                run=rid, state=run['state'], verified=run['goal']['verified'], delivered=bool(evidence['delivery_hash']),
                attempts=[(a['kind'], a['status']) for a in run['attempts']],
@@ -473,6 +495,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         server.records = []
         server.repair, server.rejected = repair, False
         server.barrier = threading.Barrier(2)
+        server.quota_sent = threading.Event()
 
         def cmd(*args):
             return command(list(args), env, repo, timeout=140)
@@ -554,6 +577,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
     entry.add_argument('--limit-faults', action='store_true', help='Check controller quota and rate limits separately')
+    entry.add_argument('--worker-quota', action='store_true', help='Stop parallel Worker tool follow-ups on quota exhaustion')
     entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
@@ -564,6 +588,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
+    if args.worker_quota:
+        print(json.dumps(exercise(args.binary.resolve(strict=True), fault='worker_quota')))
+        sys.exit(0)
     if args.limit_faults:
         passed = True
         for row in limit_results(args.binary.resolve(strict=True)):
