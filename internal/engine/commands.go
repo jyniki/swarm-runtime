@@ -114,6 +114,9 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		if a == nil || a.Status != "failed" {
 			return nil, bad
 		}
+		if quota := r.currentQuotaFailure(); quota != nil && quota != a {
+			return nil, bad
+		}
 		if r.Goal != nil {
 			if !lifecycle.Allows(r.Goal.Budget.MaxRepairs, r.Goal.Repairs, 1) || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
 				return nil, bad
@@ -157,6 +160,12 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		}
 	default:
 		return nil, bad
+	}
+	if one(cmd.Op, "reconcile", "recover") && !r.CancelRequested && !r.hasUnknown() {
+		if quota := r.currentQuotaFailure(); quota != nil {
+			r.State = "blocked"
+			r.Reason = quota.Task + ": " + quota.Error
+		}
 	}
 	if cmd.Op != "bind" {
 		cmd.Source = ""

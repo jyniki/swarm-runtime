@@ -89,7 +89,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 	respond := func(w http.ResponseWriter, q *http.Request, id string) {
 		if r, g, ok := snapshot(w, q, id); ok {
 			body := scopedSnapshot(g, r)
-			if g.Questions && g.Control && en.questionAvailable(r.Run) {
+			if g.Questions && g.Control && en.questionAvailable(r) {
 				body["allowed_actions"] = append(body["allowed_actions"].([]string), "ask")
 			}
 			if principal.Client == "studio" && (q.Method == "POST" || q.PathValue("key") != "") {

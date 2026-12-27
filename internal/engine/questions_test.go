@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,13 +28,22 @@ const (
 
 func questionFixture(t *testing.T) (*Engine, *Run) {
 	t.Helper()
+	return questionFixtureAt(t, "")
+}
+
+func questionFixtureAt(t *testing.T, url string) (*Engine, *Run) {
+	t.Helper()
 	c, req := goalDemo(t)
 	g := inboxGrant(t, c)
 	g.Questions = true
 	c.Grants = []Grant{g}
 	// All lifecycle tests use a local injected responder. Even a lost injection
 	// must never point at a configured personal gateway.
-	c.Providers = idleProviders(t)
+	if url == "" {
+		c.Providers = idleProviders(t)
+	} else {
+		c.Providers = nativeEndpoints(t, url)
+	}
 	policy, err := checkRoutes(t.Context(), c)
 	must(t, err)
 	en, err := engine(c)
@@ -299,12 +310,191 @@ func TestQuestionStopsAtConfirmedRunQuota(t *testing.T) {
 	en, r := questionFixture(t)
 	a := &Attempt{ID: "failure", Kind: "plan", Task: "@plan", Epoch: r.Epoch, Revision: r.Revision, Status: "failed", Error: "stopped", Result: Result{Routes: []Route{{Failure: "quota_exhausted"}}}}
 	r.State, r.Reason, r.Attempts = "blocked", "@plan: stopped", []*Attempt{a}
-	if en.questionAvailable(r) {
+	if questionsAllowed(en.c, r) {
 		t.Fatal("question still offered after confirmed quota exhaustion")
 	}
 	a.Epoch--
-	if !en.questionAvailable(r) {
+	if !questionsAllowed(en.c, r) {
 		t.Fatal("stale failure prevented a question")
+	}
+}
+
+func offersAsk(t *testing.T, h http.Handler, id string) bool {
+	t.Helper()
+	q := httptest.NewRequest("GET", "/v1/runs/"+id, nil)
+	q.Header.Set("Authorization", "Bearer test-studio")
+	auth.SetProtocol(q, auth.Instance("test-local-token"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, q)
+	var view struct {
+		Actions []string `json:"allowed_actions"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
+		t.Fatalf("snapshot failed: %d", w.Code)
+	}
+	return slices.Contains(view.Actions, "ask")
+}
+
+func TestQuestionDuringModelRejection(t *testing.T) {
+	for _, tc := range []struct {
+		kind, code string
+		allow      bool
+	}{
+		{"worker", "insufficient_quota", false},
+		{"plan", "usage_limit_reached", false},
+		{"worker", "rate_limit_exceeded", true},
+	} {
+		t.Run(tc.kind+"/"+tc.code, func(t *testing.T) {
+			var generated, answers atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				generated.Add(1)
+				w.WriteHeader(429)
+				fmt.Fprintf(w, `{"error":{"code":%q}}`, tc.code)
+			}))
+			defer up.Close()
+			en, r := questionFixtureAt(t, up.URL)
+			r.Tasks[0].Action = "jcode"
+			h := en.api("test-local-token")
+			en.questions.respond = func(context.Context, Config, questionPrompt) (questionResult, error) {
+				answers.Add(1)
+				return questionResult{Answer: "waiting", Sources: []string{"state"}}, nil
+			}
+			path := "runs/" + r.ID + "/questions"
+			in := questionInput{"status?", 1, 1, 1}
+			callQuestion(t, h, path, askID, in, 200)
+			en.wg.Wait()
+			ready := make(chan *Relay, 1)
+			release := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release); en.wg.Wait() })
+			defer finish()
+			en.executors.controller = func(ctx context.Context, c Config, r *Run, a *Attempt) (Result, error) {
+				p, err := newRelay(ctx, c, r, a)
+				if err != nil {
+					return Result{}, err
+				}
+				defer p.close()
+				ready <- p
+				<-release
+				return Result{Routes: p.snapshot()}, errors.New("provider rejected")
+			}
+			en.executors.local = func(ctx context.Context, c Config, r *Run, _ Task, a *Attempt) (Result, error) {
+				return en.executors.controller(ctx, c, r, a)
+			}
+			work, endpoint, group := r.Tasks[0], "/chat/completions", en.c.WorkerGroup
+			if tc.kind == "plan" {
+				work, endpoint, group = Task{ID: "@plan"}, "/responses", en.c.ControllerGroup
+			}
+			must(t, en.launch(r, tc.kind, work, "local"))
+			var p *Relay
+			select {
+			case p = <-ready:
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay not started")
+			}
+			if !offersAsk(t, h, r.ID) {
+				t.Fatal("missing ask before rejection")
+			}
+			q, err := http.NewRequestWithContext(t.Context(), "POST", p.addr+endpoint, bytes.NewReader(jsonBytes(object{"model": group})))
+			must(t, err)
+			q.Header.Set("Authorization", "Bearer "+p.token)
+			res, err := http.DefaultClient.Do(q)
+			must(t, err)
+			res.Body.Close()
+			if res.StatusCode != 429 || generated.Load() != 1 {
+				t.Fatalf("model status %d", res.StatusCode)
+			}
+			if offersAsk(t, h, r.ID) != tc.allow {
+				t.Error("wrong ask action while receipt pending")
+			}
+			if old := callQuestion(t, h, path, askID, in, 200); old.Status != "answered" || answers.Load() != 1 {
+				t.Fatal("lost replay")
+			}
+			if tc.allow {
+				callQuestion(t, h, path, cancelID, in, 200)
+				return
+			}
+			callQuestion(t, h, path, cancelID, in, 409)
+			finish()
+			if offersAsk(t, h, r.ID) {
+				t.Fatal("question reopened after receipt")
+			}
+			callQuestion(t, h, path, cancelID, in, 409)
+			if countRequests(r.ID) != 2 || answers.Load() != 1 {
+				t.Fatal("new request after confirmed quota")
+			}
+		})
+	}
+}
+
+func TestQuestionQuotaWhileWaitingForReservation(t *testing.T) {
+	en, r := questionFixture(t)
+	quota := new(workerQuota)
+	en.live[uid()] = slot{run: r.ID, quota: quota}
+	en.questions.respond = func(context.Context, Config, questionPrompt) (questionResult, error) {
+		t.Error("unexpected question")
+		return questionResult{}, errQuestionUnknown
+	}
+	unlock, err := lockFile(t.Context(), filepath.Join(runDir(r.ID), "requests.lock"))
+	must(t, err)
+	unlock = sync.OnceFunc(unlock)
+	defer unlock()
+	g := &en.c.Grants[0]
+	done := make(chan error, 1)
+	go func() {
+		_, err := en.askQuestion(t.Context(), g, r.ID, askID, questionInput{"status?", 1, 1, 1})
+		done <- err
+	}()
+	for until := time.Now().Add(time.Second); ; {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		tx, err := en.store.db.BeginWriteContext(ctx)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
+		must(t, err)
+		tx.Rollback()
+		if time.Now().After(until) {
+			t.Fatal("question never entered transaction")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	quota.stop()
+	unlock()
+	if err := <-done; err == nil {
+		t.Fatal("question admitted after quota")
+	}
+	_, _, err = en.questionByID(askID, g.Digest)
+	page, e := en.store.visibleTurns(r.ID, 0, 0, g)
+	must(t, e)
+	if !errors.Is(err, store.ErrNotFound) || len(page.Items) != 1 || countRequests(r.ID) != 0 {
+		t.Fatal("question, turn or reservation survived rollback")
+	}
+}
+
+func TestQuestionAfterSiblingReconciliation(t *testing.T) {
+	en, r := questionFixture(t)
+	h := en.api("test-local-token")
+	prior, err := en.store.snapshot(r.ID)
+	must(t, err)
+	if !en.questionAvailable(prior) {
+		t.Fatal("question not available before failure")
+	}
+	a := &Attempt{ID: uid(), Kind: "worker", Node: "local", Task: "a", Epoch: r.Epoch, Revision: r.Revision, Status: "failed", Error: "provider rejected", Result: Result{Routes: []Route{{Status: 429, Failure: "quota_exhausted"}}}}
+	b := &Attempt{ID: uid(), Kind: "worker", Node: "local", Task: "b", Epoch: r.Epoch, Revision: r.Revision, Status: "unknown"}
+	r.State, r.Phase, r.Attempts = "running", "execute", []*Attempt{a, b}
+	applyReceipt(r, a)
+	applyReceipt(r, b)
+	must(t, en.store.record(r, "recovered", nil))
+	if en.questionAvailable(prior) || offersAsk(t, h, r.ID) {
+		t.Fatal("stale or unresolved state allowed a question")
+	}
+	got, err := en.command(r.ID, Command{Op: "reconcile", Task: b.ID, Value: "confirmed-inactive", Epoch: r.Epoch, Revision: r.Revision}, uid())
+	must(t, err)
+	if got.blockingAttempt().modelFailure() != "quota_exhausted" || offersAsk(t, h, r.ID) {
+		t.Error("reconciling another worker cleared the quota stop")
+	}
+	if _, err := en.command(r.ID, Command{Op: "retry", Task: b.Task, Epoch: r.Epoch, Revision: r.Revision}, uid()); err == nil {
+		t.Error("accepted an unrelated retry while out of quota")
 	}
 }
 
@@ -384,7 +574,7 @@ func TestQuestionKeysAndLostResponse(t *testing.T) {
 	if err := en.store.save(r, "test.command", nil, change{key: g.key(askID), fingerprint: "other"}); err == nil {
 		t.Fatal("reused question key as a command")
 	}
-	if out := callQuestion(t, h, ask, askID, in, 200); out.Status != "unknown" || out.Error != "outcome_unknown" || en.questionAvailable(r) {
+	if out := callQuestion(t, h, ask, askID, in, 200); out.Status != "unknown" || out.Error != "outcome_unknown" || offersAsk(t, h, r.ID) {
 		t.Fatal(out)
 	}
 	callQuestion(t, h, ask, "55B97F96-5A83-480F-B7ED-51E130027005", in, 409)

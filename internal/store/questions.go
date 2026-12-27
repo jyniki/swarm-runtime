@@ -16,10 +16,11 @@ func (s *Database) MarkUnknown(id string, payload []byte) error {
 	_, err := s.conn.Exec(`UPDATE questions SET status='unknown',result=? WHERE id=? AND status='running'`, payload, id)
 	return err
 }
-func (s *Database) QuestionAvailable(goal, run string) bool {
+func (s *Database) QuestionAvailable(goal, run string, cursor int64) bool {
 	var allowed bool
 	err := s.conn.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE id=? AND run=?)
- AND NOT EXISTS(SELECT 1 FROM questions WHERE goal=? AND status IN ('running','unknown'))`, goal, run, goal).Scan(&allowed)
+ AND NOT EXISTS(SELECT 1 FROM events WHERE run=? AND seq>?)
+ AND NOT EXISTS(SELECT 1 FROM questions WHERE goal=? AND status IN ('running','unknown'))`, goal, run, run, cursor, goal).Scan(&allowed)
 	return err == nil && allowed
 }
 func (s *Database) Question(id, owner string) (Question, error) {

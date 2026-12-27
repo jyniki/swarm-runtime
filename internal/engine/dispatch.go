@@ -46,19 +46,25 @@ func (e executors) execute(ctx context.Context, c Config, r *Run, t Task, a *Att
 	}
 }
 
+func (en *Engine) liveQuotaLocked(id string) *workerQuota {
+	for _, v := range en.live {
+		if v.run == id && v.quota != nil {
+			return v.quota
+		}
+	}
+	return nil
+}
+
 func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if len(en.live) >= en.c.Parallel {
 		return nil
 	}
+	quota := en.liveQuotaLocked(r.ID)
+	if quota.stopped() {
+		return nil
+	}
 	w, n, i := 0, 0, 0
-	var quota *workerQuota
 	for _, v := range en.live {
-		if v.run == r.ID && v.quota != nil {
-			if v.quota.stopped() {
-				return nil
-			}
-			quota = v.quota
-		}
 		if v.write {
 			w++
 		}
@@ -73,7 +79,8 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return nil
 	}
 	config := en.c
-	if kind == "worker" && one(t.Action, "", "jcode") {
+	usesModel := kind != "integration" && (kind != "worker" || one(t.Action, "", "jcode"))
+	if usesModel {
 		if quota == nil {
 			quota = new(workerQuota)
 		}
@@ -84,10 +91,8 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 			return en.state(r, "blocked", "goal attempt budget exhausted")
 		}
 		config.MaxRequests = goalRequestLimit(g, config.MaxRequests)
-		if kind != "integration" && (kind != "worker" || one(t.Action, "", "jcode")) {
-			if countRequests(r.ID) >= requestCeiling(config.MaxRequests) {
-				return en.state(r, "blocked", "goal request budget exhausted")
-			}
+		if usesModel && countRequests(r.ID) >= requestCeiling(config.MaxRequests) {
+			return en.state(r, "blocked", "goal request budget exhausted")
 		}
 	}
 	if r.Goal == nil && !lifecycle.Allows(en.c.MaxAttempts, len(r.Attempts), 1) {

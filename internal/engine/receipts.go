@@ -10,6 +10,15 @@ func (r *Run) lifecycle() lifecycle.Run {
 	return lifecycle.Run{State: r.State, Epoch: r.Epoch, Revision: r.Revision, Goal: r.Goal != nil, CancelRequested: r.CancelRequested, Unknown: r.hasUnknown()}
 }
 
+func (r *Run) currentQuotaFailure() *Attempt {
+	for _, a := range r.Attempts {
+		if a.Status == "failed" && a.Epoch == r.Epoch && a.Revision == r.Revision && a.modelFailure() == "quota_exhausted" && r.latest(a.Task) == a {
+			return a
+		}
+	}
+	return nil
+}
+
 func applyReceipt(r *Run, x *Attempt) {
 	if r.Goal != nil && x.Status != "done" {
 		x.FailureClass = r.faultClass(x)
