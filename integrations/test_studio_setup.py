@@ -139,7 +139,7 @@ def exercise_setup(exe, endpoint, request_ids):
                     config = json.loads((target/'config.json').read_text())
                     assert config['require_checks'] and not config['roots'] and not config['nodes']
                     assert config['worktrees'] == str(target/'worktrees')
-                    assert config['checks'] == ({'go-test': ['go','test','./...']} if write else {})
+                    assert config['checks'] == ({'go-test': ['go','test','-json','./...']} if write else {})
                     assert config.get('project_checks', {}) == ({'demo':['go-test']} if write else {})
                     client = http.client.HTTPConnection(data['address'], timeout=5)
                     try:

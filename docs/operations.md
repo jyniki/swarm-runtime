@@ -12,7 +12,7 @@ export SWARM_ADDR=127.0.0.1:0
 swarmctl studio setup --project /absolute/path/to/demo --name sample
 ```
 
-先核对 `root`、`base`、`home`、`control` 和 `command`。预览只检查 Git 和参数，不写文件、不启服务，也不运行测试。只读为默认值。需要提交任务时，预览与确认两次都要附加 `--control --check go-test`（`go test ./...`）或 `--control --check npm-test`（`npm test`）。这些检查会在执行目标时运行项目代码，只可用于可信仓库。其他自定义检查走已有的手动初始化流程。
+先核对 `root`、`base`、`home`、`control` 和 `command`。预览只检查 Git 和参数，不写文件、不启服务，也不运行测试。只读为默认值。需要提交任务时，预览与确认两次都要附加 `--control --check go-test`（`go test -json ./...`）或 `--control --check npm-test`（`npm test`）。这些检查会在执行目标时运行项目代码，只可用于可信仓库。其他自定义检查走已有的手动初始化流程。
 
 核对后将 `FINGERPRINT` 替换为本次预览的 `fingerprint`：
 

@@ -18,6 +18,7 @@ type GoalDecision = lifecycle.GoalDecision
 type GoalEvidence = lifecycle.GoalEvidence
 type GoalRevision = lifecycle.GoalRevision
 type GoalRepair = lifecycle.GoalRepair
+type TestProgress = lifecycle.TestProgress
 
 func initGoal(r *Run, c Config) error {
 	q := &r.Request

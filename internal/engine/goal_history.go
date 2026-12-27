@@ -19,7 +19,7 @@ func (r *Run) archivePlan(cause string) {
 
 func (r *Run) recordRepair(a *Attempt, kind, key, action string, passed int) {
 	g := r.Goal
-	g.RepairLog = append(g.RepairLog, GoalRepair{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Task: a.Task, Attempt: a.ID, Kind: kind, Key: key, Action: action, Time: now(), PassedChecks: passed})
+	g.RepairLog = append(g.RepairLog, GoalRepair{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Task: a.Task, Attempt: a.ID, Kind: kind, Key: key, Action: action, Time: now(), PassedChecks: passed, Tests: a.Tests})
 }
 
 func (r *Run) faultClass(a *Attempt) string {

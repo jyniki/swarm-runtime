@@ -285,6 +285,7 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
+	Tests        *TestProgress     `json:"tests,omitempty"`
 	ReusedFrom   string            `json:"reused_from,omitempty"`
 	FailureClass string            `json:"failure_class,omitempty"`
 	Outputs      map[string]string `json:"check_outputs,omitempty"`

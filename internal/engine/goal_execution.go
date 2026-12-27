@@ -55,7 +55,7 @@ func (r *Run) repairGoal(x *Attempt) {
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
 	passed := r.passedChecks(x)
-	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind), passed)
+	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind), passed, x.Tests)
 	r.recordRepair(x, class, key, action, passed)
 	switch action {
 	case "stop_no_progress":

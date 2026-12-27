@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -89,17 +90,42 @@ type GoalRevision struct {
 	Evidence     []GoalEvidence `json:"evidence,omitempty"`
 }
 
+type TestProgress struct {
+	Suite  string `json:"suite"`
+	Total  int    `json:"total"`
+	Failed []int  `json:"failed"`
+}
+
+func (current *TestProgress) improves(best *TestProgress) bool {
+	if current == nil || len(current.Failed) == 0 {
+		return false
+	}
+	if best == nil {
+		return true
+	}
+	if current.Suite != best.Suite || current.Total != best.Total || len(current.Failed) >= len(best.Failed) {
+		return false
+	}
+	for _, id := range current.Failed {
+		if _, found := slices.BinarySearch(best.Failed, id); !found {
+			return false
+		}
+	}
+	return true
+}
+
 type GoalRepair struct {
-	PassedChecks int    `json:"passed_checks"`
-	Run          string `json:"run"`
-	GoalRevision int    `json:"goal_revision"`
-	Revision     int    `json:"revision"`
-	Task         string `json:"task"`
-	Attempt      string `json:"attempt"`
-	Kind         string `json:"kind"`
-	Key          string `json:"gap"`
-	Action       string `json:"action"`
-	Time         string `json:"time"`
+	Tests        *TestProgress `json:"tests,omitempty"`
+	PassedChecks int           `json:"passed_checks"`
+	Run          string        `json:"run"`
+	GoalRevision int           `json:"goal_revision"`
+	Revision     int           `json:"revision"`
+	Task         string        `json:"task"`
+	Attempt      string        `json:"attempt"`
+	Kind         string        `json:"kind"`
+	Key          string        `json:"gap"`
+	Action       string        `json:"action"`
+	Time         string        `json:"time"`
 }
 
 func (g *GoalState) Expire(at time.Time) bool {
@@ -143,7 +169,8 @@ func Allows(limit, used, needed int) bool {
 	return used >= 0 && needed > 0 && limit >= used && limit-used >= needed
 }
 
-func (g *GoalState) RepairAction(key, kind string, minimumAttempts, passedChecks int) string {
+func (g *GoalState) RepairAction(key, kind string, minimumAttempts, passedChecks int, tests *TestProgress) string {
+	var suite *TestProgress
 	best, stalled := -1, 0
 	for _, previous := range g.RepairLog {
 		if previous.GoalRevision != g.Revision {
@@ -153,14 +180,14 @@ func (g *GoalState) RepairAction(key, kind string, minimumAttempts, passedChecks
 			return "stop_no_progress"
 		}
 		if previous.Action == "replan" {
-			if previous.PassedChecks > best {
-				best, stalled = previous.PassedChecks, 0
+			if previous.PassedChecks > best || previous.PassedChecks == best && previous.Tests.improves(suite) {
+				best, suite, stalled = previous.PassedChecks, previous.Tests, 0
 			} else {
 				stalled++
 			}
 		}
 	}
-	if kind != "worker" && passedChecks <= best && stalled >= 1 {
+	if kind != "worker" && stalled >= 1 && (passedChecks < best || passedChecks == best && !tests.improves(suite)) {
 		return "stop_no_progress"
 	}
 	if !Allows(g.Budget.MaxRepairs, g.Repairs, 1) || !Allows(g.Budget.MaxAttempts, g.AttemptsUsed, minimumAttempts) {
