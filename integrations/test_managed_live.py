@@ -193,6 +193,29 @@ class OfflineTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             orca.observe_delivery(inspect, 'one', allow_blocked=True)
 
+    def test_blocked_host_waits_for_the_same_attempts_to_settle(self):
+        running = dict(id='one', state='blocked', model_failure='quota_exhausted',
+                       attempts=[dict(id='a', status='failed'), dict(id='b', status='running')])
+        settled = deepcopy(running)
+        settled['attempts'][1]['status'] = 'failed'
+        changed = deepcopy(settled)
+        changed['attempts'][1]['id'] = 'replacement'
+        overwritten = deepcopy(settled)
+        overwritten['attempts'][0]['status'] = 'done'
+        extra = deepcopy(settled)
+        extra['attempts'].append(dict(id='c', status='failed'))
+        for last in (settled, changed, overwritten, extra):
+            rows = iter([running, last])
+            def inspect(*args):
+                self.assertEqual(args, ('inspect', 'one'))
+                return next(rows)
+            with patch.object(orca.time, 'sleep'):
+                if last is settled:
+                    self.assertEqual(orca.observe_delivery(inspect, 'one', allow_blocked=True), settled)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        orca.observe_delivery(inspect, 'one', allow_blocked=True)
+
     def test_generated_harness_watchdog(self):
         # Run the actual script sent to the transient service with a fake Runtime.
         argv = ["managed_live.py", "--host", "demo", "--release", "abcdef1",

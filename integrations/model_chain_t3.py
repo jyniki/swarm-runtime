@@ -12,6 +12,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from fixture import settled_block
 from route_fixture import port
 
 
@@ -257,8 +258,10 @@ def submit_t3(exe, ctl, env, root, *, goal="区间规范化与序列化", allow_
                 "reference"
             ].startswith("t3fixture:")
             assert row["request"]["goal"] == goal
-            reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
             blocked = allow_blocked and row['state'] == 'blocked'
+            if blocked:
+                row = settled_block(ctl, row, time.monotonic() + 30)
+            reply = cli("thread", "send", tid, "/status", "--wait")["reply"]
             assert first.count('attempt.started') >= (1 if blocked else 2)
             for text in (first, reply):
                 if blocked:

@@ -1,8 +1,29 @@
 """Shared boundaries for local synthetic checks."""
 import os
 import re
+import time
 from datetime import datetime
 from pathlib import Path
+
+
+def settled_block(ctl, row, deadline):
+    def identity(snapshot):
+        return (snapshot['id'], snapshot['state'], snapshot['model_failure'],
+                [(a['id'], a.get('revision'), a.get('epoch')) for a in snapshot.get('attempts', [])])
+
+    initial = identity(row)
+    while any(a['status'] == 'running' for a in row.get('attempts', [])):
+        if time.monotonic() >= deadline:
+            raise TimeoutError('blocked attempt did not settle')
+        time.sleep(0.1)
+        before = row
+        row = ctl('inspect', row['id'])
+        if identity(row) != initial:
+            raise RuntimeError('blocked run or attempt identity changed')
+        for old, new in zip(before['attempts'], row['attempts'], strict=True):
+            if old['status'] != 'running' and old != new:
+                raise RuntimeError('settled attempt changed')
+    return row
 
 
 def worker_overlap_ns(workers):
