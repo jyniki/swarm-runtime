@@ -33,7 +33,7 @@ func TestModelJobCannotBypassWorkerChannel(t *testing.T) {
 func TestCoordinatorWorkerPermits(t *testing.T) {
 	c, _ := fixture(t)
 	job := dispatch{ID: uid(), Run: uid()}
-	must(t, os.MkdirAll(runDir(job.Run), 0700))
+	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	c.workerQuota = new(workerQuota)
 	c.MaxRequests = 2
 	raw := jsonBytes(job)
@@ -64,6 +64,65 @@ func TestCoordinatorWorkerPermits(t *testing.T) {
 	}
 }
 
+func TestRemoteQuotaSurvivesInterruptedWorkerAndCoordinator(t *testing.T) {
+	c, q := goalDemo(t)
+	en, err := engine(c)
+	must(t, err)
+	r, err := en.create(t.Context(), q, uid())
+	must(t, err)
+	a := &Attempt{ID: uid(), Kind: "worker", Node: "peer", Task: "a", Epoch: r.Epoch, Revision: r.Revision, Status: "running", Started: now()}
+	r.State, r.Attempts = "running", []*Attempt{a}
+	r.Tasks[0].Action = "jcode"
+	r.Goal.AttemptsUsed = 1
+	must(t, en.store.record(r, "attempt.started", a))
+	job := dispatch{ID: a.ID, Run: r.ID, ModelPolicy: strings.Repeat("b", 64), Task: r.Tasks[0]}
+	raw := jsonBytes(job)
+	must(t, os.MkdirAll(attemptDir(r, a), 0700))
+	must(t, atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw))
+	c.workerQuota = new(workerQuota)
+	stamp := " " + digest(raw) + " 1\n"
+	_, err = coordinateWorker(t.Context(), c, job, raw, strings.NewReader("grant"+stamp+"quota"+stamp), io.Discard)
+	if err == nil || !c.workerQuota.stopped() {
+		t.Fatal("missing interruption or quota signal")
+	}
+	en.store.close()
+	c.workerQuota = nil
+	en, err = engine(c)
+	must(t, err)
+	defer en.store.close()
+	restored, err := en.store.get(r.ID)
+	must(t, err)
+	if restored.State != "blocked" || !restored.hasUnknown() || restored.Requests != 1 || len(restored.Attempts) != 1 {
+		t.Fatalf("recovery left other workers eligible after quota stop: %s", restored.State)
+	}
+	cmd := Command{Op: "reconcile", Task: a.ID, Value: "confirmed-inactive", Epoch: r.Epoch, Revision: r.Revision}
+	if _, err := en.command(r.ID, cmd, uid()); err == nil {
+		t.Fatal("inactivity cleared the peer quota signal without a receipt")
+	}
+}
+
+func TestRemoteGrantEvidenceRequiresAllFields(t *testing.T) {
+	dir := t.TempDir()
+	raw := []byte("dispatch")
+	file := filepath.Join(dir, "grants.json")
+	must(t, atomicFile(filepath.Join(dir, "dispatch.json"), raw))
+	for _, record := range []object{
+		{"fingerprint": digest(raw), "count": 1},
+		{"fingerprint": digest(raw), "stop": ""},
+		{"fingerprint": digest(raw), "count": 0, "stop": "quota"},
+		{"fingerprint": digest([]byte("other")), "count": 1, "stop": ""},
+	} {
+		must(t, atomicFile(file, jsonBytes(record)))
+		if workerChannelOpen(dir) {
+			t.Fatal("incomplete worker evidence permitted scheduling")
+		}
+	}
+	must(t, atomicFile(file, jsonBytes(workerGrants{Fingerprint: digest(raw), Count: 1})))
+	if !workerChannelOpen(dir) {
+		t.Fatal("independent work blocked without a stop signal")
+	}
+}
+
 func TestPeerGrantRequiresLiveMatchingCoordinator(t *testing.T) {
 	for _, reply := range []string{"", "allow other 1\n", "allow correct 2\n", "stop correct 1\n", "budget correct 1\n"} {
 		var requests bytes.Buffer
@@ -83,7 +142,7 @@ func TestWorkerSSHDisconnectIsUnknown(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	job := dispatch{ID: uid(), Run: uid(), ModelPolicy: strings.Repeat("c", 64)}
-	must(t, os.MkdirAll(runDir(job.Run), 0700))
+	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	raw := jsonBytes(job)
 	for _, script := range []string{"exit 255", "read job; echo 'grant " + digest(raw) + " 1'; read reply; exit 255", "read job; sleep 10"} {
 		must(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0700))
@@ -122,7 +181,7 @@ func TestDefaultWorkerChannelBeyond128(t *testing.T) {
 	c, _ := fixture(t)
 	c.workerQuota = new(workerQuota)
 	job := dispatch{ID: uid(), Run: uid()}
-	must(t, os.MkdirAll(runDir(job.Run), 0700))
+	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	raw := jsonBytes(job)
 	pin := digest(raw)
 	var messages, replies bytes.Buffer

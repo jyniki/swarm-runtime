@@ -2,10 +2,13 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -131,43 +134,95 @@ func workerTransport(ctx context.Context, c Config, n Node, job dispatch, raw []
 	return b, nil
 }
 
+type workerGrants struct {
+	Fingerprint string `json:"fingerprint"`
+	Count       int    `json:"count"`
+	Stop        string `json:"stop"`
+}
+
+func (g workerGrants) save(job dispatch) error {
+	return atomicFile(filepath.Join(runDir(job.Run), job.ID, "grants.json"), jsonBytes(g))
+}
+
+func loadWorkerGrants(dir string, raw []byte) (workerGrants, error) {
+	var g workerGrants
+	b, err := os.ReadFile(filepath.Join(dir, "grants.json"))
+	if err != nil || decode(b, &g) != nil || !bytes.Equal(b, jsonBytes(g)) || g.Fingerprint != digest(raw) {
+		return workerGrants{}, errWorkerChannel
+	}
+	if g.Count < 0 || !one(g.Stop, "", "quota", "stop", "budget") || g.Stop == "quota" && g.Count == 0 {
+		return workerGrants{}, errWorkerChannel
+	}
+	return g, nil
+}
+
+func workerChannelOpen(dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "dispatch.json"))
+	if err != nil {
+		return false
+	}
+	grants, err := loadWorkerGrants(dir, raw)
+	return err == nil && grants.Stop == ""
+}
+
+func (r *Run) needsWorkerReceipt(a *Attempt) bool {
+	return a.Kind == "worker" && a.Node != "local" && one(r.task(a.Task).Action, "", "jcode") && !workerChannelOpen(attemptDir(r, a))
+}
+
+func (g workerGrants) matches(result Result, failed, recovering bool) bool {
+	if len(result.Routes) != g.Count {
+		return false
+	}
+	quota := g.Count > 0 && result.Routes[g.Count-1].Failure == "quota_exhausted"
+	if g.Stop == "" && !quota {
+		return true
+	}
+	if !failed || result.Passed {
+		return false
+	}
+	if recovering && quota && g.Stop == "" {
+		return true
+	}
+	return quota == (g.Stop == "quota")
+}
+
 func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, in io.Reader, out io.Writer) ([]byte, error) {
+	pin := digest(raw)
+	grants := workerGrants{Fingerprint: pin}
+	if err := grants.save(job); err != nil {
+		return nil, err
+	}
 	if _, err := fmt.Fprintln(out, string(raw)); err != nil {
 		return nil, err
 	}
-	pin := digest(raw)
 	scan := bufio.NewScanner(in)
 	scan.Buffer(nil, 16<<20)
-	grants := 0
-	stopped, reported := false, false
 	for scan.Scan() {
 		line := scan.Text()
 		if len(line) > 0 && line[0] == '{' {
 			var result receipt
-			if decode([]byte(line), &result) != nil || result.ID != job.ID || result.Fingerprint != pin || len(result.Result.Routes) != grants || scan.Scan() || scan.Err() != nil {
-				return nil, errWorkerChannel
-			}
-			failed := grants > 0 && result.Result.Routes[grants-1].Failure == "quota_exhausted"
-			if reported != failed || stopped && (result.Error == "" || result.Result.Passed) {
+			if decode([]byte(line), &result) != nil || result.ID != job.ID || result.Fingerprint != pin || !grants.matches(result.Result, result.Error != "", false) || scan.Scan() || scan.Err() != nil {
 				return nil, errWorkerChannel
 			}
 			return []byte(line), nil
 		}
-		if stopped {
+		if grants.Stop != "" {
 			return nil, errWorkerChannel
 		}
-		if grants > 0 && line == fmt.Sprintf("quota %s %d", pin, grants) {
+		if grants.Count > 0 && line == fmt.Sprintf("quota %s %d", pin, grants.Count) {
 			c.workerQuota.stop()
-			stopped, reported = true, true
+			grants.Stop = "quota"
+			if err := grants.save(job); err != nil {
+				return nil, err
+			}
 			continue
 		}
-		stamp := fmt.Sprintf(" %s %d", pin, grants+1)
+		stamp := fmt.Sprintf(" %s %d", pin, grants.Count+1)
 		if line != "grant"+stamp {
 			return nil, errWorkerChannel
 		}
 		reply := "allow"
 		if err := reserveWithQuota(ctx, job.Run, c.MaxRequests, 1, c.workerQuota); err != nil {
-			stopped = true
 			if errors.Is(err, errWorkerQuota) {
 				reply = "stop"
 			} else if errors.Is(err, errRequestLimit) {
@@ -175,8 +230,12 @@ func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, i
 			} else {
 				return nil, err
 			}
+			grants.Stop = reply
 		} else {
-			grants++
+			grants.Count++
+		}
+		if err := grants.save(job); err != nil {
+			return nil, err
 		}
 		if _, err := fmt.Fprintln(out, reply+stamp); err != nil {
 			return nil, err

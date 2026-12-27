@@ -134,6 +134,9 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		found := false
 		for _, a := range r.Attempts {
 			if a.ID == cmd.Task && a.Status == "unknown" {
+				if !r.CancelRequested && r.needsWorkerReceipt(a) {
+					return nil, recovery.ErrUnknown
+				}
 				a.Status = "failed"
 				if r.Goal != nil {
 					a.Error = "confirmed inactive"
@@ -268,7 +271,18 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		if err := decode(raw, &job); err != nil || job.ID != target.ID || job.Run != r.ID || job.Project != r.Request.Project || job.Base != r.Request.Base || job.Origin != r.Origin || job.Task.ID != target.Task {
 			return errors.New("saved dispatch does not match this attempt")
 		}
+		var grants workerGrants
+		modelJob := one(r.task(target.Task).Action, "", "jcode")
+		if modelJob {
+			grants, err = loadWorkerGrants(attemptDir(r, target), raw)
+			if err != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy {
+				return recovery.ErrUnknown
+			}
+		}
 		outcome, err := sshCall(ctx, n, "node-receipt", raw)
+		if modelJob && !grants.matches(outcome, err != nil, true) {
+			return recovery.ErrUnknown
+		}
 		if err == nil {
 			err = receiveCandidate(ctx, n, r, target, &outcome)
 		}

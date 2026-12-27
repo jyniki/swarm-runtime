@@ -293,7 +293,10 @@ func (r *Run) checkReceipt(a *Attempt, hash, key string) string {
 }
 
 func (r *Run) canIsolateUnknown(a *Attempt) bool {
-	return r.Goal != nil && a.Kind == "worker" && r.Phase == "execute" && r.Revision == a.Revision && r.Epoch == a.Epoch && r.State == "running" && r.task(a.Task).ID != ""
+	if r.Goal == nil || a.Kind != "worker" || r.Phase != "execute" || r.Revision != a.Revision || r.Epoch != a.Epoch || r.State != "running" {
+		return false
+	}
+	return r.task(a.Task).ID != "" && !r.needsWorkerReceipt(a)
 }
 
 // A successful review of multiple criteria must include an ordered finding for

@@ -1,8 +1,10 @@
 """Two Go Runtime processes, separate Git projects and real Jcode with loopback models."""
 
+import contextlib
 import http.server
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +15,7 @@ from route_fixture import command, endpoints, env_for, service
 from test_model_chain import Upstream, VERIFY, WORK
 
 
-def exercise(binary, nodes, quota, *, lost=False, budget=None):
+def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False):
     with (tempfile.TemporaryDirectory(prefix='swarm-channel-') as tmp,
           http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream) as server):
         root = Path(tmp).resolve()
@@ -64,11 +66,14 @@ env = {peers!r}[host]
 if {lost!r} and host == 'peer' and op == 'node-worker':
     with subprocess.Popen([exe, op], env=env, stdout=subprocess.PIPE) as child:
         for line in child.stdout:
+            if {drop_signal!r} and line.startswith(b'quota '):
+                continue
             if line.startswith(b'{{'):
                 assert child.wait(timeout=5) == 0
                 raise SystemExit(255)
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
+    raise SystemExit(255)
 os.execve(exe, [exe, op], env)
 ''')
         shim.chmod(0o700)
@@ -82,7 +87,8 @@ os.execve(exe, [exe, op], env)
 
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with service([binary, 'serve'], local, root, local['SWARM_ADDR']):
+            with contextlib.ExitStack() as coordinator:
+                coordinator.enter_context(service([binary, 'serve'], local, root, local['SWARM_ADDR']))
                 rid = ctl('submit', '-', '--key', 'channel', data=json.dumps(plan))['id']
                 deadline = time.monotonic() + 65
                 while time.monotonic() < deadline:
@@ -100,16 +106,36 @@ os.execve(exe, [exe, op], env)
                               [s for s in ['deadline', 'grant', 'quota', 'exit status', 'signal', 'canceled', 'unknown', 'EOF'] if s in error],
                               'receipt:', receipt.is_file(), flush=True)
                 if lost:
+                    coordinator.close()
+                    coordinator.enter_context(service([binary, 'serve'], local, root, local['SWARM_ADDR']))
                     assert run['state'] == 'blocked'
                     unknown, = [a for a in run['attempts'] if a['status'] == 'unknown']
                     assert unknown['node'] == 'peer'
                     assert ctl('submit', '-', '--key', 'channel', data=json.dumps(plan))['id'] == rid
+                    receipt = root / 'peer/state/node-jobs' / unknown['id'] / 'receipt.json'
+                    original = receipt.read_bytes()
+                    altered = json.loads(original)
+                    routes = altered['Result']['routes']
+                    if drop_signal:
+                        routes.clear()
+                    elif quota:
+                        routes[-1]['failure'] = 'rate_limited'
+                    else:
+                        assert len(routes) == 2
+                        routes.pop()
+                    receipt.write_text(json.dumps(altered))
+                    refused = subprocess.run([binary, 'recover', rid, unknown['id']], env=local, cwd=root,
+                                             timeout=15, capture_output=True)
+                    assert refused.returncode != 0, 'recovery accepted inconsistent worker grants'
+                    assert ctl('inspect', rid)['attempts'] == run['attempts']
+                    receipt.write_bytes(original)
                     command([binary, 'recover', rid, unknown['id']], local, root)
-                    run = ctl('inspect', rid)
-                    assert any(a['id'] == unknown['id'] and a['status'] == 'failed' for a in run['attempts'])
+                    run = ctl('inspect', rid) if quota else ctl('wait', rid, '30')
+                    expected = 'failed' if quota else 'done'
+                    assert any(a['id'] == unknown['id'] and a['status'] == expected for a in run['attempts'])
                 calls = sorted((r['task'], r['done']) for r in server.records)
                 workers = [a for a in run['attempts'] if a['kind'] == 'worker']
-                print(json.dumps(dict(nodes=nodes, quota=quota, lost=lost, budget=budget, run=rid, state=run['state'], calls=calls,
+                print(json.dumps(dict(nodes=nodes, quota=quota, lost=lost, drop_signal=drop_signal, budget=budget, run=rid, state=run['state'], calls=calls,
                                       workers=[(a['node'], a['status']) for a in workers], failure=run.get('model_failure'))), flush=True)
                 assert sorted(a['node'] for a in workers) == sorted(nodes)
                 assert run['inference_requests'] == len(calls)
@@ -118,15 +144,22 @@ os.execve(exe, [exe, op], env)
                     assert run['state'] == 'blocked' and not run.get('model_failure')
                     assert all(a['status'] == 'failed' and a['error'] == 'model request budget exhausted' for a in workers)
                 elif quota:
-                    assert calls == [('intervals', False), ('serialize', False)]
+                    expected_calls = [('intervals', False), ('serialize', False)]
+                    if drop_signal:
+                        expected_calls.append(('serialize', True))
+                    assert calls == expected_calls
                     assert run['state'] == 'blocked' and run['model_failure'] == 'quota_exhausted'
-                    assert len(run['attempts']) == 2 and all(a['status'] == 'failed' for a in workers)
+                    assert len(run['attempts']) == 2 and all(
+                        a['status'] == ('done' if drop_signal and a['task'] == 'serialize' else 'failed') for a in workers)
                     assert next(a['task'] for a in workers if a['id'] == run['blocking_attempt']) == 'intervals'
                     assert not run.get('delivery')
                 else:
                     assert calls == sorted((name, done) for name in WORK for done in (True, False))
                     assert run['state'] == 'awaiting_review' and len(run['attempts']) == 3
                     assert all((Path(run['delivery']) / (name + '.py')).read_text() == text for name, text in WORK.items())
+                    refs = command(['git', 'for-each-ref', '--format=%(objectname) %(refname)'], local, hub)
+                    assert sorted(refs.splitlines()) == sorted(
+                        a['result']['commit'] + ' refs/swarm/candidates/' + a['id'] for a in workers if a['node'] != 'local')
             with service([binary, 'serve'], local, root, local['SWARM_ADDR']):
                 assert ctl('submit', '-', '--key', 'channel', data=json.dumps(plan))['id'] == rid
                 restored = ctl('inspect', rid)
@@ -145,5 +178,7 @@ if __name__ == '__main__':
     for nodes in [('local', 'peer'), ('peer', 'local'), ('peer', 'second')]:
         exercise(binary, nodes, True)
     exercise(binary, ('peer', 'second'), True, lost=True)
+    exercise(binary, ('peer', 'local'), True, lost=True, drop_signal=True)
+    exercise(binary, ('local', 'peer'), False, lost=True)
     exercise(binary, ('peer', 'second'), False, budget=2)
     exercise(binary, ('peer', 'second'), False)
