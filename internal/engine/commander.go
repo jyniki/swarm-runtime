@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/jyniki/swarm-runtime/internal/controller"
 	"github.com/jyniki/swarm-runtime/internal/plan"
@@ -105,26 +106,54 @@ Return only JSON, no markdown. Format {"accepted":true,"reason":"brief decision 
 }
 
 func commanderSnapshot(r *Run) *Run {
-	snapshot := *r
-	snapshot.Attempts = make([]*Attempt, len(r.Attempts))
-	for i, attempt := range r.Attempts {
-		if attempt == nil {
+	view := *r
+	view.Path, view.Origin, view.Delivery = "", "", ""
+	var previousPlan string
+	if r.Goal != nil {
+		goal := *r.Goal
+		if n := len(goal.History); n > 0 && r.Phase == "plan" {
+			last := goal.History[n-1]
+			if last.Run == r.ID && last.GoalRevision == goal.Revision && last.Revision+1 == r.Revision && one(last.Cause, "review_rejected", "check_failed") {
+				previousPlan = last.PlanHash
+			}
+		}
+		goal.History, goal.RepairLog, goal.Decisions = nil, nil, []GoalDecision{}
+		for _, decision := range r.Goal.Decisions {
+			if decision.Revision == r.Revision {
+				goal.Decisions = append(goal.Decisions, decision)
+			}
+		}
+		view.Goal = &goal
+	}
+	view.Attempts = []*Attempt{}
+	sources := map[string]bool{}
+	for _, a := range slices.Backward(r.Attempts) {
+		if a == nil || a.Status == "superseded" {
 			continue
 		}
-		copyAttempt := *attempt
-		copyAttempt.Outputs = nil
-		copyAttempt.Checks = nil
-		copyAttempt.Result.Patch = ""
-		copyAttempt.Result.Plan = nil
-		copyAttempt.Result.Routes = nil
-		copyAttempt.Result.SharedTrace = nil
-		copyAttempt.Result.Checkpoint = ""
-		copyAttempt.Result.Path = ""
-		copyAttempt.Result.Engine = ""
-		copyAttempt.Result.Session = ""
-		snapshot.Attempts[i] = &copyAttempt
+		x := *a
+		x.Tests, x.Outputs, x.Checks = nil, nil, nil
+		x.Result = Result{Hash: a.Result.Hash, Passed: a.Result.Passed, JcodeWriteCalls: a.Result.JcodeWriteCalls}
+		switch {
+		case a.Revision == r.Revision:
+			x.Result.Text, x.Result.Files = a.Result.Text, a.Result.Files
+			if a.Kind == "integration" {
+				x.Outputs, x.Checks = a.Outputs, a.Checks
+			}
+		case sources[a.ID]:
+		case previousPlan != "" && a.Revision+1 == r.Revision && a.Kind == "plan" && a.Status == "done" && a.Result.Passed && digest(jsonBytes(a.Result.Plan)) == previousPlan:
+			x.Result.Plan = a.Result.Plan
+			previousPlan = ""
+		default:
+			continue
+		}
+		if a.ReusedFrom != "" {
+			sources[a.ReusedFrom] = true
+		}
+		view.Attempts = append(view.Attempts, &x)
 	}
-	return &snapshot
+	slices.Reverse(view.Attempts)
+	return &view
 }
 
 func controllerOperation(kind string, maxTasks int) string {

@@ -156,4 +156,11 @@ func TestGoBuildFailureSeparatesTestVariant(t *testing.T) {
 	if got := goBuildFailure(out); got != "demo_test.go:5: undefined: X" {
 		t.Fatal(got)
 	}
+	missing := []byte(`{"Action":"build-output","ImportPath":"demo","Output":"unrelated warning\n"}
+{"Action":"output","Package":"demo","Output":"FAIL demo [build failed]\n"}
+{"Action":"fail","Package":"demo","FailedBuild":"demo [demo.test]"}
+`)
+	if got := goBuildFailure(missing); got != "FAIL demo [build failed]" {
+		t.Fatal(got)
+	}
 }
