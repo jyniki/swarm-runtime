@@ -37,7 +37,7 @@ func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, er
 		return ret, e
 	}
 	rules, _ := g(ctx, r.Path, "show", r.Request.Base+":AGENTS.md")
-	snapshot := map[string]any{"run": r, "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
+	snapshot := map[string]any{"run": commanderSnapshot(r), "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
 	if c.MaxRequests > 0 {
 		snapshot["remaining_worker_requests"] = max(0, c.MaxRequests-countRequests(r.ID))
 	}
@@ -102,6 +102,29 @@ Return only JSON, no markdown. Format {"accepted":true,"reason":"brief decision 
 		ret.Text = string(jsonBytes(d.Selections))
 	}
 	return ret, nil
+}
+
+func commanderSnapshot(r *Run) *Run {
+	snapshot := *r
+	snapshot.Attempts = make([]*Attempt, len(r.Attempts))
+	for i, attempt := range r.Attempts {
+		if attempt == nil {
+			continue
+		}
+		copyAttempt := *attempt
+		copyAttempt.Outputs = nil
+		copyAttempt.Checks = nil
+		copyAttempt.Result.Patch = ""
+		copyAttempt.Result.Plan = nil
+		copyAttempt.Result.Routes = nil
+		copyAttempt.Result.SharedTrace = nil
+		copyAttempt.Result.Checkpoint = ""
+		copyAttempt.Result.Path = ""
+		copyAttempt.Result.Engine = ""
+		copyAttempt.Result.Session = ""
+		snapshot.Attempts[i] = &copyAttempt
+	}
+	return &snapshot
 }
 
 func controllerOperation(kind string, maxTasks int) string {
