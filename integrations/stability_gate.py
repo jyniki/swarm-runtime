@@ -4,16 +4,19 @@ from contextlib import redirect_stdout
 import hashlib
 import json
 import multiprocessing
+import os
+import platform
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
 
 from interval_demo import verify_routes
-from fixture import without_provider_keys
+from fixture import add_source_options, provider_arguments, selected_sources, without_provider_keys
 from release_check import digest, snapshot
-from release_verify import check_files
+import release_verify
 import route_fixture
 from test_model_chain import (GATEWAY_FAULTS, LIMIT_FAILURES, fault_passed, gateway_control,
                               gateway_results, limit_result, limit_results)
@@ -32,7 +35,7 @@ def frozen(release):
         source = snapshot(Path(tmp) / 'src', ROOT.parent)
     if source['preflight_only'] or not re.fullmatch('[0-9a-f]{40}', source['head']):
         raise ValueError('use a clean checkout at the release revision')
-    info = check_files(release, source, manifest)
+    info = release_verify.check_files(release, source, manifest)
     return dict(head=info['head'], host=info['host'], inputs_sha256=source['inputs_sha256'],
                 checksums_sha256=manifest, mac=info['sha256']['swarmctl-darwin-arm64'],
                 linux=info['sha256']['swarmctl-linux-amd64'],
@@ -119,12 +122,13 @@ def check_gateway(exe, out, summary, save, current):
     if control.get('status') == 'BLOCKED':
         summary['gateway']['failed'] = ['control']
         raise RuntimeError('gateway control failed: ' + control['failure'])
-    if (not control.get('run') or control.get('gateway') != 'native/1'
+    if (not control.get('run') or control.get('gateway') != 'native/5'
+            or type(control.get('worker_overlap_ns')) is not int or control['worker_overlap_ns'] <= 0
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
-            or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests')] != [1, 2, 1, 4, 6]):
+            or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests', 'requests')] != [1, 2, 1, 4, 6, 6]):
         raise RuntimeError('gateway control failed')
-    version = 'native/1'
+    version = 'native/5'
     summary['active'] = 'replay.json'
     save()
     replay = route_fixture.replay(exe)
@@ -132,9 +136,9 @@ def check_gateway(exe, out, summary, save, current):
     data = (json.dumps(replay, indent=2) + '\n').encode()
     with path.open('xb') as stream:
         stream.write(data)
-    summary['replay'] = dict(passed=replay['passed'], completed=len(replay['offline_routing']),
+    summary['replay'] = dict(passed=route_fixture.replay_passed(replay), completed=len(replay['offline_routing']),
                              failed=replay['failures'], sha256=hashlib.sha256(data).hexdigest())
-    if replay['passed'] is not True:
+    if not summary['replay']['passed']:
         summary['gateway']['failed'] = ['replay']
         raise RuntimeError('gateway replay failed: ' + ', '.join(replay['failures']))
     rows = record_cases(out, summary, save, 'gateway', gateway_results(exe))
@@ -182,7 +186,7 @@ def verify_local_gateway(exe, out, receipt, policy):
     if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
-    if (policy.get('provider_version') != 'native/1'
+    if (policy.get('provider_version') != 'native/5' or policy.get('classifier') != 'swarm/task-v2'
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
         raise RuntimeError('gateway tools or candidate changed after synthetic checks')
     for name, expected in receipt['files'].items():
@@ -205,6 +209,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
         assert record['first_session']['run'] == record['run'] == record['evidence']['run_id']
         assert record['first_session']['instance'] == record['runtime']['instance']
         assert record['cursor'] > record['first_session']['cursor']
+        assert record['runtime']['key_sources'] == pin['key_sources']
         assert record['runtime']['policy'] == pin['routing']
         assert record['runtime']['tools'] == pin['tools']
         attempts, writes = record['attempts'], record['worker_write_calls']
@@ -214,6 +219,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
     else:
         assert all(record[k] is True for k in ('passed', 'local_cleanup', 'remote_cleanup'))
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
+        assert record['key_sources'] == pin['key_sources']
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
         assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'git'))
         assert pin['local_tools'] == record['local_tools']
@@ -231,7 +237,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
     assert [a['kind'] for a in attempts] == ['plan', 'worker', 'worker', 'integration', 'review']
     assert len({a['id'] for a in attempts}) == 5 and all(a['id'] and a['status'] == 'done' for a in attempts)
     assert len(writes) == 2 and all(type(n) is int and n == 1 for n in writes), 'unverified worker writes'
-    assert report.get('schema') == 'swarm/4' and report['run_id'] == run and report['goal_id']
+    assert report.get('schema') == 'swarm/6' and report['run_id'] == run and report['goal_id']
     assert report['state'] == 'ready' and report['configured_checks_passed'] is True
     assert report['revision'] == report['goal_revision'] == 1
     assert re.fullmatch('[a-f0-9]{64}', report['delivery_hash'])
@@ -287,16 +293,23 @@ def main():
     p.add_argument('--series', choices=WINDOWS, required=True)
     p.add_argument('--candidate', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--checksums-sha256', help='gateway: trusted SHA-256 of the release checksum list')
     p.add_argument('--host')
     p.add_argument('--node-version')
     p.add_argument('--studio-dir', type=Path, help='hybrid-once: run the Studio bridge instead of the CLI')
     p.add_argument('--offline-seconds', type=int, choices=(54, 120, 300), help='single offline or restart drill only')
+    add_source_options(p)
     args = p.parse_args()
+    args.key_sources = selected_sources(p, args)
     if not __debug__:
         p.error('requires assertions')
     if args.series == 'gateway':
+        if args.key_sources:
+            p.error('local synthetic checks do not use provider credentials')
         if args.execute or args.host is not None or args.node_version is not None:
             p.error('gateway is synthetic and local only; omit --execute, --host and --node-version')
+    elif args.checksums_sha256 is not None:
+        p.error('--checksums-sha256 is only for the synthetic gateway')
     elif not args.execute or not args.host or not args.node_version:
         p.error('live series require --execute, --host and --node-version')
     elif not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', args.host) or not re.fullmatch(r'v\d+\.\d+\.\d+', args.node_version):
@@ -310,13 +323,43 @@ def main():
     release = args.candidate.resolve(strict=True)
     if out.is_relative_to(release):
         p.error('keep the report outside the release directory')
-    pin = frozen(release)
+    host = {('Darwin', 'arm64'): 'darwin-arm64', ('Linux', 'x86_64'): 'linux-amd64'}.get(
+        (platform.system(), platform.machine()))
+    if not host:
+        p.error('requires a darwin-arm64 or linux-amd64 host')
+    try:
+        pin = frozen(release)
+    except (ValueError, KeyError, OSError) as error:
+        p.error(str(error))
+    binary = release / ('swarmctl-' + host)
+    checksum = args.checksums_sha256
+    if checksum is None:
+        if host != pin['host'] or not os.access(binary, os.X_OK):
+            p.error('use a native executable release-check build or verify a gateway archive with --checksums-sha256')
+        if args.series in ('hybrid', 'hybrid-once') and host != 'darwin-arm64':
+            p.error('hybrid requires a native darwin-arm64 candidate')
+        return run_series(args, out, release, pin, host, binary)
+    if not re.fullmatch('[0-9a-f]{64}', checksum) or checksum != pin['checksums_sha256']:
+        p.error('expected the trusted SHA-256 of SHA256SUMS for this release')
+    with tempfile.TemporaryDirectory(prefix='swarm-gateway-') as tmp:
+        exe = Path(tmp) / binary.name
+        try:
+            release_verify.verify(release, checksum, host, 'go', ROOT.parent)
+            shutil.copyfile(binary, exe)
+            if digest(exe) != pin['mac' if host == 'darwin-arm64' else 'linux']:
+                p.error('native binary changed after verification')
+            exe.chmod(0o700)
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            p.error(str(error))
+        return run_series(args, out, release, pin, host, exe)
+
+
+def run_series(args, out, release, pin, host, exe):
     hybrid = args.series in ('hybrid', 'hybrid-once')
-    if hybrid and pin['host'] != 'darwin-arm64':
-        p.error('hybrid requires a native darwin-arm64 candidate')
+    restart = args.series == 'restart-once'
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     windows = (args.offline_seconds,) if args.offline_seconds else WINDOWS[args.series]
-    summary = dict(passed=False, series=args.series, host=args.host, candidate=pin, windows=windows,
+    summary = dict(passed=False, series=args.series, host=args.host, gateway_host=host, candidate=pin, windows=windows,
                    request_limit=len(windows)*16, results=[])
     if windows:
         summary['entry'] = 'studio-bridge' if args.studio_dir else 'cli'
@@ -330,13 +373,13 @@ def main():
                 raise RuntimeError(f'changed evidence: {name}')
     save()
     seen = set()
-    common = ['--host', args.host, '--release', pin['head'][:7], '--peer-sha256', pin['linux']]
+    common = ['--host', args.host, '--release', pin['head'][:7], '--peer-sha256', pin['linux'], *provider_arguments(args.key_sources)]
     node = common + ['--node-version', args.node_version]
     if restart:
         node.append('--restart-at-approval')
     mac = common + ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
     try:
-        check_gateway(release / ('swarmctl-' + pin['host']), out, summary, save, lambda: frozen(release))
+        check_gateway(exe, out, summary, save, lambda: frozen(release))
         if args.series == 'gateway':
             del summary['active']
             summary['passed'] = True
@@ -349,15 +392,17 @@ def main():
         check_inputs()
         pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
         assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
-        pin.update(policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['routing']['provider_version'] == 'native/1'
+        if pre['key_sources'] != args.key_sources:
+            raise RuntimeError('remote provider source changed before submission')
+        pin.update(key_sources=pre['key_sources'], policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
+        assert pin['routing']['provider_version'] == 'native/5' and pin['routing']['classifier'] == 'swarm/task-v2'
         if hybrid:
             summary['active'] = 'fixed.json'
             save()
             check_inputs()
             fixed, files['fixed.json'] = sample(out / 'fixed.json', 'dual', mac, 220)
             if (not all(fixed[k] is True for k in ('passed', 'remote_cleanup', 'local_cleanup'))
-                    or fixed['live'] is not False or fixed['policy'] != pin['policy']
+                    or fixed['key_sources'] != pin['key_sources'] or fixed['live'] is not False or fixed['policy'] != pin['policy']
                     or fixed['local_sha256'] != pin['mac'] or fixed['remote_sha256'] != pin['linux']):
                 raise RuntimeError('fixed hybrid check did not match candidate or cleanup requirements')
             pin['baseline'] = fixed['baseline_sha']

@@ -50,6 +50,37 @@ func TestCandidateDecision(t *testing.T) {
 	}
 }
 
+func TestCandidateGroupComparison(t *testing.T) {
+	base := []Task{
+		{ID: "seed", Goal: "prepare common input"},
+		{ID: "rules", Goal: "prepare common rules"},
+		{ID: "table", Goal: "table parser", Candidate: "parser", Depends: []string{"seed", "rules"}, Acceptance: "parse fixture"},
+		{ID: "stream", Goal: "stream parser", Candidate: "parser", Depends: []string{"seed", "rules"}, Acceptance: "parse fixture"},
+		{ID: "writer", Goal: "other choice", Candidate: "output", Acceptance: "write fixture"},
+	}
+	if err := Validate(base, len(base)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		depends    []string
+		acceptance string
+	}{
+		{"different input", []string{"seed"}, "parse fixture"},
+		{"different replay order", []string{"rules", "seed"}, "parse fixture"},
+		{"different criterion", []string{"seed", "rules"}, "only parse empty files"},
+		{"missing criterion", []string{"seed", "rules"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tasks := append([]Task(nil), base...)
+			tasks[3].Depends, tasks[3].Acceptance = tc.depends, tc.acceptance
+			if err := Validate(tasks, len(tasks)); err == nil || !strings.Contains(err.Error(), "parser") {
+				t.Fatalf("expected a comparison error identifying the parser group, got %v", err)
+			}
+		})
+	}
+}
+
 func FuzzWriteScope(f *testing.F) {
 	for _, seed := range []string{"src/main.go", "../outside", "a/.Git/config", "lib/../src", "目录/文件", "-option", "src//main"} {
 		f.Add(seed)

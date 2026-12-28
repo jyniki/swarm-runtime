@@ -61,12 +61,21 @@ func start(t *testing.T, c Config) *Engine {
 }
 func waitFor(t *testing.T, en *Engine, id string, states ...string) *Run {
 	t.Helper()
+	return waitForRevisions(t, en, id, 1, states...)
+}
+func waitForRevisions(t *testing.T, en *Engine, id string, revisions int, states ...string) *Run {
+	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
+	last := 1
 	var r *Run
 	for time.Now().Before(deadline) {
 		var e error
 		r, e = en.store.get(id)
 		must(t, e)
+		if r.Revision > last && r.Revision <= revisions {
+			last = r.Revision
+			deadline = time.Now().Add(20 * time.Second)
+		}
 		if one(r.State, states...) {
 			return r
 		}
@@ -75,7 +84,7 @@ func waitFor(t *testing.T, en *Engine, id string, states ...string) *Run {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("timeout %s %s %s", r.Phase, r.State, r.Reason)
+	t.Fatalf("timeout revision %d, %d attempts: %s %s %s", r.Revision, len(r.Attempts), r.Phase, r.State, r.Reason)
 	return nil
 }
 func makeRun(ts ...Task) Request {
@@ -313,7 +322,7 @@ func TestSSHReceiptAndCandidate(t *testing.T) {
 	must(t, e)
 	originHash := origin(ctx, repo)
 	a := &Attempt{ID: uid(), Task: "work", Node: "x"}
-	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15, Requests: 1}
+	job := dispatch{Protocol: Protocol, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: a.ID, Run: uid(), Project: "sample", Base: sha, Origin: originHash, Task: task("work", "one", "a"), Timeout: 15}
 	raw := jsonBytes(job)
 	if _, e = node(ctx, c, raw, false); e == nil {
 		t.Fatal("write not opted in")

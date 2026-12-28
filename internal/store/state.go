@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 	_ "modernc.org/sqlite"
 )
+
+const evidenceFormat = protocol.Version + ":" + adapter.PolicyVersion + ":" + protocol.RuntimeVersion
 
 const schemaSQL = ` CREATE TABLE runs(id TEXT PRIMARY KEY, state TEXT NOT NULL, updated TEXT NOT NULL, body BLOB NOT NULL);
  CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run TEXT NOT NULL, time TEXT NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL);
@@ -45,10 +48,10 @@ func Init(dir, instance string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("PRAGMA user_version=4;" + schemaSQL); err != nil {
+	if _, err = tx.Exec("PRAGMA user_version=6;" + schemaSQL); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO installation VALUES(?,?,?)", instance, protocol.Version, protocol.Version); err != nil {
+	if _, err = tx.Exec("INSERT INTO installation VALUES(?,?,?)", instance, protocol.Version, evidenceFormat); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -57,7 +60,7 @@ func Init(dir, instance string) error {
 // Inspect the immutable installation header and schema without opening the WAL
 // for writing, creating lock files, migrating rows or touching business data.
 func Validate(dir, instance string) error {
-	bad := errors.New("state or evidence format mismatch: expected swarm/4 for this instance")
+	bad := errors.New("state or evidence format mismatch: expected " + evidenceFormat + " for this instance")
 	info, err := os.Lstat(filepath.Join(dir, "state.db"))
 	if err != nil || !info.Mode().IsRegular() {
 		return bad
@@ -68,7 +71,7 @@ func Validate(dir, instance string) error {
 	}
 	defer db.Close()
 	var format int
-	if db.QueryRow("PRAGMA user_version").Scan(&format) != nil || format != 4 {
+	if db.QueryRow("PRAGMA user_version").Scan(&format) != nil || format != 6 {
 		return fmt.Errorf("%w (state version %d)", bad, format)
 	}
 	rows, err := db.Query("SELECT sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
@@ -93,7 +96,7 @@ func Validate(dir, instance string) error {
 		return bad
 	}
 	var id, ver, proof string
-	if db.QueryRow("SELECT instance,format,evidence FROM installation").Scan(&id, &ver, &proof) != nil || id != instance || ver != protocol.Version || proof != protocol.Version {
+	if db.QueryRow("SELECT instance,format,evidence FROM installation").Scan(&id, &ver, &proof) != nil || id != instance || ver != protocol.Version || proof != evidenceFormat {
 		return bad
 	}
 	return nil

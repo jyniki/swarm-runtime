@@ -51,7 +51,7 @@ except (TypeError, AssertionError):
 
 def verify_evidence(row, report):
     assert report["calls"] and all(c.get("http_status") == 200 and not c.get("failure") for c in report["calls"])
-    assert report.get("schema") == "swarm/4" and report["run_id"] == row["id"]
+    assert report.get("schema") == "swarm/6" and report["run_id"] == row["id"]
     assert report["goal_id"] == row["goal"]["id"] and report["goal_revision"] == row["goal"]["revision"]
     assert report["state"] == row["state"] and report["revision"] == row["revision"]
     assert report["base"] == row["request"]["base"]
@@ -88,9 +88,21 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    for role, model in (("controller", "openai/gpt-6.3-astra"), ("worker", "deepseek/deepseek-flash")):
-        assert policy[role]["group"] == f"group/swarm-{role}", f"{role}: group binding"
-        assert policy[role]["expected_model"] == model, f"{role}: model binding"
+    assert policy['provider_version'] == 'native/5' and policy['classifier'] == 'swarm/task-v2'
+    assert 'classifier_configured' not in policy
+    targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='max',
+                   complex_goal='high', revision='high', candidate='high')
+    deepseek = dict(low='low', medium='high', high='high', max='max')
+    compatible = dict(low='low', medium='medium', high='high', max='xhigh')
+    effective_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
+    decisions = {}
+    requests = {}
+    for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', 'chat/completions')]:
+        binding = policy[role]
+        provider, _, identifier = binding['expected_model'].partition('/')
+        assert provider and identifier and provider.lower() not in ('unknown', 'group') and identifier != 'unknown', f"{role}: model binding"
+        assert binding.get('provider') == provider and binding.get('agent') == agent, f"{role}: provider binding"
+        assert binding.get('protocol') == protocol, f"{role}: protocol binding"
     expected = {
         i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
         for i, a in enumerate(attempts, 1) if a["kind"] != "integration"
@@ -98,11 +110,31 @@ def verify_routes(attempts, calls, policy):
     assert {c["attempt_index"] for c in calls} == set(expected), "incomplete model attempt coverage"
     for c in calls:
         index = c["attempt_index"]
+        assert type(index) is int, "invalid attempt index"
         role, node = expected[index]
         label = f"attempt {index} ({role})"
         assert (c["kind"], c["node"]) == (role, node), f"{label}: attribution"
         assert c["http_status"] == 200 and not c.get("failure"), f"{label}: request failed"
         assert c["policy_fingerprint"] == policy["policy_fingerprint"], f"{label}: policy"
-        assert c["requested_model"] == policy[role]["group"], f"{label}: requested_model"
         assert c["sent_model"] == policy[role]["expected_model"], f"{label}: sent_model"
-        assert c["served_model"] == c["sent_model"].split("/")[-1], f"{label}: unverified served_model"
+        assert c.get('requested_model') == c['sent_model'], f"{label}: requested_model"
+        for field in ('provider', 'agent', 'protocol'):
+            assert c.get(field) == policy[role][field], f"{label}: {field}"
+        assert c["served_model"] in (c["sent_model"], c["sent_model"].partition("/")[2]), f"{label}: unverified served_model"
+        assert 'classifier_status' not in c and type(c.get('turn')) is int and c['turn'] == 1, f"{label}: expected a single internal turn"
+        reason = c.get('effort_reason')
+        assert isinstance(reason, str) and reason in targets, f"{label}: effort_reason"
+        target = targets[reason]
+        sent = (deepseek if c['sent_model'].startswith('deepseek/') else compatible)[target]
+        assert c.get('target_effort') == target and c.get('sent_effort') == sent, f"{label}: effort mismatch"
+        assert c.get('effective_effort') in effective_levels, f"{label}: effective_effort"
+        assert c.get('mapped_effort') == sent, f"{label}: mapped_effort"
+        assert c.get('reported_effort') in effective_levels, f"{label}: reported_effort"
+        tokens = c.get('reasoning_tokens')
+        assert 'reasoning_tokens' in c and (tokens is None or type(tokens) is int and tokens >= 0), f"{label}: reasoning_tokens"
+        source = ('confirmed' if c['effective_effort'] != 'unknown' else 'reported' if c['reported_effort'] != 'unknown'
+                  else 'usage' if tokens is not None else 'mapped')
+        assert c.get('evidence_source') == source, f"{label}: evidence_source"
+        assert decisions.setdefault(index, reason) == reason, f"{label}: changed decision across tool requests"
+        requests[index] = requests.get(index, 0) + 1
+        assert type(c.get('request_index')) is int and c['request_index'] == requests[index], f"{label}: request order"

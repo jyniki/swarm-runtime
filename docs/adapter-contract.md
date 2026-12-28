@@ -4,48 +4,47 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 
 ## 当前绑定
 
-当前发行版只接受下面三项绑定，缺少任意一项或填写其他值都会在启动前拒绝：
+`swarm-adapter/2` 将 Agent、Provider、Model 和 Task 分开。Agent 负责执行；Provider 是模型名的第一段，Model 是完整限定名；Task 的范围、依赖与验收要求决定本轮推理目标。模型按实例指定，不随任务切换。
+
+`config.json` 节选。保留 `swarmctl init` 生成的其余字段，替换两个服务地址和模型名。`provider_profile` 标识 Runtime 内置的适配器，不是供应商名称。
 
 ```json
 {
-  "format": "swarm/4",
-  "commander": "codex",
+  "format": "swarm/6",
   "commander_adapter": "codex",
   "worker_adapter": "jcode",
   "provider_profile": "native",
-  "providers": {"controller":"https://controller.example/v1", "worker":"https://worker.example/v1", "classifier":"https://classifier.example/v1"},
-  "controller_group": "group/swarm-controller",
-  "worker_group": "group/swarm-worker"
-}
-```
-
-- `commander_adapter=codex`：总控适配器提交规划、评审、交接或候选选择决策，Engine 校验决策并控制集成与有限重规划。一个 Run 只有一个有效总控。
-- `worker_adapter=jcode`：Worker 适配器只执行 Runtime 已批准的任务和文件范围，返回文本与会话标识，Engine 单独核对路由、候选和证据。它不能修改任务图或扩大范围。
-- `provider_profile=native`：模型提供方适配器负责策略预检与上游请求，Engine 持有 Relay、请求预算和证据；取消通过上下文传播。Runtime 根据分类建议映射可用档位，详见[原生路由](model-chain.md)。
-
-`GET /v1/health` 节选（声明目标策略，不访问模型服务，不证明额度、实际出口或生效档位）：
-
-```json
-{
-  "adapters": {
-    "commander": "codex",
-    "worker": "jcode",
-    "provider": "native"
-  },
-  "routing_policy": {
-    "controller_group": "group/swarm-controller",
-    "worker_group": "group/swarm-worker",
-    "controller_model": "openai/gpt-6.3-astra",
-    "worker_model": "deepseek/deepseek-flash",
-    "classifier": "jevgo/jev-latest",
-    "effort": "auto",
-    "routing": "order",
-    "stays": "turn"
+  "providers": {
+    "controller": "https://controller.example/v1",
+    "worker": "https://worker.example/v1",
+    "controller_model": "openai/controller",
+    "worker_model": "deepseek/worker"
   }
 }
 ```
 
-客户端必须在读取项目、订阅事件或提交 Run 之前核对协议、实例、能力、适配绑定和 `routing_policy`。适配绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
+- `commander_adapter=codex`：总控提交规划、评审、交接或候选选择决策。Engine 校验决策，控制集成、修复与重规划。每个 Run 只有一个有效总控。
+- `worker_adapter=jcode`：Worker 只执行批准的任务和文件范围，返回文本与会话标识。Engine 核对路由、候选和证据。
+- `provider_profile=native`：内置适配器负责策略预检与生成，Engine 管理请求许可、取消和证据。详见[原生路由](model-chain.md)。
+
+`GET /v1/health` 节选。这里声明配置，不探测工具或模型，不证明额度、实际出口或生效档位。
+
+```json
+{
+  "adapters": {"commander": "codex", "worker": "jcode", "provider": "native"},
+  "routing_policy": {
+    "policy_version": "native/5",
+    "controller": {"agent": "codex", "provider": "openai", "model": "openai/controller", "protocol": "responses"},
+    "worker": {"agent": "jcode", "provider": "deepseek", "model": "deepseek/worker", "protocol": "chat/completions"},
+    "classifier": "swarm/task-v2",
+    "effort": "auto"
+  }
+}
+```
+
+客户端在读取项目、订阅事件或提交 Run 前核对协议、实例、能力、适配绑定和 `routing_policy`。两端的 `provider` 都必须与各自[模型名](model-chain.md)首段一致。对自定义供应商，客户端必须逐字比较前缀；仅通过 JSON Schema 不能证明任意两个字段的值一致。未配置时两端的 `provider` 和 `model` 全为 `unknown`，`agent` 与 `protocol` 不变。绑定不匹配只返回诊断，不读取旧缓存，不迁移状态，不派工。
+
+`swarmctl doctor` 的 `routing` 单独报告 `provider_version`、`classifier`、`effort` 和两端诊断。每端列出 `agent`、`provider`、`protocol`、`expected_model`、`reasoning_levels` 和 `status`。只有路由预检成功时才提供 `policy_fingerprint`。诊断的档位列表表示本地映射能力，不是上游验收结果。
 
 ## 总控决策
 
@@ -63,20 +62,16 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 工作台 → HTTP/SSE、ACP 或 MCP
        → Runtime Auth / Project Grant / Idempotency
        → Engine 单调度器
-       → Commander 或 Worker Adapter
-       → Native Provider Relay
-       → 固定模型组
+       → Codex 或 Jcode
+       → 原生适配器与 ModelKit
+       → 实例指定的模型服务
 ```
 
-当前路由固定为：
+以上述配置为例，Codex 通过 Responses 请求 `openai/controller`，Jcode 通过 Chat Completions 请求 `deepseek/worker`。请求正文分别发送 `controller` 和 `worker`。二者都由 `swarm/task-v2` 按任务判档。
 
-```text
-Codex → group/swarm-controller → openai/gpt-6.3-astra
-Jcode → group/swarm-worker    → deepseek/deepseek-flash
-两组：classifier=jevgo/jev-latest, effort=auto, stays=turn
-```
+内建策略只判断当前轮推理强度。请求档位、本地判档建议、原生路由发送、服务报告的生效档位和模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
 
-Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由发送、可观测生效档位和实际服务模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
+`swarm/6` 的每条模型回执必须包含 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source` 和 `effective_effort`。映射由模型前缀决定，不由适配器角色决定。[字段与来源优先级](model-chain.md#观测边界)适用于本机、远端和工作台。对于 `effective_effort`，非 `unknown` 值只接受[单一服务响应头](model-chain.md)声明的有效档位，且请求成功、生成完成、模型匹配。客户端拒绝缺字段或矛盾的证据；回环测试不能作为真实供应商证明。
 
 ## 开源接入方式
 
@@ -84,7 +79,7 @@ Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由�
 
 `pkg/client.NewAdmin` 仅供可信本机管理程序使用，要求 `admin` 能力。工作台使用各自受限的 HTTP/SSE 授权或原生 ACP、MCP 适配。受限 HTTP 客户端必须：
 
-1. 先用 `GET /v1/health` 验证 `protocol=swarm/4`、实例和能力。
+1. 先用 `GET /v1/health` 验证 `version=4.0.0-alpha.7`、`protocol=swarm/6`、实例和能力。按[健康响应契约](swarm-6-schema.json)核对协调器身份、适配器和模型绑定。管理端必须含 `admin` 能力及 `workers`、`running` 字段；项目端必须含 `client`、`demo` 且不得有 `admin`。能力不可重复。两种响应不能混用。缺少必填字段、多余字段或值不匹配时停止，不继续读取项目或发送命令。
 2. 核对 `adapters`、`routing_policy` 和客户端身份，拒绝管理员能力。
 3. 使用项目授权描述符中的项目 ID、基线和权限，不提交路径或自报聊天身份。
 4. 为每个写请求提供稳定 `Idempotency-Key`，断线先查回执再决定下一步。
@@ -97,7 +92,7 @@ Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由�
 
 - `Commander.Decide` 返回原始决策 JSON，不直接写项目。
 - `Worker.Execute` 接收基于核验基线准备的隔离目录、工具、任务和写范围，不创建 Run、不合并、不发布。
-- `Provider.Probe` 返回配置指纹与分项诊断，`Provider.Generate` 只接收已限定模型组和轮次的生成请求，由调用方关闭响应流，不改变 Runtime 的授权、预算和状态转换。
+- `Provider.Probe` 返回配置指纹与分项诊断，`Provider.Generate` 只接收已绑定 Agent、模型与本轮推理目标的生成请求，由调用方关闭响应流，不改变 Runtime 的授权、预算和状态转换。
 
 新适配器需要新的当前契约和独立验收后才能成为发行版绑定。当前版本不会读取旧配置字段，也不接受运行时临时切换或隐式回退。
 
@@ -107,4 +102,4 @@ Jev 只判断当前轮推理强度。请求档位、分类建议、原生路由�
 
 ## 版本边界
 
-`swarm/4` 只支持全新实例和同版恢复。旧协议、旧配置、旧 SQLite 状态和旧证据格式直接拒绝；没有迁移或覆盖路径。适配器、工作台和远端节点必须使用同一当前协议，产品版本可以独立发布。
+`swarm/6` 只支持全新实例和同版恢复。旧协议、旧配置、旧 SQLite 状态和旧证据格式直接拒绝；没有迁移或覆盖路径。适配器、工作台和远端节点必须使用同一当前协议，产品版本可以独立发布。

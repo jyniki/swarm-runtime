@@ -1,13 +1,17 @@
-// Package adapter defines the public contracts for Swarm agent and model integrations.
+// Package adapter defines the public contracts for Swarm agent, provider and model integrations.
 package adapter
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 )
 
-const ContractVersion = "swarm-adapter/1"
+const ContractVersion = "swarm-adapter/2"
 
 const (
 	Codex  = "codex"
@@ -23,10 +27,7 @@ type Bindings struct {
 	Provider  string `json:"provider"`
 }
 
-func (b Bindings) Validate() error {
-	return ValidateBindings(b.Commander, b.Worker, b.Provider)
-}
-
+func (b Bindings) Validate() error { return ValidateBindings(b.Commander, b.Worker, b.Provider) }
 func ValidateBindings(commander, worker, provider string) error {
 	if commander != Codex || worker != Jcode || provider != Native {
 		return ErrUnsupportedBindings
@@ -35,91 +36,141 @@ func ValidateBindings(commander, worker, provider string) error {
 }
 
 const (
-	ControllerGroup = "group/swarm-controller"
-	WorkerGroup     = "group/swarm-worker"
-	ControllerModel = "openai/gpt-6.3-astra"
-	WorkerModel     = "deepseek/deepseek-flash"
-	Classifier      = "jevgo/jev-latest"
+	PolicyVersion = "native/5"
+	TaskPolicy    = "swarm/task-v2"
 )
 
-type RoutingPolicy struct {
-	ControllerGroup string `json:"controller_group"`
-	ControllerModel string `json:"controller_model"`
-	WorkerGroup     string `json:"worker_group"`
-	WorkerModel     string `json:"worker_model"`
-	Classifier      string `json:"classifier"`
-	Routing         string `json:"routing"`
-	Stays           string `json:"stays"`
-	Effort          string `json:"effort"`
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+$`)
+
+func ValidModel(name string) bool {
+	provider, id, ok := strings.Cut(name, "/")
+	return ok && len(name) <= 128 && !strings.EqualFold(provider, "unknown") && !strings.EqualFold(provider, "group") && id != "unknown" && modelName.MatchString(name)
+}
+func ModelProvider(name string) string {
+	if !ValidModel(name) {
+		return "unknown"
+	}
+	provider, _, _ := strings.Cut(name, "/")
+	return provider
 }
 
-func CurrentPolicy() RoutingPolicy {
+type RoutingBinding struct {
+	Agent    string `json:"agent"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Protocol string `json:"protocol"`
+}
+type RoutingPolicy struct {
+	Version    string         `json:"policy_version"`
+	Controller RoutingBinding `json:"controller"`
+	Worker     RoutingBinding `json:"worker"`
+	Classifier string         `json:"classifier"`
+	Effort     string         `json:"effort"`
+}
+
+type Agent struct {
+	Name, Stage, Protocol string
+}
+
+func Executor(name string) (Agent, error) {
+	switch name {
+	case Codex:
+		return Agent{Codex, "controller", "responses"}, nil
+	case Jcode:
+		return Agent{Jcode, "worker", "chat/completions"}, nil
+	}
+	return Agent{}, ErrUnsupportedBindings
+}
+
+func (e Endpoints) Policy() RoutingPolicy {
 	return RoutingPolicy{
-		ControllerGroup: ControllerGroup, ControllerModel: ControllerModel,
-		WorkerGroup: WorkerGroup, WorkerModel: WorkerModel,
-		Classifier: Classifier, Routing: "order", Stays: "turn", Effort: "auto",
+		Version: PolicyVersion, Classifier: TaskPolicy, Effort: "auto",
+		Controller: modelBinding(Codex, e.ControllerModel),
+		Worker:     modelBinding(Jcode, e.WorkerModel),
 	}
 }
 
-type DecisionRequest struct {
-	Directory, Catalog, Group, Relay, Token, Prompt string
+func modelBinding(agent, model string) RoutingBinding {
+	executor, _ := Executor(agent)
+	if model == "" {
+		model = "unknown"
+	}
+	return RoutingBinding{Agent: agent, Provider: ModelProvider(model), Model: model, Protocol: executor.Protocol}
 }
 
+func (e Endpoints) ModelsConfigured() bool {
+	return ValidModel(e.ControllerModel) && ValidModel(e.WorkerModel)
+}
+
+func (p *RoutingPolicy) UnmarshalJSON(data []byte) error {
+	type policy RoutingPolicy
+	var value policy
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&value); err != nil {
+		return err
+	}
+	*p = RoutingPolicy(value)
+	return nil
+}
+
+func (p RoutingPolicy) Validate() error {
+	if p == (Endpoints{}).Policy() {
+		return nil
+	}
+	e := Endpoints{ControllerModel: p.Controller.Model, WorkerModel: p.Worker.Model}
+	if !e.ModelsConfigured() || p != e.Policy() {
+		return errors.New("invalid native routing policy")
+	}
+	return nil
+}
+
+type DecisionRequest struct{ Directory, Catalog, Model, Relay, Token, Prompt string }
 type Commander interface {
 	Name() string
 	Decide(context.Context, DecisionRequest) ([]byte, error)
 }
-
 type WorkerRequest struct {
 	Directory, Home, Tools, Goal, Acceptance string
 	Instructions, Evidence, Write            []string
 }
-
-type WorkerResponse struct {
-	Text, Session string
-}
-
+type WorkerResponse struct{ Text, Session string }
 type Worker interface {
 	Name() string
 	Execute(context.Context, WorkerRequest) (WorkerResponse, error)
 }
-
 type Endpoints struct {
-	Controller string `json:"controller"`
-	Worker     string `json:"worker"`
-	Classifier string `json:"classifier"`
+	ControllerModel string `json:"controller_model"`
+	WorkerModel     string `json:"worker_model"`
+	Controller      string `json:"controller"`
+	Worker          string `json:"worker"`
 }
-type Decision struct{ Target, Sent, Model string }
+type Decision struct{ Target, Mapped, Sent, Model, Reason string }
 type ProviderRequest struct {
-	Task, PreviousTarget   string
-	Group, Session, Accept string
-	Payload                []byte
+	Target, Reason, Agent, Model, Session, Accept string
+	Payload                                       []byte
 }
-
 type Provider interface {
 	Name() string
 	Probe(context.Context) (Status, []Probe, error)
 	Generate(context.Context, ProviderRequest) (*http.Response, Decision, error)
 }
-
 type Binding struct {
-	Group  string   `json:"group"`
-	Model  string   `json:"expected_model"`
-	Levels []string `json:"reasoning_levels"`
-	Status string   `json:"status"`
+	Agent    string   `json:"agent"`
+	Provider string   `json:"provider"`
+	Model    string   `json:"expected_model"`
+	Protocol string   `json:"protocol"`
+	Levels   []string `json:"reasoning_levels"`
+	Status   string   `json:"status"`
 }
 type Status struct {
-	Version       string  `json:"provider_version"`
-	Classifier    string  `json:"classifier"`
-	JevConfigured bool    `json:"classifier_configured"`
-	Routing       string  `json:"routing"`
-	Stays         string  `json:"stays"`
-	Effort        string  `json:"effort"`
-	Controller    Binding `json:"controller"`
-	Worker        Binding `json:"worker"`
-	Fingerprint   string  `json:"policy_fingerprint,omitempty"`
+	Version     string  `json:"provider_version"`
+	Classifier  string  `json:"classifier"`
+	Effort      string  `json:"effort"`
+	Controller  Binding `json:"controller"`
+	Worker      Binding `json:"worker"`
+	Fingerprint string  `json:"policy_fingerprint,omitempty"`
 }
-
 type Probe struct {
 	Stage  string `json:"stage"`
 	Code   string `json:"code"`

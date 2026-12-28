@@ -1,0 +1,84 @@
+# Swarm Runtime 4.0.0-alpha.7 · 开发候选
+
+当前 Runtime 使用 `swarm/6`、`native/5` 和 `swarm/task-v2`。Runtime 可独立使用；Studio 是单独构建的客户端。当前是 ModelKit 开发候选，尚未发布正式安装包。[前版验收记录](release-evidence.md)只适用于当时的提交和程序摘要，不能代替新版实测。
+
+## ModelKit 变更
+
+- [适配契约](adapter-contract.md) 升至 `swarm-adapter/2`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
+- `internal/routing` 按任务结构给出 `low`、`medium`、`high` 或 `max`。`internal/modelkit` 按模型前缀转换为供应商参数；总控与 Worker 不再有各自的档位转换规则。仅支持现有 Responses 和 Chat Completions 两条生成路径。
+- [新版 Schema](swarm-6-schema.json)要求模型调用带 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`。详见[观测边界](model-chain.md#观测边界)。推理用量与服务正文均不能代替有效响应头。
+- 更新 Runtime、客户端和节点后使用全新实例。旧实例保留原目录，只有原版程序能恢复。没有跨版本转换、双读或静默回退。
+
+## 安装与验证边界
+
+- Go 管理客户端与 Multica 项目入口在首次业务访问前分别核对健康响应。拒绝重复键、重复能力、缺失或无效的协调器身份和混用管理端与项目端的响应。健康检查通过后仍需核对项目授权与基线。
+
+- 只在空目录初始化。状态库安装头为 `swarm/6:native/5:4.0.0-alpha.7`，不接受其他版本或未绑定发行版本的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
+- [双模型配置](model-chain.md)仅包含两个端点与两个模型名。运行时按[任务结构](internal-routing.md)决定推理强度，不调用分类服务。`agent-status`、`route-check` 和 `doctor` 是诊断命令，不能证明上游可推理或账号有余额。
+- 发布检查以同一干净提交的 `SHA256SUMS` 和原生平台复验记录为准。配对包另核对 `pair.json` 中的两端提交与程序摘要。旧版的 CI、包签名和配对记录均不作为本版证据。
+- 当前候选对可恢复失败持续返工，重复缺口与检查数不变不会自动阻塞。显式执行上限、模型额度、权限和未知结果核销仍有效。旧实例仅用于原版本，不导入新目录。
+- SQLite `user_version=6`。版本号与表结构、安装头分别核对；不手工修改版本号或重用旧状态库。
+
+## 本机直连验收
+
+> 以下全部为前版 `4.0.0-alpha.6` 样本，包括 Build 99、`f1a0cd0` 和 `0933ec8`。它们不证明当前 `swarm/6` 的直连、适配器或跨机执行已经通过验收。
+
+2026-12-28，Runtime 候选 `f1a0cd0`，macOS arm64 程序 SHA-256 `3d5b669f9c6b8cff3b9efd3c141746af10d98fff8c06df87cbe4b42f96628b37`；Studio 源码 `4949d76`，Build 99。各入口独立提交自建 Git Demo，均得到 1 Run、2 个同时执行且成功的 Worker、1 次集成。原始检出干净，交付补丁已独立重放。每行仅代表一个样本，非容量或稳定性统计。
+
+|入口|生成请求|报告的推理 Token|仓外 evidence.json 的 SHA-256|
+|---|---:|---:|---|
+|CLI|6|986|`d2b4d571a2239474cd5dd7fc10a3b0d9c28e697fd8b5407cc7fbdf22097d30fa`|
+|T3 Code · ACP|6|1743|`7ea4f2fdeec364bfced07c18d21597a2b77e113a07c4afd89ad3fd7916bad422`|
+|Orca · MCP（模拟聊天身份）|6|981|`f1844c659807251fdbada5acecb9ac6a0335900e2d61a1cc5589e99a6c627664`|
+|Multica · 隔离工作区|6|1009|`6615b3288efa8c98fbcfccea4ededb8ac0a8f5e72020bc795a682ff1ac983c79`|
+|Studio · Swift 客户端|7|714|`9d54f6d0dcdb5dec5f78043ea63dccdad0ca28f7f3667b1bc2fa823dc12407d5`|
+
+- 直连 DeepSeek，Codex 总控使用 Responses，Jcode 使用 Chat Completions。31 次请求均发送 `high`。Studio 样本中有 6 次目标为 `medium`，按模型规则映射到 `high`。合计 10 次收到正文声明，21 次只有用量。实际生效档位全部为 `unknown`，`model_origin` 为 `unverified`。各端输入不同，不能按用量排名，也不能据此声称模型内部档位已确认。
+- T3 使用隔离服务与真实 ACP 审批；Orca 只验 MCP 桥。Multica 0.16.1 拒绝未授权同名 Issue，授权任务重新运行后仍只有一条交付回执，尝试不增加。Studio 重启恢复同一实例和交付，新增尝试和模型请求均为零。
+- 返工专项单独计数：首轮集成因缺少 `separator` 参数失败，Runtime 在同一 Run 内返工 1 次，第 2 版通过。合计 4 个成功 Worker、2 次集成、11 次请求。修订后的交付补丁独立重放通过，证据 SHA-256 `2936da1654d4f02084dc4f885b6ce60cd6b3e9cec2f0ec04ebd057e305394c78`。
+- 以上直连使用成品对应的验收脚本。后续 `ab19dc5` 增加本地验收的官方变量选项；重建 Runtime 程序摘要一致。新增选项另验离线预检和启动，未计入直连样本。
+
+### 后续本地构建 · 原生密钥来源
+
+本地 `swarmctl` 增加[按通道选择官方变量](model-chain.md#原生-cli-选择官方变量)，与上表候选及 Build 99 内置程序分开计数。macOS arm64 程序 SHA-256 `bcaf110fc69cb06871f2073e0ad3ad61e43c7b2dfcfd70f8aeb4a9a464e4b348`。只提供一个 DeepSeek 官方变量，使用原生 CLI 选项为两端显式选择该变量。在独立实例验证两次启动、相同实例标识、不同启动标识、配置文件不变和零派工。另一次直连 Demo 为 1 Run、2 个并行 Worker、1 次集成；共 6 次请求，2 次正文声明、4 次仅用量，实际档位均未确认。仓外 `evidence.json` 的 SHA-256 为 `0b4557fd4e379153cd05503adc26933ea72fae091b0590e9ce307800a30fb913`。这次没有重打 Studio 配对包或执行远端部署。
+
+### 候选 `0933ec8` 的五入口验收
+
+在 macOS arm64 上，以下五个独立 Run 使用同一程序，SHA-256 `bcaf110fc69cb06871f2073e0ad3ad61e43c7b2dfcfd70f8aeb4a9a464e4b348`。总控与 Worker 显式共用一个官方变量，分别选择 `deepseek-v4-pro` 和 `deepseek-flash`。Studio 使用 `912327f` 的配对包。每个入口均交付 1 Run、2 个并行 Worker、1 次集成，原检出干净，补丁独立重放通过。
+
+|入口|生成请求|报告的推理 Token|仓外 evidence.json 的 SHA-256|
+|---|---:|---:|---|
+|CLI|6|2555|`0b4557fd4e379153cd05503adc26933ea72fae091b0590e9ce307800a30fb913`|
+|T3 Code · ACP|6|1174|`3d9d3e7a89db66a2d54b15407b7e64f41e05e4fc70c18d44cf51e330587c31d4`|
+|Orca · MCP（模拟聊天身份）|6|4518|`3cb1a479f7d75acfa81412e2a3f42edb90fa4450995a91e4a33bb8ba55326a6d`|
+|Multica · 独立工作区|6|2037|`dabf70a04aba3db69d8ce97fde979688316f08fc2c181b67ade798e89b9c95e8`|
+|Studio · Swift 客户端|6|1217|`144a4377ec11e35afd7a75a060bf5d60fcb9f09bbb96fd2a9192e1a1ddfd322a`|
+
+30 次请求中 10 次有正文声明，20 次仅报告用量，均无独立的生效档位证明。另一次 Studio 早期配对 `6da2ea4` 在评审时触发示例的执行限制，未交付，未计入表格。新版示例移除自设的 180 秒目标时限后独立复验成功。单次成功不证明长期稳定性。以上样本不覆盖后续的远端变量选择改动、正式 Bot、Linux 原生或跨机执行。
+
+## 尚未放行
+
+1. 正式宿主与服务端调用记录的独立核对。上游不提供生效档位时保留 `unknown`，不影响已验证的代码交付。
+2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话；远端常驻、断线接管和正式桌面分发。
+3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
+4. Studio 的 Developer ID 签名、公证、Gatekeeper 和正式包安装、卸载。Runtime 平台包的隔离安装检查单独记录。
+5. 远端真实模型长任务、常驻服务持续运行和故障接管。
+6. 正式 tag、GitHub Release 和外部贡献者从零安装复现。
+
+在这些项目完成前，不能把当前 Alpha 描述为稳定正式版。
+
+## 复验入口
+
+`make schema-check` 需要当前 Python 环境提供 `jsonschema`（支持 Draft 2020-12）。
+
+```sh
+make acceptance
+make schema-check
+make release-check RELEASE_DIR=/new/output
+python3 -B integrations/stability_gate.py --series gateway \
+  --candidate /path/to/release-output --output /new/gateway-report
+python3 -B integrations/test_model_chain.py bin/swarmctl --t3
+python3 -B integrations/test_model_chain.py bin/swarmctl --orca
+```
+
+每次验收必须使用新的输出目录、自建 Demo 和已核对的成品摘要。`preflight_only=true` 只算源码预检；交叉编译不能替代原生平台验证。真实模型命令另需单独授权和记录。

@@ -8,14 +8,18 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/internal/modelkit"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(status int, body io.Reader, group string) string {
+func rejectedFailure(status int, body io.Reader, agent, expected string) string {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return "gateway rejected"
+	}
 	var rejected struct {
 		Error *struct {
 			gatewayError
@@ -28,9 +32,9 @@ func rejectedFailure(status int, body io.Reader, group string) string {
 		if failure := rejected.Error.failure(); failure != "response_failed" {
 			return failure
 		}
-		if status == http.StatusBadRequest && group == routing.ControllerGroup && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
+		if status == http.StatusBadRequest && agent == adapter.Codex && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
 			var message string
-			model := strings.TrimPrefix(routing.ControllerModel, "openai/")
+			model := modelID(expected)
 			if json.Unmarshal(rejected.Error.Message, &message) == nil && message == "OpenAI: "+model+" requires Responses for tool calls; this account only supports Chat Completions" {
 				return "responses_required"
 			}
@@ -73,9 +77,7 @@ type gatewayMessage struct {
 type gatewayResponse struct {
 	ID, Model, Status string
 	Error             *gatewayError
-	Usage             struct {
-		Tokens int `json:"total_tokens"`
-	}
+	modelkit.Metadata
 	Output  []struct{ Content []struct{ Type, Text string } }
 	Choices []struct {
 		Delta, Message gatewayMessage
@@ -91,7 +93,8 @@ type gatewayEvent struct {
 
 type responseObserver struct {
 	*Route
-	text, tool bool
+	observation modelkit.Observation
+	text, tool  bool
 }
 
 func (r *responseObserver) observeResponse(data []byte, model, name string, stream bool) {
@@ -124,13 +127,14 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 		}
 		r.Response = body.ID
 	}
-	if body.Model != "" && body.Model != r.Model {
+	if body.Model != "" {
 		if !sameModel(model, body.Model) {
 			r.Failure = "unexpected upstream model"
 			return
 		}
 		r.Served = body.Model
 	}
+	r.observation.Observe(body.Metadata, r.Kind == "worker")
 	if body.Usage.Tokens > 0 {
 		r.Tokens = body.Usage.Tokens
 	}
@@ -190,15 +194,58 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 	}
 }
 
+func (r *Route) observeEffort(header http.Header, observed modelkit.Observation) {
+	r.Effective = "unknown"
+	if strings.TrimSpace(r.Response) == "" || !r.completedReceipt() {
+		observed = modelkit.Observation{}
+	} else if values := header.Values("Swarm-Effective-Effort"); len(values) == 1 && modelkit.ValidEffort(values[0]) {
+		r.Effective = values[0]
+	}
+	r.Evidence = observed.Evidence(r.Mapped, r.Effective, r.Tokens)
+}
+
+func eventLines() bufio.SplitFunc {
+	var afterCR bool
+	var scanned int
+	return func(data []byte, _ bool) (int, []byte, error) {
+		start := 0
+		if afterCR && len(data) > 0 && data[0] == '\n' {
+			start = 1
+		}
+		afterCR = false
+		offset := start + scanned
+		if i := bytes.IndexAny(data[offset:], "\r\n"); i >= 0 {
+			end := offset + i
+			scanned = 0
+			afterCR = data[end] == '\r'
+			return end + 1, data[start:end], nil
+		}
+		scanned = len(data) - start
+		return start, nil, nil
+	}
+}
+
 func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model string, publish func()) {
 	const limit = 16 << 20
 	observer := responseObserver{Route: row}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+	observe := func(data []byte, name string, stream bool) {
+		observer.observeResponse(data, model, name, stream)
+		row.observeEffort(res.Header, observer.observation)
+	}
+	contentType := res.Header.Get("Content-Type")
+	media, _, _ := strings.Cut(contentType, ";")
+	stream := strings.EqualFold(strings.TrimSpace(media), "text/event-stream")
+	if stream {
+		contentType = "text/event-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	if !stream {
 		data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		if err != nil || len(data) > limit {
 			return
 		}
-		observer.observeResponse(data, model, "", false)
+		observe(data, "", false)
 		publish()
 		if row.Failure == "" {
 			w.Write(data)
@@ -207,10 +254,16 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 	}
 	scanner := bufio.NewScanner(res.Body)
 	scanner.Buffer(nil, limit)
+	scanner.Split(eventLines())
 	var frame, event []byte
 	var name string
+	first := true
 	for scanner.Scan() {
 		field := scanner.Bytes()
+		if first {
+			field = bytes.TrimPrefix(field, []byte("\ufeff"))
+			first = false
+		}
 		if len(frame)+len(field)+1 > limit {
 			return
 		}
@@ -228,7 +281,7 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 		}
 		if len(event) > 0 {
 			before := *row
-			observer.observeResponse(bytes.TrimSpace(event), model, name, true)
+			observe(bytes.TrimSpace(event), name, true)
 			event = event[:0]
 			if before != *row {
 				publish()

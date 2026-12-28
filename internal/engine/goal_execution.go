@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/jyniki/swarm-runtime/internal/routing"
 )
 
 // A decision may withhold one branch of a plan without withholding its peers.
@@ -56,13 +54,10 @@ func (r *Run) repairGoal(x *Attempt) {
 		reason = x.Result.Text
 	}
 	class, key := r.faultClass(x), r.gapKey(x)
-	action := g.RepairAction(key, x.Kind, r.minimumRepairAttempts(x.Kind))
-	r.recordRepair(x, class, key, action)
-	switch action {
-	case "stop_no_progress":
-		r.stopGoal("no progress: " + reason)
-		return
-	case "stop_budget":
+	passed := r.passedChecks(x)
+	action := g.RepairAction(x.Kind, r.minimumRepairAttempts(x.Kind))
+	r.recordRepair(x, class, key, action, passed)
+	if action == "stop_budget" {
 		r.stopGoal("goal repair budget exhausted: " + reason)
 		return
 	}
@@ -96,6 +91,21 @@ func (r *Run) repairGoal(x *Attempt) {
 	}
 }
 
+func (r *Run) passedChecks(a *Attempt) int {
+	if a.Kind == "review" {
+		a = r.latest("@integration")
+	}
+	if a == nil || a.Kind != "integration" || a.Revision != r.Revision || a.Epoch != r.Epoch || len(a.Result.Hash) != 64 {
+		return 0
+	}
+	for i, key := range r.Request.Checks {
+		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
+			return i
+		}
+	}
+	return len(r.Request.Checks)
+}
+
 func (r *Run) resetPlan() {
 	r.Delivery = ""
 	r.Summary = ""
@@ -113,7 +123,7 @@ func (r *Run) goalRetryable(x *Attempt) bool {
 		if x.Node != "local" {
 			return false
 		}
-		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, routing.WorkerModel) != nil {
+		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, r.WorkerModel) != nil {
 			return false
 		}
 		if x.Error == "writer produced no change" {
@@ -279,7 +289,10 @@ func (r *Run) checkReceipt(a *Attempt, hash, key string) string {
 }
 
 func (r *Run) canIsolateUnknown(a *Attempt) bool {
-	return r.Goal != nil && a.Kind == "worker" && r.Phase == "execute" && r.Revision == a.Revision && r.Epoch == a.Epoch && r.State == "running" && r.task(a.Task).ID != ""
+	if r.Goal == nil || a.Kind != "worker" || r.Phase != "execute" || r.Revision != a.Revision || r.Epoch != a.Epoch || r.State != "running" {
+		return false
+	}
+	return r.task(a.Task).ID != "" && !r.needsWorkerReceipt(a)
 }
 
 // A successful review of multiple criteria must include an ordered finding for

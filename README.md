@@ -1,16 +1,16 @@
-# Swarm Runtime 4.0.0-alpha.1
+# Swarm Runtime 4.0.0-alpha.7
 
 [![Offline verification](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/verify.yml) [![Security checks](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml/badge.svg)](https://github.com/jyniki/swarm-runtime/actions/workflows/security.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-简体中文 · [English](README.en.md) · [架构](#架构) · [接入工作台](#新建受控实例) · [验收范围](docs/release-4.md) · [路线图](ROADMAP.md)
+简体中文 · [English](README.en.md) · [架构](#架构) · [接入工作台](#新建受控实例) · [验收范围](docs/release-6.md) · [路线图](ROADMAP.md)
 
-给出目标、允许修改的文件和验收检查，拿回一个带暂存变更、检查结果和补丁摘要的 Git Worktree。Runtime 是独立的 Go 服务与 CLI，默认 L3 + Strict。Codex 规划，Jcode 并行，Runtime 调用分类器 按任务逐轮选择推理强度。人工验收、合并和发布是独立操作。
+给出目标、允许修改的文件和验收检查，拿回一个带暂存变更、检查结果和补丁摘要的 Git Worktree。Runtime 是独立的 Go 服务与 CLI，默认 L3 + Strict。Codex 规划，Jcode 并行，Runtime 在本机按任务逐轮选择推理强度。人工验收、合并和发布是独立操作。
 
 **当前范围**：下面的 Demo 无需模型账号。原生路由支持本机模拟回放；真实交付另需验证供应商的模型、协议和可用额度。
 
 ## 五分钟试用
 
-在本 README 所在的源码版本根目录执行。需要 Git、Make、Go 1.26.12+ 和 Python 3.11+。首次构建需要下载 Go 依赖或已准备好模块缓存。当前是 `swarm/4` 开发候选，别用 `@latest` 或其他版本的脚本混跑。
+在本 README 所在的源码版本根目录执行。需要 Git、Make、Go 1.26.12+ 和 Python 3.11+。首次构建需要下载 Go 依赖或已准备好模块缓存。当前是 `swarm/6` 开发候选，别用 `@latest` 或其他版本的脚本混跑。
 
 ```sh
 make build
@@ -28,22 +28,22 @@ python3 -B integrations/quickstart.py --verify "$trial/result"
 
 ## 产品能力
 
-Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提供项目、目标范围、不可破坏项和验收检查，Runtime 负责识别项目基线、规划任务、并行执行、集成验证、有限返工、记录证据并交付 Git Worktree。工作台只负责发起请求和展示结果，不能绕过 Runtime 直接派工。
+Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提供项目、目标范围、不可破坏项和验收检查，Runtime 负责识别项目基线、规划任务、并行执行、集成验证、持续返工、记录证据并交付 Git Worktree。工作台只负责发起请求和展示结果，不能绕过 Runtime 直接派工。
 
 |能力|行为|结果|
 |---|---|---|
 |目标驱动执行|Project → Goal → Run → Revision → Task → Attempt|每个目标有明确范围、基线、权限和终点|
 |Codex 总控|调查、规划、集成、评审和重规划|一个 Run 只有一个有效总控|
 |Jcode 并行|按文件和任务范围并行开发、测试和修复|独立 Worktree 隔离，结果带回执|
-|原生路由|固定总控/Worker 模型组，Jev 按当前轮次选择推理强度|请求档位、建议档位、出口和生效档位分开记录|
-|自主修复|集成失败、检查失败或评审拒绝时有限重规划|普通失败不会直接丢失整个 Run，预算或无进展时停止|
+|内置 ModelKit|按任务判档，按模型前缀映射，适配 Responses 和 Chat Completions|分别记录发送值、正文声明、推理用量和生效回执|
+|自主修复|集成失败、检查失败或评审拒绝时持续修复与重规划|默认不设返工次数上限，不因重复缺口或暂时没有进展自动停止|
 |证据交付|检查结果、交付哈希、回执、事件和审查意见绑定到目标修订|可以复核“改了什么、为什么完成、依据是什么”|
 |恢复与幂等|断线、重启、响应丢失和重复键按原操作核销|不因重连自动重复派工或重复收费|
 |多工作台|CLI、Studio、Orca、T3、Multica 平级接入|任选一个入口使用，不要求其他工作台在线|
 
 ## 架构
 
-下面是当前 `swarm/4` 的实际组件边界。Runtime 是唯一执行和状态事实来源，Studio、Orca、T3、Multica 通过公开接入协议访问它。
+下面是当前 `swarm/6` 的实际组件边界。Runtime 是唯一执行和状态事实来源，Studio、Orca、T3、Multica 通过公开接入协议访问它。
 
 ![Swarm Runtime 架构图](docs/diagrams/rendered/swarm-architecture.svg)
 
@@ -63,14 +63,16 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 
 - **执行核心**：Go 单协调器和 SQLite。目标、任务、尝试、事件、回执和证据在同一状态域中持久化。
 - **隔离方式**：先用 Git Worktree 建立可靠基线，LayerFS 只在通过独立验收后作为并行隔离层，最终仍回到 Git Worktree 集成交付。
-- **模型分工**：Codex 负责规划、集成和评审，Jcode 负责并行文件任务。Runtime 管理固定模型组和每轮推理强度，不按意图换模，不跨模型静默回退。
+- **Agent 绑定**：Codex 负责规划和评审，Jcode 负责并行文件任务，Runtime 集成并验证变更。Runtime 按实例绑定 Provider 与 Model，按 Task 判定每轮推理强度，不按意图换模，不跨模型静默回退。
 - **授权模型**：项目、真实根、来源、基线、客户端类型和动作权限共同决定可见范围。只读、控制、侧问和交付权限分开授予。
 - **恢复模型**：事件游标、原操作回执、尝试租约和策略指纹用于断线、重启、迟到回执和重复请求核销。
 - **协议边界**：HTTP/SSE 面向 Studio 和脚本，ACP 面向 T3，MCP 面向 Orca，Multica 使用独立 Profile。所有入口最终调用同一 Runtime Engine。
 
-当前版本只支持 `swarm/4`，不迁移旧状态，不覆盖旧实例。代码结构和 Go 管理客户端示例见[包与职责](docs/runtime-packages.md)，对话与回执见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-4.md`](docs/release-4.md)。
+当前版本只支持 `swarm/6`，不迁移旧状态，不覆盖旧实例。代码结构和 Go 管理客户端示例见[包与职责](docs/runtime-packages.md)，对话与回执见 [`docs/turns.md`](docs/turns.md)，发布和限制见 [`docs/release-6.md`](docs/release-6.md)。
 
 ## 安装与 Studio 试用
+
+已授权的本机实例可[按通道测试一次生成](docs/model-chain.md#单独测试一次生成)。仅手动确认时调用所选模型，可能消耗额度。
 
 **已有本版平台包**：先核对归档来源和 SHA-256，解压后进入 `swarm-runtime`。只想试用可直接执行 `./bin/swarmctl version`。要将四个入口安装到独立目录，只需 Python 3.11+，无需 Go 或 Make：
 
@@ -113,14 +115,26 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 
 ## 新建受控实例
 
-原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。把示例地址替换为实际支持相应模型的服务地址。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
+[适配契约](docs/adapter-contract.md)区分四个概念：
+
+|概念|决定什么|示例|
+|---|---|---|
+|Agent|谁做决策或执行任务|Codex 规划和评审，Jcode 并行执行|
+|Provider|模型名的供应商前缀，与端点地址分开|`deepseek/worker` 中的 `deepseek`|
+|Model|每个通道固定使用的生成模型|`providers.controller_model` 和 `providers.worker_model`|
+|Task|当前轮的推理目标|按范围、依赖和验收要求判档|
+
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/5` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses，执行使用 Chat Completions。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
+
+`route-check` 与 `doctor` 分别用 `missing_key` 和 `invalid_key` 表示未提供和格式不接受。请使用独立的服务商 API Key，勿填占位值或登录令牌。[输入规则和诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1"
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model"
   }
 }
 ```
@@ -135,10 +149,10 @@ swarmctl doctor
 swarmctl route-check
 ```
 
-`init --project` 和 `project add` 在写入前核对项目名、Git 根目录、当前提交和实例位置。项目校验被拒时可以直接纠正后重试。已有实例用 `swarmctl project add sample /absolute/path/to/demo`，不要重新初始化。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和三个模型端点，会消耗推理额度。
+`init --project` 和 `project add` 在写入前核对项目名、Git 根目录、当前提交和实例位置。项目校验被拒时可以直接纠正后重试。已有实例用 `swarmctl project add sample /absolute/path/to/demo`，不要重新初始化。可按项目名从 `~/.swarm/projects` 一级目录或软链发现项目，但授权绑定真实根、来源与提交。按照[检查配置](#交付验证和证据)合并字段后，任选入口。真实模型任务需要已配置的 Codex、Jcode 和两个模型端点，会消耗推理额度。
 
 - CLI：运行 `swarmctl serve`，在同一实例环境的另一终端执行 `swarmctl run --project sample --mode local --key task-001 --autonomy L3 --scope double.py,square.py --protected verify.py '按 verify.py 实现 double 和 square'`。仅分析可用 `--autonomy L0`。也可 `swarmctl submit examples/request.json --key task-002`。
-- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/4` 服务，不依赖其他工作台。
+- Studio：启动服务前执行 `swarmctl studio grant sample --control`，客户端只读 `studio.json`。省略 `--control` 即只读。首次授权明确追加 `--questions` 才开放受限侧问，合成实例禁用。默认只在本机执行；明确授权混合 Worker 时使用 `swarmctl studio grant sample --control --mode hybrid`，见[节点与授权](docs/operations.md)。仅需当前 `swarm/6` 服务，不依赖其他工作台。
 - Orca：启动服务前执行 `swarmctl orca grant sample --control`，为专用 Bot 配置 `swarmctl orca-mcp --bot UUID --project sample --allow-runs`。在 Bot 聊天内用 `--check-runtime` 替换 `--allow-runs` 做[只读连接诊断](docs/native-demo.md#原生-goal-连接诊断)。每次调用重新核验宿主聊天，不接收手填聊天 ID。`goal_start` 需目标和稳定键，`goal_status` 只查询。
 - T3：通过 `swarm acp --project sample --allow-runs` 和原生许可发起 `/new 目标`，`/status` 查看交付。
 - Multica：`swarmctl multica grant sample --control` 后，使用独立 Profile 与 `multica.json`；绑定具体工作区、项目、Issue、受信目标、写范围和预算。单独试用：`make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1`。见[依赖及验收范围](docs/multica.md)和 [Goal 授权样例](integrations/multica/goal_probe.py)。
@@ -146,6 +160,8 @@ swarmctl route-check
 每个客户端可在同一实例按项目分别授权。用 `swarmctl project discover` 查看配置目录中的一级目录和软链；发现不授予权限。对应客户端重复执行 `grant` 可追加其他项目，同一项目不覆盖。启动或重启服务后生效。凭据和状态均在本机私有目录；不要把 `api.token` 交给渲染层。`serve` 独立于窗口，需要保持在线。`deploy/` 提供服务模板，关机续跑另验。
 
 ## 交付、验证和证据
+
+`swarmctl evidence ID` 按请求列出 [ModelKit 推理证据](docs/model-chain.md#观测边界)。例如，`medium` 任务使用 `deepseek/` 模型时，总控和 Worker 都发送 `high`；使用 `openai/` 或其他兼容服务则发送 `medium`。`reasoning_tokens` 区分明确的零和未报告的 `null`。服务只回显请求或返回用量时，`effective_effort` 仍为 `unknown`。
 
 `swarmctl inspect ID` 的 `delivery` 字段返回集成工作区路径，变更已暂存，检查 `git -C <delivery> diff --cached`。默认保留在 `~/.codex/worktrees/swarm-<attempt>/<project>`。按原项目门禁提交和送审。交付目录是 detached HEAD，不要在保存变更前删除。临时 Worker 工作区在完成后移除；交付与集成失败现场、检查点和运行数据库保留，按实际留存要求管理。
 
@@ -162,15 +178,23 @@ swarmctl route-check
 
 `project_checks` 自动追加。代码交付至少有一个已注册检查，支持 `policy.criteria` 和 `criterion_checks`。多项总控审查需逐项引用已绑定的检查。只读报告单独交付。仅对可信合成项目运行命令，文件范围校验不是操作系统沙箱。
 
-`inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。`max_run_seconds` 包含暂停时间，`max_inference_requests` 保守预留每次生成和分类；达到 Runtime 或 Codex 上游请求额度就停止。当前契约不接受金额预算字段。
+`inspect ID`、`events ID`、`wait ID 900`、`artifacts ID` 和 `evidence ID` 分别读取快照、事件、停点、交付和推理证据。`decide ID 决策ID approve|reject` 处理必要决策；`accept ID 交付哈希` 另记人工验收。`pause`、`resume`、`cancel` 和 `message` 均针对指定 Run。结果未知先以原键核实，不重复提交；`recover ID ATTEMPT` 取远端原回执。仅在人工确认没有副作用时使用 `reconcile ID ATTEMPT confirmed-inactive`。
+
+新建实例默认不设总时长、尝试、返工、模型调用或追问次数上限。用户明确设置的 `max_run_seconds`、`max_attempts`、Goal 的 `budget.max_repairs` 或 `max_inference_requests` 仍然生效；Goal 的 `budget.max_requests` 在同一目标的多次 Run 间累计。未设置时只记录次数，不把重复缺口或连续没有新进展作为停止条件；自动返工会继续到目标达标或遇到明确的停止条件。服务商明确报告额度耗尽后，停止该 Run 的新模型请求。单次操作超时、授权边界、未知结果核销及用户取消仍按各自规则处理。当前契约不接受金额预算字段。
 
 ## 验证和发布
 
-`swarmctl route-check` 只检查端点和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的 16 个模拟场景。
+创建实例前可用 [`swarmctl studio test-model`](docs/model-chain.md) 单独验证一个服务。需明确确认一次短生成，可能消耗额度，无需配置另一端。
 
-任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`classification_failed` 表示分类失败、未发起生成；`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。
-[目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/4 Schema](docs/swarm-4-schema.json) · [验收证据](docs/release-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
+`swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的模拟场景。
 
-[安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口实测范围](docs/release-4.md) · [T3 会话恢复](docs/acp.md)
+`integrations/live.py --execute` 产生的 `models: configured` 只表示使用已配置的服务。即使任务通过，也要另核服务端记录才能确认真实模型来源。
+
+真实模型验收前，运行 `python3 -B integrations/live.py --preflight`，一次检查本机工具、双通道配置和缺失的环境变量。已有 Studio 导出文件可追加 `--providers /absolute/path/to/providers.json`，无需复制到默认目录。[离线预检](docs/model-chain.md#真实模型验收前的离线预检)不请求模型、不派工。
+
+任务受阻时，用 `swarmctl inspect RUN_ID` 查看 `model_failure`。`quota_exhausted` 表示额度耗尽；`rate_limited` 表示限流。查看[原生路由和证据](docs/model-chain.md)。
+[目标语义](docs/goal-contract.md) · [操作接口](docs/operations.md) · [错误码](docs/error-codes.md) · [Agent 与模型契约](docs/adapter-contract.md) · [swarm/6 Schema](docs/swarm-6-schema.json) · [历史验收证据](docs/release-evidence.md) · [远端同版验收](docs/remote-acceptance.md) · [产品化路线](docs/productization.md) · [贡献指南](CONTRIBUTING.md)
+
+[安全边界与威胁模型](SECURITY.md#威胁模型与验证) · [各入口放行范围](docs/release-6.md) · [T3 会话恢复](docs/acp.md)
 
 [原生路由](docs/model-chain.md) · [工作区隔离](docs/layerfs.md) · [候选包](docs/release.md) · [Studio 路线](docs/studio-roadmap.md)。`make release-check RELEASE_DIR=/new/output` 要求使用干净提交和新目录。

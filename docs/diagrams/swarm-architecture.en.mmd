@@ -21,7 +21,7 @@ flowchart LR
         Multica[Multica Agent]
     end
 
-    subgraph Runtime[Swarm Runtime · Go · swarm/4]
+    subgraph Runtime[Swarm Runtime · Go · swarm/6]
         API[HTTP / SSE / ACP / MCP]
         Auth[Project and grant]
         Engine[Coordinator]
@@ -35,12 +35,13 @@ flowchart LR
         LayerFS[(Optional LayerFS)]
     end
 
-    subgraph Models[Model routing]
-        Codex[Codex · controller]
-        Jcode[Jcode · workers]
-        Router[Swarm Router + Jev<br/>effort=auto · stays=turn]
-        Controller[group/swarm-controller<br/>openai/gpt-6.3-astra]
-        Worker[group/swarm-worker<br/>deepseek/deepseek-flash]
+    subgraph Models[Model execution]
+        Codex[Agent · Codex<br/>Responses]
+        Jcode[Agent · Jcode<br/>Chat Completions]
+        Router[Task · Local effort assessment]
+        Kit[ModelKit · Map effort and collect evidence]
+        Provider[Provider · Service and protocol]
+        Model[Model · provider/id]
     end
 
     CLI --> API
@@ -61,8 +62,9 @@ flowchart LR
     Scheduler -. parallel isolation .-> LayerFS
     Adapters --> Codex --> Router
     Adapters --> Jcode --> Router
-    Router --> Controller
-    Router --> Worker
+    Router --> Kit
+    Provider --> Kit
+    Model --> Kit
 
     classDef client fill:#f8fafc,stroke:#475569,stroke-width:1.5px,color:#0f172a
     classDef runtime fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#1e1b4b
@@ -71,4 +73,4 @@ flowchart LR
     class CLI,Studio,Orca,T3,Multica client
     class API,Auth,Engine,Adapters,Goal,Scheduler,Recovery,Evidence runtime
     class Store,Worktree,LayerFS storage
-    class Codex,Jcode,Router,Controller,Worker model
+    class Codex,Jcode,Router,Kit,Provider,Model model

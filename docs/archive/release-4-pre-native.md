@@ -21,7 +21,7 @@
 ## 历史双机与真实模型基线（`87a670b`）
 
 - Runtime 本机 `make acceptance`、竞态检查、故障注入、协议负例、SBOM、归档冒烟和 `make release-check` 通过。
-- Linux 节点直接从 Git 拉取同一提交，原生构建、安装和节点核验通过。复现方法见[远端同版验收](remote-acceptance.md)。
+- Linux 节点直接从 Git 拉取同一提交，原生构建、安装和节点核验通过。复现方法见[远端同版验收](remote-acceptance-pre-native.md)。
 - Mac arm64 与 Linux amd64 的二进制、平台归档、Demo 包和 CycloneDX 清单逐项按原始清单核对。Linux 清单在 Mac 复验时保持原值，没有用本机重新生成的摘要替代它。
 - 同一候选完成混合真实模型 CLI 10/10 个独立 Run；每个 Run 为 2 个并行 Worker、1 次集成和 1 个远端回执。
 - 客户端断开 120 秒 3/3、300 秒 3/3 通过。6 个样本均在首次重连前完成交付，Run、实例、事件游标和交付哈希保持一致，重复派工被抑制。
@@ -33,7 +33,7 @@
 
 ## 模型与路由证据
 
-当前固定绑定为 Codex → `group/swarm-controller` → `openai/gpt-6.3-astra`，Jcode → `group/swarm-worker` → `deepseek/deepseek-flash`。两组均使用 `jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。
+当时的生成模型为 Codex → `openai/gpt-6.3-astra`，Jcode → `deepseek/deepseek-flash`。两端均使用 `jevgo/jev-latest`、`effort=auto`、`stays=turn`、`routing=order`。
 
 证据分别记录请求档位、分类建议、实际发送档位、服务模型和供应商生效档位。本批真实网关没有提供可独立核实的生效档位，因此该字段保留 `unknown`；不能从 `high`、`medium` 或 `low` 的出口档位倒推实际计算量。
 
@@ -60,3 +60,5 @@ python3 -B integrations/live.py --execute --entry cli --bin /path/to/swarmctl --
 真实模型命令必须使用新的输出目录和自建 Demo。先核验成品 SHA、协议、模型策略和原检出状态，再执行入口验收。`preflight_only=true` 只算预检；交叉编译不能作为原生平台验证。
 
 区间 Demo 的两个函数都接受元组和双元素列表混合输入。`normalize([[1,2]])` 必须得到 `[(1,2)]`，即使不发生合并也要返回元组；`serialize([[5,7],(-1,2)])` 必须按原顺序得到 `5:7,-1:2`。复查样本时要对照当次的 `verify.py`。集成检查通过但最终评审拒绝的 Run 仍算失败，不能用重跑覆盖。
+
+旧模型绑定示例已从公开文档移除；原始记录 SHA-256：`d56bcd24e7774a0e799d5cfe97f13d9d59a80c1a4ea7c126b509600f9f935c11`。

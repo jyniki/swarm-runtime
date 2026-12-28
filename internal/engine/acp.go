@@ -357,7 +357,7 @@ func (s *acpService) open(ctx context.Context, q acpRequest, p acpParams) error 
 			s.notify(sid, entry)
 		}
 		if r.Pending != nil {
-			s.notify(sid, acpText("agent", "An operation has no confirmed receipt. Use /recover to check it without resubmitting.\n"))
+			s.notify(sid, acpText("agent", acpUnconfirmed+"\n"))
 		}
 	}
 	s.loaded[sid] = true

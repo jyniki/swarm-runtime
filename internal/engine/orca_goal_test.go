@@ -14,7 +14,7 @@ func TestOrcaLookupDoesNotHideStorageFailure(t *testing.T) {
 	c, _ := fixture(t)
 	s, err := openStore()
 	must(t, err)
-	en := &Engine{c: c, store: s}
+	en := &Engine{c: c, store: s, coordinator: coordinatorBoot{Owner: "local", Generation: 1, BootID: uid()}}
 	server := httptest.NewServer(en.api("test-local-token"))
 	defer server.Close()
 	admin, err := client.NewAdmin(server.Listener.Addr().String(), "test-local-token")

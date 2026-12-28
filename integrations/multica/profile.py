@@ -19,12 +19,59 @@ import time
 
 def blocked_event(sid, run):
     code = run.get('model_failure')
-    if code not in ('responses_required', 'classification_failed', 'gateway_rejected',
+    if code not in ('responses_required', 'gateway_rejected',
                     'gateway_unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                     'response_truncated', 'response_invalid', 'response_incomplete', 'response_failed', 'response_empty'):
         code = 'unresolved'
     return dict(type='error', sessionID=sid, timestamp=int(time.time() * 1000),
                 error=dict(name='SwarmBlocked', data=dict(message='SWARM_BLOCKED model_failure=' + code)))
+
+
+def configured_policy(policy):
+    if not isinstance(policy, dict):
+        return False
+    fields = dict(policy)
+    for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', 'chat/completions')]:
+        binding = fields.pop(role, None)
+        if not isinstance(binding, dict):
+            return False
+        model = binding.get('model')
+        if (not isinstance(model, str) or len(model) > 128
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
+            return False
+        provider, _, identifier = model.partition('/')
+        if (provider.lower() in ('group', 'unknown') or identifier == 'unknown'
+                or binding != dict(agent=agent, provider=provider, model=model, protocol=protocol)):
+            return False
+    return fields == dict(policy_version='native/5', classifier='swarm/task-v2', effort='auto')
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate health field')
+    return fields
+
+
+def valid_health(health, instance):
+    if not isinstance(health, dict) or health.keys() != {
+            'protocol', 'version', 'instance', 'client', 'demo', 'capabilities', 'adapters', 'routing_policy', 'coordinator'}:
+        return False
+    boot = health['coordinator']
+    caps = health['capabilities']
+    return (health['protocol'] == 'swarm/6' and health['version'] == '4.0.0-alpha.7'
+            and health['client'] == 'multica' and health['demo'] is False
+            and isinstance(instance, str) and re.fullmatch('[0-9a-f]{24}', instance) is not None
+            and health['instance'] == instance
+            and isinstance(boot, dict) and boot.keys() == {'owner', 'generation', 'boot_id'}
+            and type(boot['generation']) is int and 1 <= boot['generation'] < 2**64
+            and isinstance(boot['owner'], str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}', boot['owner']) is not None
+            and isinstance(boot['boot_id'], str) and re.fullmatch('[0-9a-f]{24}', boot['boot_id']) is not None
+            and isinstance(caps, list) and all(isinstance(cap, str) for cap in caps)
+            and len(caps) == len(set(caps)) and 'admin' not in caps
+            and {'projects', 'runs', 'delivery', 'submit'} <= set(caps)
+            and health['adapters'] == dict(commander='codex', worker='jcode', provider='native')
+            and configured_policy(health['routing_policy']))
 
 
 def scoped_goal(cfg, approval, sid, check_binding, stopped):
@@ -35,7 +82,7 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
             or info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise SystemExit("private project grant required")
     desc = json.loads(grant.read_text())
-    if desc.get("client") != "multica" or desc["protocol"] != "swarm/4" or not re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+", desc["address"]):
+    if desc.get("client") != "multica" or desc["protocol"] != "swarm/6" or not re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+", desc["address"]):
         raise SystemExit("invalid runtime grant")
     headers = {"X-Swarm-Protocol": desc["protocol"], "X-Swarm-Instance": desc["instance"],
                "Authorization": "Bearer " + desc["token"]}
@@ -53,19 +100,17 @@ def scoped_goal(cfg, approval, sid, check_binding, stopped):
             reply = conn.getresponse()
             if reply.status != 200:
                 raise SystemExit(f"scoped runtime refused request: {reply.status}")
-            return json.loads(reply.read(4 << 20))
+            data = reply.read((4 << 20) + 1)
+            if len(data) > 4 << 20:
+                raise SystemExit('oversized runtime response')
+            try:
+                return json.loads(data.decode('utf-8'), object_pairs_hook=unique_fields if path == 'health' else None)
+            except (ValueError, RecursionError):
+                raise SystemExit('invalid runtime response') from None
         finally:
             conn.close()
 
-    health = call("health")
-    caps = set(health.get("capabilities", []))
-    if (health.get("client") != "multica" or health.get("instance") != desc["instance"] or health.get("protocol") != "swarm/4"
-            or health.get("adapters") != dict(commander="codex", worker="jcode", provider="native")
-            or health.get("routing_policy") != dict(controller_group="group/swarm-controller", worker_group="group/swarm-worker",
-                controller_model="openai/gpt-6.3-astra", worker_model="deepseek/deepseek-flash", classifier="jevgo/jev-latest",
-                stays="turn", effort="auto", routing="order")
-            or health.get("demo") is not False or "admin" in caps
-            or not {"projects", "runs", "delivery", "submit"} <= caps):
+    if not valid_health(call("health"), desc["instance"]):
         raise SystemExit("unexpected runtime instance or capabilities")
     project = {"id": approval["project"], "base": approval["base"]}
     if dict(project, control=True) not in call("projects") or not approval.get("scope"):

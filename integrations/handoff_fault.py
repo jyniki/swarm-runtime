@@ -39,11 +39,12 @@ if phase=='review':
     assert r['attempts'][-2]['result']['passed']
 decision = json.dumps(dict(accepted=True, reason=kind+' '+phase+' accepted', tasks=[], selections={}))
 assert kind == 'codex' and phase == 'review'
-assert sys.argv[sys.argv.index('--model')+1]=='group/swarm-controller'
+model = sys.argv[sys.argv.index('--model')+1]
+assert model == 'openai/gpt-6.3-astra'
 toml=(pathlib.Path(os.environ['CODEX_HOME'])/'config.toml').read_text()
 addr=toml.split('base_url = "http://')[1].split('/v1')[0]
 conn=http.client.HTTPConnection(addr,timeout=5)
-conn.request('POST','/v1/responses',json.dumps({'model':'group/swarm-controller','input':'Check fixture','reasoning':{'effort':'low'}}),{'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
+conn.request('POST','/v1/responses',json.dumps({'model':model,'input':'Check fixture','reasoning':{'effort':'low'}}),{'Authorization':'Bearer '+os.environ['SWARM_PROXY']})
 assert conn.getresponse().status==200
 conn.close()
 pathlib.Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(decision)
@@ -146,7 +147,7 @@ def main():
             tasks.append(dict(id=step, goal='complete '+step, action=step, write=[step],
                               depends=['step'+str(i-1)] if i>1 else []))
         check = "from pathlib import Path; assert all(Path('step'+str(i)).read_text().strip()=='step'+str(i) for i in range(1,4))"
-        conf.update(providers=route_fixture.endpoints(stack.enter_context(route_fixture.Loopback(route_fixture.Provider, 2)).url),workspace='git', worktrees=str(root/'trees'), require_checks=True,
+        conf.update(providers=route_fixture.endpoints(stack.enter_context(route_fixture.Loopback(route_fixture.Provider)).url),workspace='git', worktrees=str(root/'trees'), require_checks=True,
                     checks={'verify':[sys.executable,'-I','-B','-c',check]}, max_inference_requests=8)
         setting.write_text(json.dumps(conf))
         p = start()
@@ -171,7 +172,7 @@ def main():
             try:
                 client.request('POST',f'/v1/runs/{rid}/commands',
                                body=json.dumps(dict(op='cancel',epoch=0,revision=before['revision'])),
-                               headers={'X-Swarm-Protocol':'swarm/4','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
+                               headers={'X-Swarm-Protocol':'swarm/6','X-Swarm-Instance':hashlib.sha256((state/'api.token').read_bytes()).hexdigest()[:24],
                                         'Authorization':'Bearer '+(state/'api.token').read_text().strip(),
                                         'Content-Type':'application/json','Idempotency-Key':f'stale-{i}'})
                 response=client.getresponse()

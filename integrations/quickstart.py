@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from fixture import binary, git_env
+from fixture import binary, git_env, worker_overlap_ns
 from studio_demo import PROGRAMS, TITLE, VERIFY, demo
 
 
@@ -33,7 +33,7 @@ def unique_fields(pairs):
 def check_evidence(evidence, patch):
     if not isinstance(evidence, dict):
         raise ValueError('Expected a Demo evidence object')
-    expected = dict(schema='swarm/4', state='ready', configured_checks_passed=True, calls=[],
+    expected = dict(schema='swarm/6', state='ready', configured_checks_passed=True, calls=[],
                     goal_revision=1, revision=1, delivery_hash=hashlib.sha256(patch).hexdigest())
     for name, pattern in [('run_id', r'[0-9a-f]{24}'), ('goal_id', r'[0-9a-f]{24}'),
                           ('base', r'[0-9a-f]{40}(?:[0-9a-f]{24})?')]:
@@ -42,7 +42,7 @@ def check_evidence(evidence, patch):
             raise ValueError(f'Invalid Demo {name}')
         expected[name] = value
     if evidence != expected or any(type(evidence[k]) is not type(v) for k, v in expected.items()):
-        raise ValueError('Expected swarm/4 synthetic delivery evidence matching delivery.patch')
+        raise ValueError('Expected swarm/6 synthetic delivery evidence matching delivery.patch')
 
 
 def verify(output):
@@ -87,8 +87,9 @@ def deliver(exe, output):
             raise RuntimeError(f"Demo not delivered: {row['state']}")
         workers = [a for a in row['attempts'] if a['kind'] == 'worker' and a['status'] == 'done']
         counts = [len(cli('list')), len(workers), sum(a['kind'] == 'integration' for a in row['attempts'])]
-        if counts != [1, 2, 1] or max(a['started'] for a in workers) >= min(a['ended'] for a in workers):
+        if counts != [1, 2, 1]:
             raise RuntimeError('Expected two parallel workers and one integration')
+        worker_overlap_ns(workers)
         work = Path(row['delivery']).resolve(strict=True)
         if not work.is_relative_to(state.parent / 'trees') or run('git', 'status', '--porcelain').stdout:
             raise RuntimeError('Unexpected workspace or source changes')

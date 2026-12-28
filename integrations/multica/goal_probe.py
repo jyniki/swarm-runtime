@@ -12,7 +12,8 @@ from test_model_chain import exercise
 
 
 def exercise_multica(
-    exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None, *, cancel_member=None
+    exe, sandbox, mc, multica, url, workspace, project, agent, live_output=None, *, cancel_member=None,
+    pin=None, provider_file=None
 ):
     def submit(ctl, env, root, *, plan_received=None):
         # No invocation of ctl can start a run here. The only writer is
@@ -152,7 +153,7 @@ def exercise_multica(
     if live_output:
         from live import exercise as run_live
 
-        run_live(exe, live_output, entry="multica", multica=submit)
+        run_live(exe, live_output, entry="multica", multica=submit, pin=pin, provider_file=provider_file)
     else:
         exercise(exe, multica=submit, cancel_probe=bool(cancel_member))
 

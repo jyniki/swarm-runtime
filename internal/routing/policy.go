@@ -7,15 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jyniki/swarm-runtime/internal/modelkit"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
-)
-
-const (
-	ControllerGroup = adapter.ControllerGroup
-	WorkerGroup     = adapter.WorkerGroup
-	ControllerModel = adapter.ControllerModel
-	WorkerModel     = adapter.WorkerModel
-	Classifier      = adapter.Classifier
 )
 
 type Binding = adapter.Binding
@@ -38,23 +31,10 @@ func ValidateEndpoint(endpoint string) error {
 	}
 	return nil
 }
-func Effort(group, target string) (string, error) {
-	i := slices.Index([]string{"low", "medium", "high", "xhigh"}, target)
-	if i >= 0 {
-		switch group {
-		case ControllerGroup:
-			return target, nil
-		case WorkerGroup:
-			return []string{"low", "high", "high", "max"}[i], nil
-		}
+func InitialStatus(endpoints adapter.Endpoints) Status {
+	policy := endpoints.Policy()
+	initial := func(b adapter.RoutingBinding) Binding {
+		return Binding{Agent: b.Agent, Provider: b.Provider, Model: b.Model, Protocol: b.Protocol, Levels: modelkit.Levels(b.Model), Status: "unknown"}
 	}
-	return "", errors.New("invalid route decision")
-}
-func InitialStatus() Status {
-	policy := adapter.CurrentPolicy()
-	return Status{
-		Version: "native/1", Classifier: policy.Classifier, Routing: policy.Routing, Stays: policy.Stays, Effort: policy.Effort,
-		Controller: Binding{Group: ControllerGroup, Model: ControllerModel, Levels: []string{"low", "medium", "high", "xhigh"}, Status: "unknown"},
-		Worker:     Binding{Group: WorkerGroup, Model: WorkerModel, Levels: []string{"low", "high", "max"}, Status: "unknown"},
-	}
+	return Status{Version: policy.Version, Classifier: policy.Classifier, Effort: policy.Effort, Controller: initial(policy.Controller), Worker: initial(policy.Worker)}
 }

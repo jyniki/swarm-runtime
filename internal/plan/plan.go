@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -36,9 +37,17 @@ func Validate(ts []Task, maxTasks int) error {
 		return fmt.Errorf("%d tasks exceed max_tasks=%d", len(ts), maxTasks)
 	}
 	ids := map[string]Task{}
+	groups := map[string]string{}
 	for _, t := range ts {
 		if !safeID.MatchString(t.ID) || t.Goal == "" || ids[t.ID].ID != "" || len(t.Goal) > 24000 || t.Candidate != "" && !safeID.MatchString(t.Candidate) {
 			return fmt.Errorf("invalid or duplicate task %q", t.ID)
+		}
+		if t.Candidate != "" {
+			if first, ok := groups[t.Candidate]; !ok {
+				groups[t.Candidate] = t.ID
+			} else if !slices.Equal(ids[first].Depends, t.Depends) || ids[first].Acceptance != t.Acceptance {
+				return fmt.Errorf("candidate group %q requires identical ordered dependencies and acceptance criteria", t.Candidate)
+			}
 		}
 		ids[t.ID] = t
 		for _, p := range t.Write {

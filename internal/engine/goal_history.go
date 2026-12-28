@@ -17,9 +17,9 @@ func (r *Run) archivePlan(cause string) {
 	g.History = append(g.History, GoalRevision{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Epoch: r.Epoch, Cause: cause, Time: now(), PlanHash: digest(jsonBytes(r.Tasks)), DeliveryHash: hash, Verified: g.Verified, Accepted: g.Accepted, Evidence: slices.Clone(g.Evidence)})
 }
 
-func (r *Run) recordRepair(a *Attempt, kind, key, action string) {
+func (r *Run) recordRepair(a *Attempt, kind, key, action string, passed int) {
 	g := r.Goal
-	g.RepairLog = append(g.RepairLog, GoalRepair{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Task: a.Task, Attempt: a.ID, Kind: kind, Key: key, Action: action, Time: now()})
+	g.RepairLog = append(g.RepairLog, GoalRepair{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Task: a.Task, Attempt: a.ID, Kind: kind, Key: key, Action: action, Time: now(), PassedChecks: passed, Tests: a.Tests})
 }
 
 func (r *Run) faultClass(a *Attempt) string {
@@ -120,10 +120,8 @@ func (r *Run) checkIntegration(a *Attempt) error {
 	if a.Status != "done" || !a.Result.Passed || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Path == "" || len(r.Request.Checks) == 0 || a.Epoch != r.Epoch || a.Revision != r.Revision {
 		return errors.New("missing verified worktree evidence")
 	}
-	for _, key := range r.Request.Checks {
-		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
-			return errors.New("missing check evidence: " + key)
-		}
+	if passed := r.passedChecks(a); passed < len(r.Request.Checks) {
+		return errors.New("missing check evidence: " + r.Request.Checks[passed])
 	}
 	return nil
 }

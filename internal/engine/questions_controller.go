@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/modelkit"
 	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
@@ -88,7 +89,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if err != nil || p.Policy == "" || policy.Fingerprint != p.Policy {
 		return result, errQuestionConflict
 	}
-	payload, _, err := relayBody(jsonBytes(object{"model": routing.ControllerGroup, "input": string(p.Input), "instructions": questionInstructions, "tools": []string{}, "tool_choice": "none", "store": false, "stream": false, "max_output_tokens": 1200}), routing.ControllerGroup)
+	payload, _, err := relayBody(jsonBytes(object{"model": c.Providers.ControllerModel, "input": string(p.Input), "instructions": questionInstructions, "tools": []string{}, "tool_choice": "none", "store": false, "stream": false, "max_output_tokens": 1200}), c.Providers.ControllerModel)
 	if err != nil {
 		return result, err
 	}
@@ -96,8 +97,10 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if err != nil {
 		return result, err
 	}
-	res, d, err := registry.provider.Generate(ctx, adapter.ProviderRequest{Group: routing.ControllerGroup, Payload: payload, Session: p.ID, Task: p.Task, Accept: "application/json"})
-	row := Route{Kind: "question", Turn: 1, Model: routing.ControllerGroup, PolicyFingerprint: p.Policy, Requested: "auto"}
+	assessment := routing.Assess(routing.Work{Goal: p.Task})
+	res, d, err := registry.provider.Generate(ctx, adapter.ProviderRequest{Agent: adapter.Codex, Model: c.Providers.ControllerModel, Payload: payload, Session: p.ID, Target: assessment.Target, Reason: assessment.Reason, Accept: "application/json"})
+	binding := c.Providers.Policy().Controller
+	row := Route{Agent: binding.Agent, Provider: binding.Provider, Protocol: binding.Protocol, Kind: "question", Turn: 1, Model: c.Providers.ControllerModel, PolicyFingerprint: p.Policy, Requested: "auto"}
 	row.recordDecision(d, res, err)
 	result.Route = &row
 	if err != nil {
@@ -107,10 +110,10 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	defer func() {
 		row.Request = ""
 		row.Response = ""
-		if !sameModel(routing.ControllerModel, row.Routed) {
+		if !sameModel(c.Providers.ControllerModel, row.Routed) {
 			row.Routed = "unknown"
 		}
-		if !sameModel(routing.ControllerModel, row.Served) {
+		if !sameModel(c.Providers.ControllerModel, row.Served) {
 			row.Served = "unknown"
 		}
 	}()
@@ -120,9 +123,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	raw, err := io.ReadAll(io.LimitReader(res.Body, (256<<10)+1))
 	var response struct {
 		ID, Status, Model string
-		Usage             struct {
-			Tokens int `json:"total_tokens"`
-		}
+		modelkit.Metadata
 		Output []struct {
 			Type, Role string
 			Content    []struct{ Type, Text string }
@@ -133,12 +134,12 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	}
 	row.Tokens = response.Usage.Tokens
 	row.Response = response.ID
-	if response.Model != "" && response.Model != routing.ControllerGroup {
+	if response.Model != "" {
 		row.Served = response.Model
 	}
 	rows := []Route{row}
 
-	if verifyRoutes(rows, routing.ControllerModel) != nil || !sameModel(routing.ControllerModel, row.Served) {
+	if verifyRoutes(rows, c.Providers.ControllerModel) != nil || !sameModel(c.Providers.ControllerModel, row.Served) {
 		return result, errQuestionUnknown
 	}
 	var text string
@@ -165,5 +166,8 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if !p.validAnswer(result) {
 		return result, errQuestionConflict
 	}
+	var observation modelkit.Observation
+	observation.Observe(response.Metadata, false)
+	row.observeEffort(res.Header, observation)
 	return result, nil
 }

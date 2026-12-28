@@ -13,11 +13,11 @@ import time
 import uuid
 from pathlib import Path
 
-from route_fixture import MODELS, command, endpoints, env_for, service
-from interval_demo import VERIFY, verify_evidence
+from route_fixture import KEYS, MODELS, command, endpoints, env_for, service
+from fixture import worker_overlap_ns
+from interval_demo import VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
-GATEWAY_FAULTS = ('classifier_503', 'classifier_timeout', 'worker_classifier_503', 'review_classifier_503',
-                  'controller_down', 'worker_down', 'gateway_down')
+GATEWAY_FAULTS = ('controller_down', 'worker_down', 'review_down', 'wrong_model', 'gateway_down')
 LIMIT_FAILURES = {'insufficient_quota': 'quota_exhausted', 'rate_limit_exceeded': 'rate_limited'}
 
 WORK = {
@@ -42,6 +42,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.server.records.append(dict(model='unexpected GET'))
+        self.send_error(405)
+
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         model = req["model"]
@@ -52,6 +56,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             effort=req.get("reasoning_effort", req.get("reasoning", {}).get("effort")),
         )
         self.server.records.append(call)
+        role = {'gpt-6.3-astra': 'controller', 'deepseek-flash': 'worker'}.get(model)
+        if (not role or self.headers.get('Authorization') != 'Bearer ' + KEYS[f'SWARM_{role.upper()}_KEY']
+                or self.path != ('/v1/responses' if role == 'controller' else '/v1/chat/completions')):
+            call['model'] = 'unexpected route'
+            self.send_error(400)
+            return
         fault = getattr(self.server, 'fault', None)
         if model == 'gpt-6.3-astra' and fault in LIMIT_FAILURES:
             call['injected'] = fault
@@ -60,23 +70,15 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps({'error': dict(message='fixture limit', code=fault, type=fault)}).encode())
             return
-        if model == 'jev-latest' and fault in ('worker_classifier_503', 'review_classifier_503'):
-            if 'Review the actual integrated patch' in text:
-                phase, task = 'review', 'review'
-            else:
-                task = next((name for name in WORK if name + '-task' in text), None)
-                phase = 'worker' if task else 'plan'
-            if fault == phase + '_classifier_503':
-                call['injected'] = task
-                fault = 'classifier_503'
-        if model == 'jev-latest' and fault == 'gateway_down':
+        review = role == 'controller' and 'Review the actual integrated patch' in text
+        task = ('review' if review else 'plan') if role == 'controller' else next(n for n in WORK if n + '-task' in text)
+        if task == 'plan' and fault == 'gateway_down':
+            call['injected'] = task
             self.close_connection = True
             return
-        if model == 'jev-latest' and fault == 'classifier_timeout':
-            self.server.cancel_gate.wait(60)
-            return
-        if model == {'classifier_503': 'jev-latest', 'worker_down': 'deepseek-flash',
-                     'controller_down': 'gpt-6.3-astra'}.get(fault):
+        if ((task == 'plan' and fault == 'controller_down') or (review and fault == 'review_down')
+                or (role == 'worker' and fault == 'worker_down')):
+            call['injected'] = task
             self.send_response(503)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
@@ -87,12 +89,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             self.server.cancel_gate.wait(20)
             return
         rid = "demo-" + uuid.uuid4().hex
-        if model == "jev-latest":
-            # Deterministic classifier: each independent task uses a different difficulty.
-            content = "4" if ("intervals-task" in text or "Review the actual integrated patch" in text) else "1"
-            call["classification"] = content
-        elif model == "gpt-6.3-astra":
-            review = "Review the actual integrated patch" in text
+        if model == "gpt-6.3-astra":
             if not review:
                 prompts = [part["text"] for message in req["input"] if message.get("role") == "user"
                            for part in message["content"] if "Snapshot: " in part.get("text", "")]
@@ -106,7 +103,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                     dict(
                         id=name,
                         goal=name + "-task",
-                        acceptance="verified",
+                        acceptance=VERIFY if name == "intervals" else "verified",
                         write=[name + ".py"],
                         depends=[],
                         node="auto",
@@ -133,15 +130,30 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             )
             call["phase"] = "review" if review else "plan"
         elif model == "deepseek-flash":
-            name = next(n for n in WORK if n + "-task" in text)
+            name = task
             done = any(m["role"] == "tool" for m in req["messages"])
             call.update(task=name, done=done)
             if not done and not self.server.rejected:
                 self.server.barrier.wait(timeout=15)
+                if fault == 'worker_quota':
+                    if name == 'intervals':
+                        call['injected'] = name
+                        self.send_response(429)
+                        self.send_header('Content-Type', 'application/json')
+                        self.end_headers()
+                        self.wfile.write(b'{"error":{"code":"insufficient_quota"}}')
+                        self.wfile.flush()
+                        self.server.quota_sent.set()
+                        return
+                    assert self.server.quota_sent.wait(10)
+                    time.sleep(1)
             content = "done"
         else:
             self.send_error(403)
             return
+        if task == 'plan' and fault == 'wrong_model':
+            call['injected'] = task
+            model = 'unconfigured-model'
         self.send_response(200)
         if req.get("stream"):
             self.send_header("Content-Type", "text/event-stream")
@@ -173,7 +185,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                         ("response.output_item.done", dict(output_index=0, item=item)),
                         (
                             "response.completed",
-                            dict(response={**response, "output": [item], "status": "completed"}),
+                            dict(response={**response, "output": [item], "status": "completed",
+                                           "reasoning": {"effort": "low"},
+                                           "usage": {"input_tokens": 50, "output_tokens": 30, "total_tokens": 80,
+                                                     "output_tokens_details": {"reasoning_tokens": 7}}}),
                         ),
                     ]
                 ):
@@ -186,6 +201,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                             + "\n\n"
                         ).encode()
                     )
+                    if fault == 'wrong_model':
+                        return
                 return
             delta = {"role": "assistant", "content": content}
             if model == "deepseek-flash" and not done:
@@ -213,6 +230,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                     choices=[dict(index=0, delta=d, finish_reason=reason)],
                 )
                 self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+            assert req["stream_options"]["include_usage"] is True
+            usage = dict(prompt_tokens=50, completion_tokens=30, total_tokens=80, completion_tokens_details=dict(reasoning_tokens=0))
+            self.wfile.write(("data: " + json.dumps(dict(chunk, choices=[], usage=usage)) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
         else:
             self.send_header("Content-Type", "application/json")
@@ -220,6 +240,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             chunk = dict(
                 id=rid,
                 object="chat.completion",
+                usage=dict(prompt_tokens=50, completion_tokens=30, total_tokens=80, completion_tokens_details=dict(reasoning_tokens=0)),
                 model=model,
                 created=int(time.time()),
                 choices=[
@@ -270,7 +291,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     if run['state'] == 'blocked':
         evidence = ctl('evidence', rid)
         assert evidence['run_id'] == run['id'] == rid and evidence['state'] == 'blocked'
-        known = {'responses_required', 'classification failed', 'gateway rejected',
+        known = {'responses_required', 'gateway rejected',
                  'gateway unavailable', 'quota_exhausted', 'rate_limited', 'limit_unspecified',
                  'response_truncated', 'response_invalid', 'response_empty', 'response_incomplete', 'response_failed'}
         indices = [i for i, a in enumerate(run['attempts'], 1)
@@ -282,7 +303,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
         return dict(status='BLOCKED', models='synthetic', entry=entry, run=rid,
                     gateway=check['routing']['provider_version'], failure=failure,
                     workers=sum(a['kind'] == 'worker' for a in run['attempts']),
-                    generation_requests=sum(r['model'] != 'jev-latest' for r in calls))
+                    generation_requests=len(calls))
     assert run["state"] == "ready" and run["request"]["checks"] == ["verify"]
     assert run["goal"]["autonomy"] == "L3" and run["goal"]["verified"]
     assert run["goal"].get("accepted", False) == (entry == "Studio bridge")
@@ -290,6 +311,9 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert len(ctl("list")) == 1
     assert [a["kind"] for a in run["attempts"]] == ["plan", "worker", "worker", "integration", "review"]
     assert all(a["status"] == "done" for a in run["attempts"])
+    workers = [a for a in run['attempts'] if a['kind'] == 'worker']
+    overlap = worker_overlap_ns(workers)
+    verify_demo_writes(workers)
     assert [a["result"].get("jcode_write_calls") for a in run["attempts"]] == [None, 1, 1, None, None]
     assert not cmd("git", "status", "--porcelain")
     work = Path(run["delivery"])
@@ -304,25 +328,31 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert report["configured_checks_passed"] and len(report["calls"]) == 6
     for row in report["calls"]:
         assert row["policy_fingerprint"] == check["routing"]["policy_fingerprint"]
-        assert row["sent_model"] == MODELS[row["requested_model"]]
+        assert row["sent_model"] == row["requested_model"] == MODELS[row["kind"]]
         assert row["served_model"] == row["sent_model"].split("/")[1]
         assert row["http_status"] == 200 and row["sent_effort"] != "unknown"
         assert row["effective_effort"] == "unknown" and row["reported_usd"] is None
-    classify = [r for r in calls if r["model"] == "jev-latest"]
-    assert len(classify) == 4, classify
+        assert row["reported_tokens"] == 80 and row["mapped_effort"] == row["sent_effort"]
+        assert (row["reported_effort"], row["reasoning_tokens"], row["evidence_source"]) == (
+            ("low", 7, "reported") if row["kind"] == "controller" else ("unknown", 0, "usage"))
+    assert len(calls) == len(report['calls']) == run['inference_requests'] == 6
+    verify_routes(run['attempts'], report['calls'], check['routing'])
     controller = [r for r in calls if r["model"] == "gpt-6.3-astra"]
     assert [r["phase"] for r in controller] == ["plan", "review"]
     assert controller[0]["max_tasks"] == len(WORK), controller
-    assert [r["effort"] for r in controller] == ["low", "xhigh"]
-    for name, level in [("intervals", "max"), ("serialize", "low")]:
-        worker = [(r["done"], r["effort"]) for r in calls if r.get("task") == name]
-        assert worker == [(False, level), (True, level)], worker
-    assert sorted(r["sent_effort"] for r in report["calls"]) == sorted(
-        r["effort"] for r in calls if r["model"] != "jev-latest"
-    )
+    assert controller[1]['effort'] == 'high'
+    for name, reason in [('intervals', 'complex_goal'), ('serialize', 'acceptance')]:
+        worker = [(r['done'], r['effort']) for r in calls if r.get('task') == name]
+        assert worker == [(False, 'high'), (True, 'high')], worker
+        attempt, = [a for a in run['attempts'] if a['task'] == name]
+        assert [r['effort_reason'] for r in attempt['result']['routes']] == [reason] * 2
+    turns = {(r['attempt_index'], r['turn']) for r in report['calls']}
+    assert len(turns) == 4
+    observed = [(r['model'], r['effort']) for r in calls]
+    assert observed == [(r['served_model'], r['sent_effort']) for r in report['calls']]
     return dict(status="PASS", models="synthetic", entry=entry, run=rid,
                 gateway=check["routing"]["provider_version"], runs=1, workers=2, integrations=1,
-                turns=len(classify), generation_requests=len(report["calls"]),
+                turns=len(turns), generation_requests=len(calls), requests=run["inference_requests"], worker_overlap_ns=overlap,
                 delivery_hash=run["goal"]["delivery_hash"], observed=calls)
 
 
@@ -352,7 +382,10 @@ def verify_repair(ctl, cmd, root, rid, calls):
     assert goal["evidence"][0]["attempt"] == integrations[-1]["id"]
     assert [x["phase"] for x in calls if "phase" in x] == ["plan", "review", "plan", "review"]
     assert [x["max_tasks"] for x in calls if x.get("phase") == "plan"] == [len(WORK)] * 2
-    assert len(ctl("evidence", rid)["calls"]) == 10
+    report = ctl("evidence", rid)
+    assert len(report["calls"]) == len(calls) == run["inference_requests"] == 10
+    assert [r['effort_reason'] for r in report['calls'] if r['revision'] == 2] == ['revision'] * 4
+    assert [(r['model'], r['effort']) for r in calls] == [(r['served_model'], r['sent_effort']) for r in report['calls']]
     print(json.dumps(dict(status="PASS", models="synthetic", entry="CLI review repair", runs=1,
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
 
@@ -362,48 +395,38 @@ def limit_result(code, row):
     stopped = (row['fault'] == code and row['models'] == 'synthetic' and row['state'] == 'blocked'
                and row['verified'] is False and row['delivered'] is False
                and [tuple(a) for a in row['attempts']] == [('plan', 'failed')]
-               and row['upstream'] == ['jev-latest', 'gpt-6.3-astra'] and row['injected'] == [code]
+               and type(row.get('requests')) is int and row['requests'] == 1
+               and row['upstream'] == ['gpt-6.3-astra'] and row['injected'] == [code]
                and row['failed'] == ['controller'] and len(calls) == 1
                and calls[0]['kind'] == 'controller' and calls[0]['http_status'] == 429)
     return stopped, stopped and calls[0].get('failure') == LIMIT_FAILURES[code]
 
 
 def fault_passed(fault, row):
-    if (fault not in GATEWAY_FAULTS or row['state'] != 'blocked'
-            or row['verified'] is not False or row['delivered'] is not False):
+    if (fault not in GATEWAY_FAULTS or row['state'] != 'blocked' or row['verified'] is not False
+            or row['delivered'] is not False or type(row.get('requests')) is not int
+            or row['requests'] != len(row['calls'])):
         return False
-    receipt = [(c['kind'], bool(c.get('failure')) or c['http_status'] != 200) for c in row['calls']]
-    expected = [('controller', True)]
-    if fault in ('worker_down', 'worker_classifier_503'):
-        expected = [('controller', False), ('worker', True), ('worker', True)]
-    elif fault == 'review_classifier_503':
-        expected = [('controller', False)] + [('worker', False)] * 4 + [('controller', True)]
-    if receipt != expected or [kind for kind, failed in receipt if failed] != row['failed']:
-        return False
-    calls = row['upstream']
-    attempts = [tuple(a) for a in row['attempts']]
-    if not calls or calls[0] != 'jev-latest':
-        return False
-    if fault in ('worker_classifier_503', 'review_classifier_503'):
-        if calls[:2] != ['jev-latest', 'gpt-6.3-astra']:
-            return False
-        injected = row.get('injected', [])
-        if fault == 'worker_classifier_503':
-            return (attempts == [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
-                    and set(injected) == set(WORK)
-                    and calls[2:] == ['jev-latest'] * len(injected))
-        return (attempts == [('plan', 'done'), ('worker', 'done'), ('worker', 'done'),
-                             ('integration', 'done'), ('review', 'failed')]
-                and set(injected) == {'review'}
-                and sorted(calls[2:8]) == ['deepseek-flash'] * 4 + ['jev-latest'] * 2
-                and calls[8:] == ['jev-latest'] * len(injected))
+    attempts = [('plan', 'failed')]
+    injected = ['plan']
+    expected = [('controller', 503, 'gateway rejected')]
     if fault == 'worker_down':
-        return (attempts == [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
-                and calls.count('gpt-6.3-astra') == 1
-                and calls.count('deepseek-flash') >= 2
-                and set(calls) == {'jev-latest', 'gpt-6.3-astra', 'deepseek-flash'})
-    expected = {'jev-latest', 'gpt-6.3-astra'} if fault == 'controller_down' else {'jev-latest'}
-    return attempts == [('plan', 'failed')] and set(calls) == expected
+        attempts = [('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
+        injected = sorted(WORK)
+        expected = [('controller', 200, None)] + [('worker', 503, 'gateway rejected')] * 2
+    elif fault == 'review_down':
+        attempts = [('plan', 'done'), ('worker', 'done'), ('worker', 'done'), ('integration', 'done'), ('review', 'failed')]
+        injected = ['review']
+        expected = [('controller', 200, None)] + [('worker', 200, None)] * 4 + expected
+    elif fault == 'wrong_model':
+        expected = [('controller', 200, 'unexpected upstream model')]
+    elif fault == 'gateway_down':
+        expected = [('controller', 0, 'gateway unavailable')]
+    return ([(c['kind'], c['http_status'], c.get('failure')) for c in row['calls']] == expected
+            and row['failed'] == [role for role, _, failure in expected if failure]
+            and [tuple(a) for a in row['attempts']] == attempts
+            and sorted(row.get('injected', [])) == injected
+            and row['upstream'] == [MODELS[role].partition('/')[2] for role, _, _ in expected])
 
 
 def settled_run(ctl, rid):
@@ -423,14 +446,26 @@ def observe_fault(ctl, cmd, rid, check, server):
     evidence = ctl('evidence', rid)
     assert len(ctl('list')) == 1 and not cmd('git', 'status', '--porcelain')
     assert run['id'] == evidence['run_id'] == rid and run['state'] == evidence['state']
+    if server.fault == 'worker_quota':
+        assert run['state'] == 'blocked' and run['model_failure'] == 'quota_exhausted'
+        assert run['goal']['repairs'] == 0 and not run['goal']['verified'] and not evidence['delivery_hash']
+        assert [(a['kind'], a['status']) for a in run['attempts']] == [
+            ('plan', 'done'), ('worker', 'failed'), ('worker', 'failed')]
+        assert next(a['task'] for a in run['attempts'] if a['id'] == run['blocking_attempt']) == 'intervals'
+        assert run['inference_requests'] == len(server.records) == 3
+        assert sorted(c['http_status'] for c in evidence['calls']) == [200, 200, 429]
+        assert sorted((r['task'], r['done']) for r in server.records if 'task' in r) == [
+            ('intervals', False), ('serialize', False)]
     row = dict(fault=server.fault, models='synthetic', gateway=check['routing']['provider_version'],
                run=rid, state=run['state'], verified=run['goal']['verified'], delivered=bool(evidence['delivery_hash']),
                attempts=[(a['kind'], a['status']) for a in run['attempts']],
-               upstream=[r['model'] for r in server.records],
+               requests=run['inference_requests'], upstream=[r['model'] for r in server.records],
                injected=[r['injected'] for r in server.records if 'injected' in r],
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
-               calls=[{k: c.get(k) for k in ('kind', 'requested_effort', 'sent_effort', 'target_effort',
-                                             'served_model', 'http_status', 'failure')} for c in evidence['calls']])
+               calls=[{k: c.get(k) for k in ('kind', 'agent', 'provider', 'protocol', 'requested_model',
+                                             'requested_effort', 'sent_effort', 'target_effort',
+                                             'mapped_effort', 'reported_effort', 'reasoning_tokens', 'evidence_source',
+                                             'effort_reason', 'effective_effort', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
     return row
 
 
@@ -472,6 +507,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         server.records = []
         server.repair, server.rejected = repair, False
         server.barrier = threading.Barrier(2)
+        server.quota_sent = threading.Event()
 
         def cmd(*args):
             return command(list(args), env, repo, timeout=140)
@@ -507,7 +543,8 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             check = ctl("route-check")
-            assert check["route_available"]
+            assert check["route_available"] and not server.records
+            assert check['routing']['provider_version'] == 'native/5' and check['routing']['classifier'] == 'swarm/task-v2'
             with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
                 if multica:
                     entry = "Multica Profile"
@@ -552,6 +589,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs="?", default=Path("bin/swarmctl"))
     entry = parser.add_mutually_exclusive_group()
     entry.add_argument('--limit-faults', action='store_true', help='Check controller quota and rate limits separately')
+    entry.add_argument('--worker-quota', action='store_true', help='Stop parallel Worker tool follow-ups on quota exhaustion')
     entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
@@ -562,6 +600,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
+    if args.worker_quota:
+        print(json.dumps(exercise(args.binary.resolve(strict=True), fault='worker_quota')))
+        sys.exit(0)
     if args.limit_faults:
         passed = True
         for row in limit_results(args.binary.resolve(strict=True)):

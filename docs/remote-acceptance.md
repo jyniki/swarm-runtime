@@ -1,53 +1,56 @@
-# Runtime 4：远端同版验收记录
+# 远端同版验收
 
-## 双机固定动作复验（`7a5487f`）
+先核对两端源码与程序，再用隔离的 Git Demo 验证交付、断线和接管。以下命令只跑固定动作。真实上游的混合执行、长任务和常驻服务必须另验，见[放行范围](release-6.md)。
 
-两台主机从同一 Git 提交独立构建。核对[程序和归档摘要](release-evidence.md)后，以临时仓库进行 SSH Git 候选交付。单独的 Git 测试和带双端策略核对的复测均通过。首次带策略检查时分类器和两个模型组超时，未派工；随后两端各三次预检一致，但超时原因尚未确定。
+## 准备两端
 
-复测中两个 Worker 完成一次集成，原检出保持干净，临时引用已删除。独立丢回执场景恢复原尝试，未重复派工；错误来源和未知基线均被拒绝。策略核对没有调用真实模型，也没有验证客户端断开期间的真实推理。
-
-## 历史公开合并提交复现
-
-[PR #4](https://github.com/jyniki/swarm-runtime/pull/4) 合并提交 `40a41d52a0a840574efa23fa22c41d1e21c6e53d` 已在 macOS arm64 和 Linux amd64 分别原生构建。Linux 节点直接从 Git 获取源码。使用干净检出、Go 1.27.5 和已核对的模块缓存，在仓库根目录执行：
+1. 从 Git 分别检出同一完整提交。在 macOS arm64 和 Linux amd64 各运行一次[原生构建及验包](release.md)，各用一个全新输出目录。比较 `local-check.json` 的 `head`、`inputs_sha256` 和 `sha256`，核对 `preflight_only` 为 `false` 且 `unpacked_smoke_host` 是各自平台。不要直接比较两个 `SHA256SUMS`：其中的宿主记录不同。
+2. 在 Linux 节点使用该机生成的程序。验收入口为 `~/.local/opt/swarm/<提交前七位>/swarmctl`，必须属于当前非 root 用户、权限 `0700`、不是软链。先核对摘要，不覆盖已有安装，不改变默认命令。SSH 别名需已验证，临时服务测试还需要可用的 `systemd --user`。
+3. 在同一干净提交的 Runtime 根目录运行下面的命令。将 `RELEASE_DIR` 设为已核对的 macOS 构建目录，`CHECKSUMS_SHA256` 设为独立核实的本次 macOS `SHA256SUMS` 摘要，`PEER` 设为已批准的 SSH 别名。保留每一步的输出；失败或回执未知时先核销，不自动重发。
 
 ```sh
-trial=$(mktemp -d)
-GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off go mod verify
-GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off CGO_ENABLED=0 \
-  go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$trial/swarmctl" ./cmd/swarmctl
-python3 -B integrations/smoke.py "$trial/swarmctl"
-python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$trial/swarmctl"
+set -eu
+: "${RELEASE_DIR:?}" "${CHECKSUMS_SHA256:?}" "${PEER:?}"
+python3 -B integrations/release_verify.py "$RELEASE_DIR" \
+  --host darwin-arm64 --checksums-sha256 "$CHECKSUMS_SHA256"
+HEAD_SHA=$(git rev-parse HEAD)
+PEER_SHA=$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha256"]["swarmctl-linux-amd64"])' "$RELEASE_DIR/local-check.json")
+set -- --host "$PEER" --release "$(printf '%.7s' "$HEAD_SHA")" --peer-sha256 "$PEER_SHA"
+python3 -B integrations/dual_node.py --bin "$RELEASE_DIR/swarmctl-darwin-arm64" --git "$@"
+python3 -B integrations/remote_continuity.py "$@"
+python3 -B integrations/remote_continuity.py --managed "$@"
 ```
 
-`-buildvcs=false` 对齐无 `.git` 的发布源码包，`-s -w` 对齐发布链接选项。漏掉链接选项会改变程序摘要。两端均通过 CLI、MCP、HTTP/SSE、三种来源绑定、重启、去重和隔离 Git 集成检查。
+可选：继续在同一 shell、同一 Runtime 根目录运行。`STUDIO_DIR` 指向独立 Studio 源码，`STUDIO_REPORT` 是两份源码目录以外尚不存在的输出目录。此项只验 Swift 桥接，不操作应用窗口。
 
-| 原生平台 | `40a41d5` 构建 SHA-256，与 `87a670b` 对应程序一致 |
+```sh
+python3 -B "$STUDIO_DIR/Packaging/ssh_recovery.py" --execute \
+  --host "$PEER" --runtime-source "$PWD" --runtime-commit "$HEAD_SHA" \
+  --peer-sha256 "$PEER_SHA" --output "$STUDIO_REPORT"
+```
+
+## 历史固定动作结果：Runtime `dc355b3` 与 Studio Build 96（不作为当前候选放行依据）
+
+[构建与程序摘要](release-evidence.md)只适用于列明的提交。四项固定动作现场复验均未调用模型，使用不同的临时目录，测试后已清理。
+
+| 检查 | 结果 |
 |---|---|
-| darwin-arm64 | `8b4ecec81d5689a2938d3d09ea4eb34e156d61f88d7b3e177278aad65b028639` |
-| linux-amd64 | `632c729635a87acf765e0ce109cb981f038ef03ae4743ebbc5d78550b09211f8` |
+| `dual_node.py` | 正常组两个 Worker、一次集成。单独丢回执后按原尝试恢复，无重复派工。两组都移除了临时候选引用，原检出干净；错误来源和基线被拒。 |
+| `remote_continuity.py` | 客户端断开约 8 秒，重连前已生成 `awaiting_review` 回执，游标 8；重连后尝试和补丁不变。 |
+| 加 `--managed` | 临时服务自动重启一次，受控移交再交回，代次 1 → 1 → 2 → 3。拒绝在运行时移交和旧代次启动，保留审批并抑制重复批准。此组在重连后才通过审批并交付。 |
+| `ssh_recovery.py` | 换端口续期、重启、移交、撤销、只读及恢复共用一个 Run、两个合成 Worker 和一次集成。 |
 
-## 真实模型基线
+## 前版样本：真实客户端与回环模型
 
-`87a670b` 在两个节点完成 10 个混合 Run 和 6 个断线 Run（120 秒和 300 秒各三次），共 97 次生成请求。重启专项另计：在审批前重启，恢复后只新增一次评审；集成发生在重连后，不计入断线完成数。详见[同批证据](release-evidence.md)。复现程序摘要不增加样本数，也不能替代新候选的远端验收。
+以下样本仅说明试验设计，未验证新协议和本版 ModelKit。
 
-## 复现
+CLI 和 Studio Swift 各自提交一项混合任务。每项均由本机和 Linux 各执行一个 Worker，远端经 Git 提供候选，本机核对引用和父提交后集成一次。两个补丁在独立检出中重放通过。远端流内明确报告额度耗尽但丢失最终回执时，协调器收到停止信号后没有新增续调；第一次重启仍为未知，按原尝试核销后确认耗尽，第二次重启没有重派。若两个信号均未送达，协调器获知前仍可能有请求发出。
 
-在 Runtime 源码树中先构建同批次成品，再在有权限的隔离节点运行：
+两次独立离线试验均由 Linux 承担总控。退出测试客户端，关闭隧道与控制连接，保持 Mac 开机。远端规划和并行执行后，注入评审拒绝，复用已验证的独立任务，只重做序列化，再集成和复验。交付后重启临时服务并移交备用总控。表内交付和接管耗时从远端放行时刻计算，客户端断开时长用本机单调钟单独测量。
 
-```sh
-python3 -B integrations/stability_gate.py \
-  --execute --host rt_dev --node-version v26.15.0 \
-  --candidate /absolute/path/to/runtime-87a670b \
-  --series hybrid --output /absolute/path/to/report/hybrid
+|事件流|客户端断开|交付已复核|备用总控已接管|
+|---|---:|---:|---:|
+|CR 分行|70.00 秒|53.86 秒|55.37 秒|
+|混合换行、分段写入|80.02 秒|52.95 秒|54.58 秒|
 
-python3 -B integrations/stability_gate.py \
-  --execute --host rt_dev --node-version v26.15.0 \
-  --candidate /absolute/path/to/runtime-87a670b \
-  --series offline --output /absolute/path/to/report/offline
-```
-
-`hybrid` 固定 10 个独立真实模型样本；`offline` 固定 3 个 120 秒和 3 个 300 秒断线窗口。两个批次都要求候选 SHA 与构建摘要一致，任何额度耗尽、SHA 不符、未知回执或契约漂移都应立即停止该批次。
-
-## 仍未包含
-
-本记录不替代正式 Orca Bot 宿主、Studio 前台辅助功能、Developer ID/公证、关机续跑、远端常驻接管或维护者合并审阅。这些是独立放行门槛，不应从本批结果推断已完成。
+两次均在重连前交付并接管，换端口重连、重新打开客户端后，原 Run、10 条尝试、事件游标 19 与交付摘要不变。两组均未代替用户验收。这些是独立故障注入结果，不是上面固定动作命令的预期输出，也不能证明真实供应商或物理断电恢复。

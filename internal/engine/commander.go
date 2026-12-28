@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/jyniki/swarm-runtime/internal/controller"
 	"github.com/jyniki/swarm-runtime/internal/plan"
@@ -37,7 +38,10 @@ func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, er
 		return ret, e
 	}
 	rules, _ := g(ctx, r.Path, "show", r.Request.Base+":AGENTS.md")
-	snapshot := map[string]any{"run": r, "tree": trim(files, 30000), "guidance": trim(rules, 10000), "remaining_worker_requests": c.MaxRequests - countRequests(r.ID)}
+	snapshot := map[string]any{"run": commanderSnapshot(r), "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
+	if c.MaxRequests > 0 {
+		snapshot["remaining_worker_requests"] = max(0, c.MaxRequests-countRequests(r.ID))
+	}
 	if a.Kind == "plan" {
 		snapshot["max_tasks"] = c.MaxTasks
 	}
@@ -101,18 +105,69 @@ Return only JSON, no markdown. Format {"accepted":true,"reason":"brief decision 
 	return ret, nil
 }
 
+func commanderSnapshot(r *Run) *Run {
+	view := *r
+	view.Path, view.Origin, view.Delivery = "", "", ""
+	var previousPlan string
+	if r.Goal != nil {
+		goal := *r.Goal
+		if n := len(goal.History); n > 0 && r.Phase == "plan" {
+			last := goal.History[n-1]
+			if last.Run == r.ID && last.GoalRevision == goal.Revision && last.Revision+1 == r.Revision && one(last.Cause, "review_rejected", "check_failed") {
+				previousPlan = last.PlanHash
+			}
+		}
+		goal.History, goal.RepairLog, goal.Decisions = nil, nil, []GoalDecision{}
+		for _, decision := range r.Goal.Decisions {
+			if decision.Revision == r.Revision {
+				goal.Decisions = append(goal.Decisions, decision)
+			}
+		}
+		view.Goal = &goal
+	}
+	view.Attempts = []*Attempt{}
+	sources := map[string]bool{}
+	for _, a := range slices.Backward(r.Attempts) {
+		if a == nil || a.Status == "superseded" {
+			continue
+		}
+		x := *a
+		x.Tests, x.Outputs, x.Checks = nil, nil, nil
+		x.Result = Result{Hash: a.Result.Hash, Passed: a.Result.Passed, JcodeWriteCalls: a.Result.JcodeWriteCalls}
+		switch {
+		case a.Revision == r.Revision:
+			x.Result.Text, x.Result.Files = a.Result.Text, a.Result.Files
+			if a.Kind == "integration" {
+				x.Outputs, x.Checks = a.Outputs, a.Checks
+			}
+		case sources[a.ID]:
+		case previousPlan != "" && a.Revision+1 == r.Revision && a.Kind == "plan" && a.Status == "done" && a.Result.Passed && digest(jsonBytes(a.Result.Plan)) == previousPlan:
+			x.Result.Plan = a.Result.Plan
+			previousPlan = ""
+		default:
+			continue
+		}
+		if a.ReusedFrom != "" {
+			sources[a.ReusedFrom] = true
+		}
+		view.Attempts = append(view.Attempts, &x)
+	}
+	slices.Reverse(view.Attempts)
+	return &view
+}
+
 func controllerOperation(kind string, maxTasks int) string {
 	var op string
 	switch kind {
 	case "plan":
 		op = fmt.Sprintf(`Return a topologically valid plan for this goal. If accepted, return 1 to %d Worker tasks in total, including read-only tasks. Runtime handles integration, configured checks and final review separately. If the goal cannot be safely met within the limit, set accepted=false, explain why and return no tasks.
-Use independent tasks when safe. Only Jcode actions, node auto. Include relevant requirements from the goal and context in each task, never raw attachments or secrets. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Do not modify files yourself.`, maxTasks)
+Use independent tasks when safe. Only Jcode actions, node auto. Include relevant requirements from the goal and context in each task, never raw attachments or secrets. For each writer give relative paths of files or narrow directory roots. Empty write means read only. Do not schedule tests as writes. Use depends for shared paths. Only when comparing alternative implementations, give those leaf tasks the same candidate group ID in the optional "candidate" field, identical ordered depends arrays and identical acceptance criteria. No task may depend on a candidate. Do not modify files yourself.`, maxTasks)
 	case "review":
 		op = "Review the actual integrated patch, verification evidence, constraints and goal. For write-only Jcode attempts, result.jcode_write_calls counts completed write tool calls; missing means unknown. Use these counts rather than worker prose or model request counts to check write-once requirements. Reused outputs reference the original attempt. Accept only if all acceptance criteria were met. Return an empty tasks array."
 	case "handoff":
 		op = "Check if the new commander can resume using the following handoff and preserve the goal, limits and permissions. Do not change the plan. Set accepted true only if it can."
 	case "selection":
-		op = "Choose exactly one successful implementation per candidate group. Return selections as a JSON object mapping group to task id. Set accepted true only when all choices are valid. No other action."
+		op = "Compare the candidate patches and evidence against each group's shared acceptance criteria and the goal. Choose exactly one successful implementation per candidate group. Explain each choice in reason. Return selections as a JSON object mapping group to task id. Set accepted true only when all choices are valid. No other action."
 	default:
 		return ""
 	}

@@ -1,6 +1,6 @@
-# swarm/4 · 对话、回执与审阅
+# swarm/6 · 对话、回执与审阅
 
-仅支持新建空实例、同格式重启。协议、配置 `format`、安装与证据标头均为 `swarm/4`，SQLite `user_version=4` 且表结构精确匹配。部署脚本和所有节点也必须同版。旧数据留在原目录，不执行迁移。不要让新版服务、客户端或节点接管旧的实例。回滚时停用候选，用原程序及其原目录恢复原实例。
+仅支持新建空实例、同格式重启。协议、配置 `format` 和证据 `schema` 均为 `swarm/6`，安装头为 `swarm/6:native/5:4.0.0-alpha.7`，SQLite `user_version=6` 且表结构精确匹配。部署脚本和所有节点也必须同版。旧数据留在原目录，不执行迁移。不要让新版服务、客户端或节点接管旧的实例。回滚时停用候选，用原程序及其原目录恢复原实例。
 
 ## 操作与记录
 
@@ -18,7 +18,9 @@ Studio 必须使用私有 `studio.json` 和当前实例握手，具备 `turns` �
 
 ## 侧问
 
-在首次授权时显式执行 `swarmctl studio grant sample --control --questions`。已有授权不自动扩权。没有 `ask` 动作、合成实例、只读授权、失效项目、绑定无效、未知结果或请求额度不足均不执行。固定 Codex 总控路由，发起前复查双组与原策略指纹，单次无工具 Responses 请求，禁止续轮和回退。只传问题及有限目标状态、任务与已验证检查投影；不会创建 Run、Attempt、执行指令或审批。每个 Goal 最多 3 问、同时 1 问，每问不超过 60 秒及剩余期限。预留分类和生成两个请求，另给执行主线保留两个请求；不因中断或取消退还预留。这是请求上限；达到 Codex 或 Runtime 可观测请求额度就停止。实际出口和服务模型按可得回执核验，未知不推断。当前契约没有金额预算字段。
+在首次授权时显式执行 `swarmctl studio grant sample --control --questions`。已有授权不自动扩权。没有 `ask` 动作、合成实例、只读授权、失效项目、绑定无效、未知结果或请求额度不足均不执行。固定 Codex 总控路由，发起前复查两个 Agent 绑定与原策略指纹，单次无工具 Responses 请求，禁止续轮和回退。只传问题及有限目标状态、任务与已验证检查投影；不会创建 Run、Attempt、执行指令或审批。每个 Goal 不设追问总次数上限，同时只允许 1 问，每问不超过 60 秒及剩余期限。每问登记一次请求，设置请求上限时另给执行主线保留一次；不因中断或取消退还。当前 Run 已因明确的服务商额度耗尽而阻塞，或上一问结果未知时，不再发起新追问。实际出口和服务模型按可得回执核验，未知不推断。当前契约没有金额预算字段。
+
+总控或 Worker 收到明确的额度耗尽信号时，同一 Run 立即停止接收新追问，无需等待执行器退出。快照不再提供 `ask`，新请求返回 409；仍在等待登记许可的请求回滚，不写入对话、不占用次数。已登记的请求允许收尾，重放同键同内容只读取原回执。核销其他 Worker 的未知结果不会解除本次额度阻塞。普通限流或原因不明的 429 不作为额度耗尽证据，不影响其他 Run。
 
 - `POST /v1/runs/{id}/questions`：`Idempotency-Key` 必须是 UUID，正文例如 `{"text":"哪个检查覆盖倒序？","epoch":1,"revision":1,"goal_revision":1}`，最多 4096 字节问题文本。问答只对原授权且仍有问答权限的 Studio 可见。
 - `GET /v1/questions/{uuid}` 查原问题；`POST /v1/questions/{uuid}/cancel` 用独立新 UUID，正文 `{}`。取消只作用于该问题，不保证上游免计费。`running`、`answered`、`failed`、`cancelled`、`unknown` 分开；重启时未完成者转 `unknown`，停止后续侧问。断线仅查原 ID。回答 `parent_id` 绑定问题；出处只允许 `state`、`task:…`、`check:…`。回答不是验收证据。仅明确确认的修改走 `message`。
@@ -30,4 +32,10 @@ Studio 必须使用私有 `studio.json` 和当前实例握手，具备 `turns` �
 
 ## 复验
 
-`make acceptance` 覆盖当前格式、CLI、合成 1/2/1、隔离上游、原回执、300 条并发分页、问答取消与撤权等。可在 macOS 传入受信的 Studio 工作树绝对路径运行 `SWARM_TEST_STUDIO=/path/to/swarm-studio go test -race -count=1 -v -run '^TestOriginalReceiptAfterRestart$' .`。此测试只手动推进引擎重规划转换，关闭再打开 SQLite 和引擎，Swift 测试进程通过真实回环 API 核对 A/B，不调用模型。服务进程重启和切换所有者由 `integrations/test_contract.py` 及 Studio `Packaging/integration.py` 分别验证。模拟、实连与真实推理的证据不得混用。
+`make acceptance` 覆盖当前格式、CLI、合成 1/2/1、隔离上游、原回执、300 条并发分页、问答取消与撤权等。要在 macOS 上连同 Studio 一起验证，请从 Runtime 仓库根目录执行，将示例路径替换为受信的 Studio 工作树绝对路径：
+
+```sh
+SWARM_TEST_STUDIO="/path/to/swarm-studio" go test -race -count=1 -v -run '^TestOriginalReceiptAfterRestart$' ./internal/engine
+```
+
+确认日志包含 `Studio reconnected over loopback and verified original receipt`。不设置 `SWARM_TEST_STUDIO` 时只测试 Runtime。测试手动推进一次重规划，重新打开 SQLite 和引擎。Swift 通过回环 API 确认操作 A 的原回执仍指向 v2，而操作 B 已使当前目标进入 v3。此测试不调用模型。服务进程重启和切换所有者由 `integrations/test_contract.py` 及 Studio `Packaging/integration.py` 分别验证。

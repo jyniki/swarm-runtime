@@ -39,6 +39,8 @@ jobs:
           go mod download
           go mod verify
           git diff --exit-code -- go.mod go.sum
+      - name: Check active product identifiers
+        run: python3 -B integrations/test_product_hygiene.py
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
       - name: Fuzz write paths and controller decisions

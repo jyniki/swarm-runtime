@@ -63,10 +63,17 @@ func (en *Engine) recoverQuestions() error {
 	return en.store.db.InterruptQuestions(jsonBytes(questionResult{Error: "interrupted"}))
 }
 
-// A side question consumes at most one turn (classification + generation).
+// A side question consumes at most one turn (local assessment and one generation).
 // Keep at least one further turn for execution and stop when the request quota is exhausted.
 func questionLimit(c Config, r *Run) int {
-	return min(c.MaxRequests, r.Goal.Budget.MaxRequests-r.Goal.PriorRequests) - 2
+	limit := goalRequestLimit(r.Goal, c.MaxRequests)
+	if limit == 0 {
+		return 0
+	}
+	if limit <= 1 {
+		return -1
+	}
+	return limit - 1
 }
 func questionsAllowed(c Config, r *Run) bool {
 	if c.StudioDemo || c.DemoSessions || r == nil || r.Goal == nil || r.Request.Source != "studio" || r.Request.Commander != "codex" || !safeID.MatchString(r.ID) {
@@ -75,14 +82,23 @@ func questionsAllowed(c Config, r *Run) bool {
 	if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || r.CancelRequested || r.hasUnknown() || one(r.State, "cancelled", "cancelling") || !r.checksMatch(c) {
 		return false
 	}
-	return c.Timeout > 0 && time.Now().Unix() < r.Deadline && max(r.Requests, countRequests(r.ID)) <= questionLimit(c, r)-2
+	return c.Timeout > 0 && !r.expired() && r.blockingAttempt().modelFailure() != "quota_exhausted" && max(r.Requests, countRequests(r.ID)) < requestCeiling(questionLimit(c, r))
 }
 
-func (en *Engine) questionAvailable(r *Run) bool {
-	if !questionsAllowed(en.c, r) {
-		return false
+func (en *Engine) questionAvailable(snap runSnapshot) bool {
+	en.mu.Lock()
+	defer en.mu.Unlock()
+	_, ok := en.questionAdmissionLocked(snap)
+	return ok
+}
+
+func (en *Engine) questionAdmissionLocked(snap runSnapshot) (*workerQuota, bool) {
+	r := snap.Run
+	if en.stop || !questionsAllowed(en.c, r) || en.unrecorded[r.ID] {
+		return nil, false
 	}
-	return en.store.db.QuestionAvailable(r.Goal.ID, r.ID)
+	quota := en.liveQuotaLocked(r.ID)
+	return quota, !quota.stopped() && en.store.db.QuestionAvailable(r.Goal.ID, r.ID, snap.EventCursor)
 }
 
 func (en *Engine) questionGrant(ctx context.Context, principal *Grant, id string) *Grant {
@@ -103,7 +119,7 @@ func (en *Engine) questionByID(id, owner string) (questionReceipt, string, error
 	if err != nil {
 		return out, "", err
 	}
-	out = questionReceipt{ID: id, RunID: row.RunID, Epoch: row.Epoch, Revision: row.Revision, GoalRevision: row.GoalRevision, Status: row.Status, Reserved: 2}
+	out = questionReceipt{ID: id, RunID: row.RunID, Epoch: row.Epoch, Revision: row.Revision, GoalRevision: row.GoalRevision, Status: row.Status, Reserved: 1}
 	err = decode(row.Payload, &out.questionResult)
 	return out, row.Fingerprint, err
 }
@@ -179,8 +195,13 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return out, err
 	}
-	r, err := en.store.get(id)
-	if err != nil || en.stop || !g.Control || !g.Questions || !g.matches(r) || !en.questionAvailable(r) || r.Revision != in.Revision || r.Epoch != in.Epoch || r.Goal.Revision != in.GoalRevision {
+	snap, err := en.store.snapshot(id)
+	r := snap.Run
+	if err != nil || !g.Control || !g.Questions || !g.matches(r) {
+		return out, errQuestionConflict
+	}
+	quota, allowed := en.questionAdmissionLocked(snap)
+	if !allowed || r.Revision != in.Revision || r.Epoch != in.Epoch || r.Goal.Revision != in.GoalRevision {
 		return out, errQuestionConflict
 	}
 	// A cancelled transport may still be unwinding. Do not overlap it with
@@ -214,17 +235,17 @@ func (en *Engine) askQuestion(ctx context.Context, g *Grant, id, key string, in 
 	// uncertain commit: a crash may waste a reservation, never repeat an ask.
 	lock, release := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer release()
-	if err = reserve(lock, id, questionLimit(en.c, r), 2); err != nil {
+	if err = reserveWithQuota(lock, id, questionLimit(en.c, r), 1, quota); err != nil {
 		return out, err
 	}
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
-	out = questionReceipt{ID: key, RunID: id, Epoch: r.Epoch, Revision: r.Revision, GoalRevision: r.Goal.Revision, Status: "running", Reserved: 2}
+	out = questionReceipt{ID: key, RunID: id, Epoch: r.Epoch, Revision: r.Revision, GoalRevision: r.Goal.Revision, Status: "running", Reserved: 1}
 	if en.questions.active == nil {
 		en.questions.active = map[string]questionJob{}
 	}
-	deadline := minTime(time.Now().Add(time.Duration(min(en.c.Timeout, 60))*time.Second), time.Unix(r.Deadline, 0))
+	deadline := r.deadlineWithin(time.Duration(min(en.c.Timeout, 60)) * time.Second)
 	job, cancel := context.WithDeadline(context.Background(), deadline)
 	en.questions.active[key] = questionJob{goal: r.Goal.ID, cancel: cancel}
 	en.wg.Add(1)

@@ -1,0 +1,61 @@
+package modelkit
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
+)
+
+type Profile struct {
+	Provider string
+	ID       string
+	levels   [4]string
+}
+
+var profiles = map[string][4]string{
+	"deepseek":   {"low", "high", "high", "max"},
+	"openai":     {"low", "medium", "high", "xhigh"},
+	"compatible": {"low", "medium", "high", "xhigh"},
+}
+
+func Resolve(model string) (Profile, error) {
+	if !adapter.ValidModel(model) {
+		return Profile{}, errors.New("invalid model binding")
+	}
+	provider, id, _ := strings.Cut(model, "/")
+	levels, ok := profiles[provider]
+	if !ok {
+		levels = profiles["compatible"]
+	}
+	return Profile{Provider: provider, ID: id, levels: levels}, nil
+}
+
+func Levels(model string) []string {
+	profile, err := Resolve(model)
+	if err != nil {
+		return []string{}
+	}
+	return slices.Compact(profile.levels[:])
+}
+
+func (p Profile) Effort(target string) (string, error) {
+	i := slices.Index([]string{"low", "medium", "high", "max"}, target)
+	if i < 0 || p.levels[i] == "" {
+		return "", errors.New("unsupported reasoning target")
+	}
+	return p.levels[i], nil
+}
+
+func OfficialSource(name string) bool {
+	return name == "OPENAI_API_KEY" || name == "DEEPSEEK_API_KEY"
+}
+
+func MatchesOfficialSource(name, endpoint, model string) bool {
+	if !OfficialSource(name) || !adapter.ValidModel(model) {
+		return false
+	}
+	service := strings.ToLower(strings.TrimSuffix(name, "_API_KEY"))
+	return strings.TrimSuffix(endpoint, "/") == "https://api."+service+".com/v1" && strings.HasPrefix(model, service+"/")
+}
