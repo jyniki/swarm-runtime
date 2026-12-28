@@ -7,13 +7,15 @@ import sys
 import time
 import uuid
 
+from fixture import settled_block
+
 
 def observe_delivery(ctl, rid, *, allow_blocked=False):
     deadline = time.monotonic() + 225
     while time.monotonic() < deadline:
         row = ctl("inspect", rid)
         if allow_blocked and row['id'] == rid and row['state'] == 'blocked' and row.get('model_failure'):
-            return row
+            return settled_block(ctl, row, deadline)
         if row["id"] != rid or row["state"] in ("blocked", "cancelled", "paused", "waiting"):
             raise RuntimeError("Orca delivery not available")
         if row["state"] == "ready":

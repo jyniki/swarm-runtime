@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
 
@@ -113,12 +114,15 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		if a == nil || a.Status != "failed" {
 			return nil, bad
 		}
+		if quota := r.currentQuotaFailure(); quota != nil && quota != a {
+			return nil, bad
+		}
 		if r.Goal != nil {
-			if r.Goal.Repairs >= r.Goal.Budget.MaxRepairs || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
+			if !lifecycle.Allows(r.Goal.Budget.MaxRepairs, r.Goal.Repairs, 1) || a.FailureClass != "reconciled_inactive" || a.Epoch != r.Epoch {
 				return nil, bad
 			}
 			r.Goal.Repairs++
-			r.recordRepair(a, "reconciled_inactive", r.gapKey(a), "explicit_retry")
+			r.recordRepair(a, "reconciled_inactive", r.gapKey(a), "explicit_retry", 0)
 		}
 		a.Status = "superseded"
 		r.State = "queued"
@@ -130,6 +134,9 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		found := false
 		for _, a := range r.Attempts {
 			if a.ID == cmd.Task && a.Status == "unknown" {
+				if !r.CancelRequested && r.needsWorkerReceipt(a) {
+					return nil, recovery.ErrUnknown
+				}
 				a.Status = "failed"
 				if r.Goal != nil {
 					a.Error = "confirmed inactive"
@@ -156,6 +163,12 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		}
 	default:
 		return nil, bad
+	}
+	if one(cmd.Op, "reconcile", "recover") && !r.CancelRequested && !r.hasUnknown() {
+		if quota := r.currentQuotaFailure(); quota != nil {
+			r.State = "blocked"
+			r.Reason = quota.Task + ": " + quota.Error
+		}
 	}
 	if cmd.Op != "bind" {
 		cmd.Source = ""
@@ -258,7 +271,18 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		if err := decode(raw, &job); err != nil || job.ID != target.ID || job.Run != r.ID || job.Project != r.Request.Project || job.Base != r.Request.Base || job.Origin != r.Origin || job.Task.ID != target.Task {
 			return errors.New("saved dispatch does not match this attempt")
 		}
+		var grants workerGrants
+		modelJob := one(r.task(target.Task).Action, "", "jcode")
+		if modelJob {
+			grants, err = loadWorkerGrants(attemptDir(r, target), raw)
+			if err != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy {
+				return recovery.ErrUnknown
+			}
+		}
 		outcome, err := sshCall(ctx, n, "node-receipt", raw)
+		if modelJob && !grants.matches(outcome, err != nil, true) {
+			return recovery.ErrUnknown
+		}
 		if err == nil {
 			err = receiveCandidate(ctx, n, r, target, &outcome)
 		}

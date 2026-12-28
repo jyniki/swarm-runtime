@@ -28,14 +28,20 @@ const usage = `Swarm Runtime
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
   swarmctl evidence RUN_ID
   swarmctl maintenance [preview|leases|doctor] [--run ID]
-  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --classifier-url URL] [--confirm FINGERPRINT]
-  swarmctl studio restore|status INSTANCE BINDING | studio stop INSTANCE BINDING BOOT_ID
+  swarmctl studio list-models controller|worker BASE_URL
+  swarmctl studio test-model controller|worker BASE_URL PROVIDER/MODEL CLIENT_UUID --confirm
+  swarmctl studio setup --project PATH --name NAME [--control --check go-test|npm-test] [--providers FILE | --controller-url URL --worker-url URL --controller-model ID --worker-model ID] [--confirm FINGERPRINT]
+  swarmctl studio restore|status|providers INSTANCE BINDING | studio stop|catalog INSTANCE BINDING BOOT_ID
+  swarmctl studio test-controller|test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
   swarmctl init [--project /absolute/path [--name NAME]]
   swarmctl project add NAME /absolute/path | project list | project discover | project current | project resolve NAME
-  swarmctl doctor | route-check | nodes | serve | health | version
+  swarmctl doctor | route-check [--controller-key-env NAME] [--worker-key-env NAME]
+  swarmctl serve [--controller-key-env NAME] [--worker-key-env NAME] [OWNER GENERATION]
+  NAME: OPENAI_API_KEY or DEEPSEEK_API_KEY for matching official services only
+  swarmctl nodes | health | version
+  swarmctl agent-status
   swarmctl coordinator status | coordinator transfer OWNER GENERATION NEW_OWNER
-  swarmctl serve [OWNER GENERATION]
-  swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]
+  swarmctl nodes [--controller-key-env NAME] [--worker-key-env NAME] check NODE PROJECT [--base SHA] [--models] [--write]
   swarmctl run --project NAME [--mode auto|local|remote|hybrid] [--autonomy L0..L4] [--scope paths] [--protected paths] [--goal-id ID] [--max-repairs N] [--checks name,...] [--key KEY] GOAL
   swarmctl submit FILE.json [--key KEY]  (or submit -)
   swarmctl list [source reference] | inspect ID | wait ID [seconds] | events ID [after] | artifacts ID
@@ -163,14 +169,14 @@ func serveBound(ctx context.Context, c Config, owner coordinatorOwner, ln net.Li
 	return e
 }
 func printJSON(x any) { b, _ := json.MarshalIndent(x, "", "  "); fmt.Println(string(b)) }
-func diagnosticCLI(ctx context.Context, op string) error {
+func diagnosticCLI(ctx context.Context, op string, sources providerSources) error {
 	data := map[string]any{"version": Version, "protocol": Protocol, "check": op, "ok": false}
 	fail := func(code, message string) error {
 		data["code"], data["error"] = code, message
 		printJSON(data)
 		return errors.New(message)
 	}
-	c, err := config()
+	c, err := configWithSources(sources)
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) && pathErr.Path == filepath.Join(home(), "config.json") {
@@ -182,7 +188,7 @@ func diagnosticCLI(ctx context.Context, op string) error {
 		return fail(protocol.CodeContractMismatch, "configuration or state rejected; check the current format, instance and adapter bindings")
 	}
 	data["home"], data["adapters"] = home(), c.bindings()
-	data["controller_group"], data["worker_group"] = c.ControllerGroup, c.WorkerGroup
+
 	required := map[string]bool{"git": true, "codex": true, "jcode": true, "layerfs": c.Workspace == "layerfs", "ssh": len(c.Nodes) > 0}
 	checks := []map[string]any{}
 	allBinaries := []string{"git", "layerfs", "codex", "claude", "jcode", "ssh", "orca", "t3", "multica"}
@@ -254,6 +260,12 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 	op := args[0]
 	args = args[1:]
+	if op == "agent-status" {
+		if len(args) != 0 {
+			return errors.New("agent-status takes no arguments")
+		}
+		return json.NewEncoder(os.Stdout).Encode(agentStatus(ctx))
+	}
 	if one(op, "version", "--version") {
 		fmt.Println(Version)
 		return nil
@@ -270,10 +282,24 @@ func RunCLI(ctx context.Context, args []string) error {
 	if op == "acp" {
 		return acp(ctx, args)
 	}
+	if op == "studio" && len(args) > 0 && args[0] == "test-model" {
+		receipt, err := draftInference(ctx, args[1:])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
+	if op == "studio" && len(args) > 0 && args[0] == "list-models" {
+		receipt, err := discoverModels(ctx, args[1:])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
 	if op == "studio" && len(args) > 0 && args[0] == "setup" {
 		return studioSetup(ctx, args[1:])
 	}
-	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status") {
+	if op == "studio" && len(args) > 0 && one(args[0], "restore", "stop", "status", "providers", "catalog", "test-controller", "test-worker") {
 		return studioServiceCLI(ctx, args)
 	}
 	if one(op, "studio", "multica", "orca") {
@@ -289,11 +315,25 @@ func RunCLI(ctx context.Context, args []string) error {
 		return mcp(ctx)
 	}
 
-	if one(op, "doctor", "route-check") {
-		return diagnosticCLI(ctx, op)
+	var sources providerSources
+	if one(op, "doctor", "route-check", "serve", "nodes", "node-probe", "node-worker") {
+		var err error
+		sources, args, err = parseProviderSources(args)
+		if err != nil {
+			return err
+		}
+		if one(op, "node-probe", "node-worker") && len(args) != 0 {
+			return errors.New("unexpected node arguments")
+		}
+		if one(op, "doctor", "route-check") {
+			if len(args) != 0 {
+				return errors.New("unexpected provider diagnostic arguments")
+			}
+			return diagnosticCLI(ctx, op, sources)
+		}
 	}
-	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-receipt") {
-		c, e := config()
+	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-worker", "node-receipt") {
+		c, e := configWithSources(sources)
 		if e != nil {
 			return e
 		}
@@ -301,12 +341,19 @@ func RunCLI(ctx context.Context, args []string) error {
 		case "coordinator":
 			return coordinatorCLI(ctx, c, args)
 		case "serve":
+			if sources != (providerSources{}) {
+				if _, err := checkRoutes(ctx, c); err != nil {
+					return err
+				}
+			}
 			claim, err := claimOwner(c, args)
 			if err != nil {
 				return err
 			}
 			defer claim.release()
 			return serve(ctx, c, claim.owner)
+		case "node-worker":
+			return serveWorkerChannel(ctx, c, os.Stdin, os.Stdout)
 		case "nodes":
 			return nodesCLI(ctx, c, args)
 		case "project":

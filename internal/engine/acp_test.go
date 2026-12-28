@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
+	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 // Wire-level test using actual ACP JSON-RPC and an authenticated runtime, all
@@ -111,11 +111,18 @@ func (c *acpTestClient) end() {
 func acpTextPrompt(sid, msg string) object {
 	return object{"sessionId": sid, "prompt": []object{{"type": "text", "text": msg}}}
 }
+func testAdminHealth(token string) object {
+	c := defaults()
+	return object{"instance": auth.Instance(token), "protocol": Protocol, "version": Version, "capabilities": adminCaps,
+		"routing_policy": c.Providers.Policy(), "adapters": c.bindings(), "workers": 0, "running": true,
+		"coordinator": coordinatorBoot{Owner: "local", Generation: 1, BootID: strings.Repeat("a", 24)}}
+}
+
 func acpServer(t *testing.T, handler http.Handler) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/health" {
-			reply(w, 200, object{"instance": auth.Instance("test-local-token"), "protocol": Protocol, "capabilities": adminCaps, "routing_policy": adapter.CurrentPolicy(), "adapters": defaults().bindings()})
+			reply(w, 200, testAdminHealth("test-local-token"))
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -150,7 +157,7 @@ func TestACPRejectsUnboundTranscriptsBeforeReplay(t *testing.T) {
 	path := (&acpService{acpOptions: opts}).path(sid)
 	raw, err := os.ReadFile(path)
 	must(t, err)
-	for _, change := range []object{{"format": nil}, {"format": "swarm/3"}, {"instance": uid()}, {"scope": "foreign"}, {"obsolete": true}, {"cursor": nil}, {"cursor": -1}, {"pending": object{"op": "new"}}} {
+	for _, change := range []object{{"format": nil}, {"format": "swarm/4"}, {"instance": uid()}, {"scope": "foreign"}, {"obsolete": true}, {"cursor": nil}, {"cursor": -1}, {"pending": object{"op": "new"}}} {
 		var record object
 		must(t, json.Unmarshal(raw, &record))
 		record["history"] = []object{acpText("user", "private fixture")}
@@ -180,7 +187,7 @@ func TestACPRejectsUnboundTranscriptsBeforeReplay(t *testing.T) {
 		if q.URL.Path != "/v1/health" {
 			t.Error("unexpected business access")
 		}
-		reply(w, 200, object{"protocol": "swarm/3"})
+		reply(w, 200, object{"protocol": "swarm/4"})
 	}))
 	defer mismatch.Close()
 	addressBefore := address()
@@ -349,6 +356,74 @@ func TestACPExpiredApprovalCannotAuthorizeNextGoal(t *testing.T) {
 	c.end()
 }
 
+func (c *acpTestClient) expectUnconfirmed() {
+	c.t.Helper()
+	resp := c.read()
+	failure, _ := resp["error"].(object)
+	message, _ := failure["message"].(string)
+	if !strings.Contains(message, "/recover") || !strings.Contains(strings.ToLower(message), "do not resubmit") || strings.Contains(message, "127.0.0.1") || strings.Contains(message, "acp-") {
+		c.t.Fatal("missing or unsafe receipt guidance", resp)
+	}
+}
+
+func TestACPRejectedMutationDoesNotRequireRecovery(t *testing.T) {
+	for _, code := range []string{protocol.CodeConflict, protocol.CodeAuthorizationDenied, protocol.CodeBadRequest, protocol.CodeBudgetExhausted} {
+		t.Run(code, func(t *testing.T) {
+			_, root := fixture(t)
+			var calls atomic.Int32
+			acpServer(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+				calls.Add(1)
+				if q.Method != http.MethodPost || q.URL.Path != "/v1/runs" {
+					t.Error("unexpected request")
+				}
+				problem(w, code)
+			}))
+			c := acpFixture(t, acpOptions{project: "sample", root: root, environment: "demo", wait: time.Second})
+			defer c.end()
+			r, _ := c.ask("session/new", object{"cwd": root})
+			sid := r["sessionId"].(string)
+			c.send("session/prompt", acpTextPrompt(sid, "first"))
+			c.permit(true)
+			if msg := string(jsonBytes(c.read()["error"])); !strings.Contains(msg, publicErrors[code]) || strings.Contains(msg, "/recover") {
+				t.Fatal(msg)
+			}
+			id := c.send("session/prompt", acpTextPrompt(sid, "second"))
+			c.permit(false)
+			if res, _ := c.until(id); res["stopReason"] != "cancelled" || calls.Load() != 1 {
+				t.Fatal(res)
+			}
+		})
+	}
+}
+
+func TestACPFailedHealthCheckDoesNotBlockNextPrompt(t *testing.T) {
+	_, root := fixture(t)
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method != http.MethodGet || q.URL.Path != "/v1/health" {
+			writes.Add(1)
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+	t.Setenv("SWARM_ADDR", strings.TrimPrefix(srv.URL, "http://"))
+	must(t, atomicFile(tokenFile(), []byte("test-local-token")))
+	c := acpFixture(t, acpOptions{project: "sample", root: root, environment: "demo", wait: time.Second})
+	defer c.end()
+	r, _ := c.ask("session/new", object{"cwd": root})
+	sid := r["sessionId"].(string)
+	c.send("session/prompt", acpTextPrompt(sid, "first"))
+	c.permit(true)
+	if msg := string(jsonBytes(c.read()["error"])); !strings.Contains(msg, "not sent") || strings.Contains(msg, "/recover") || strings.Contains(msg, "127.0.0.1") {
+		t.Fatal(msg)
+	}
+	id := c.send("session/prompt", acpTextPrompt(sid, "second"))
+	c.permit(false)
+	if res, _ := c.until(id); res["stopReason"] != "cancelled" || writes.Load() != 0 {
+		t.Fatal(res)
+	}
+}
+
 func TestACPRecoverCommittedCommandAfterLostResponse(t *testing.T) {
 	cfg, req := goalDemo(t)
 	en, err := engine(cfg)
@@ -394,9 +469,7 @@ func TestACPRecoverCommittedCommandAfterLostResponse(t *testing.T) {
 	}
 	c = resume()
 	c.send("session/prompt", acpTextPrompt(sid, "/pause"))
-	if c.read()["error"] == nil {
-		t.Fatal("lost response not reported")
-	}
+	c.expectUnconfirmed()
 	c.end()
 	resume().end()
 	final, err := s.read(sid)
@@ -413,7 +486,7 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 	opts := acpOptions{project: "sample", environment: "demo", root: root, wait: time.Second}
 	var calls atomic.Int32
 	var first string
-	var reads atomic.Int32
+	var reads, snapshots atomic.Int32
 	goalID := uid()
 	var req Request
 	runID := uid()
@@ -427,8 +500,7 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 				if e := json.NewDecoder(q.Body).Decode(&req); e != nil {
 					t.Error(e)
 				}
-				http.Error(w, "reply lost", 503)
-				return
+				panic(http.ErrAbortHandler)
 			}
 			t.Error("retried mutation")
 		}
@@ -453,6 +525,10 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 			reply(w, 200, []object{})
 			return
 		}
+		if snapshots.Add(1) == 3 {
+			http.Error(w, "read unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		reply(w, 200, object{"id": runID, "request": req, "path": root, "state": "ready", "summary": "fixture only", "epoch": 1, "revision": 1, "event_cursor": 0, "goal": object{"id": goalID, "revision": 1}})
 	}))
 	c := acpFixture(t, opts)
@@ -474,20 +550,23 @@ func TestACPTrustedRecoveryContract(t *testing.T) {
 		if text == "demo" {
 			c.permit(true)
 		}
-		if c.read()["error"] == nil {
-			t.Fatal("missing pending guard")
-		}
+		c.expectUnconfirmed()
 	}
 	c.end()
 	c = acpFixture(t, opts)
-	c.ask("session/load", object{"sessionId": sid, "cwd": root})
+	_, replay := c.ask("session/load", object{"sessionId": sid, "cwd": root})
+	if strings.Count(replay, "/recover") != 1 {
+		t.Fatal("missing or duplicate recovery hint", replay)
+	}
 	for range 3 {
 		c.send("session/prompt", acpTextPrompt(sid, "/recover"))
-		if c.read()["error"] == nil {
-			t.Fatal("missing or mismatched receipt accepted")
-		}
+		c.expectUnconfirmed()
 	}
-	_, done := c.ask("session/prompt", acpTextPrompt(sid, "/recover"))
+	_, confirmed := c.ask("session/prompt", acpTextPrompt(sid, "/recover"))
+	if !strings.Contains(confirmed, runID) || !strings.Contains(confirmed, "/status") || strings.Contains(confirmed, "/recover") {
+		t.Fatal(confirmed)
+	}
+	_, done := c.ask("session/prompt", acpTextPrompt(sid, "/status"))
 	if !strings.Contains(done, runID) || !strings.Contains(done, "fixture only") || calls.Load() != 1 || reads.Load() != 4 {
 		t.Fatal(done)
 	}

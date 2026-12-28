@@ -10,16 +10,15 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
 var ErrContract = errors.New("runtime contract or instance mismatch")
+var ErrPreflight = errors.New("runtime health check failed before dispatch")
 
 type HTTPError struct {
 	StatusCode int
@@ -60,15 +59,12 @@ func (c *Client) Call(ctx context.Context, route string, payload any, key string
 	}
 	health, err := c.request(ctx, "health", nil, "")
 	if err != nil {
+		if payload != nil {
+			return nil, fmt.Errorf("%w: %w", ErrPreflight, err)
+		}
 		return nil, err
 	}
-	var h struct {
-		Protocol, Instance string
-		Capabilities       []string
-		Adapters           adapter.Bindings
-		Policy             adapter.RoutingPolicy `json:"routing_policy"`
-	}
-	if json.Unmarshal(health, &h) != nil || h.Protocol != protocol.Version || h.Instance != c.instance || !slices.Contains(h.Capabilities, "admin") || h.Adapters.Validate() != nil || h.Policy != adapter.CurrentPolicy() {
+	if !validAdminHealth(health, c.instance) {
 		return nil, ErrContract
 	}
 	if route == "health" {

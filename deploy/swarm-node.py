@@ -17,10 +17,10 @@ raw = sys.stdin.buffer.read(4194305)
 if len(raw)>4194304 or len(sys.argv)!=2 or sys.argv[1] not in ('node-probe','node-exec','node-receipt'):
     raise SystemExit('invalid command')
 job = json.loads(raw)
-if job.get('protocol')!='swarm/4': raise SystemExit('node protocol mismatch')
+if job.get('protocol')!='swarm/6': raise SystemExit('node protocol mismatch')
 config_bytes = (base/'node.json').read_bytes()
 cfg = json.loads(config_bytes)
-if cfg.get('format')!='swarm/4': raise SystemExit('node configuration mismatch')
+if cfg.get('format')!='swarm/6': raise SystemExit('node configuration mismatch')
 bindings = dict(commander_adapter='codex', worker_adapter='jcode', provider_profile='native')
 if any(cfg.get(k) != v for k, v in bindings.items()): raise SystemExit('node adapter contract mismatch')
 if any(job.get(k) != v for k, v in bindings.items()): raise SystemExit('job adapter contract mismatch')
@@ -52,14 +52,14 @@ def project(name, origin, sha):
 
 # Temporary Python test peers cannot execute model jobs or publish candidates.
 # Reject identity and policy mismatches before making a job directory.
-version = '4.0.0-alpha.1'
+version = '4.0.0-alpha.7'
 instance = hashlib.sha256(str(base.resolve()).encode()+config_bytes).hexdigest()[:24]
 if job.get('version') != version:
     raise SystemExit('incompatible node version')
 if sys.argv[1]=='node-probe':
     if not re.fullmatch('[a-f0-9]{24}',job.get('nonce','')):
         raise SystemExit('invalid probe')
-    report = dict(protocol='swarm/4',version=version,instance=instance,
+    report = dict(protocol='swarm/6',version=version,instance=instance,
                   challenge=hashlib.sha256(raw).hexdigest(),engine='python-readonly',
                   os=platform.system().lower(),arch=platform.machine(),candidate_push=False, **bindings)
     try:
@@ -84,11 +84,11 @@ output = record/'receipt.json'
 fp = hashlib.sha256(raw).hexdigest()
 if output.is_file():
     prior=json.loads(output.read_bytes())
-    if prior.get('protocol')!='swarm/4' or prior['ID']!=job_id or prior['Fingerprint'] != fp: raise SystemExit('attempt id reused')
+    if prior.get('protocol')!='swarm/6' or prior['ID']!=job_id or prior['Fingerprint'] != fp: raise SystemExit('attempt id reused')
     print(json.dumps(prior));sys.exit(0)
 if sys.argv[1]=='node-receipt':raise SystemExit('no receipt')
 record.mkdir(parents=True,exist_ok=False)
-resp={'protocol':'swarm/4','ID':job_id, 'Fingerprint':fp, 'Result':{}, 'Error':''}
+resp={'protocol':'swarm/6','ID':job_id, 'Fingerprint':fp, 'Result':{}, 'Error':''}
 def execute():
     sha=job['Base']
     repo=project(job['Project'],job['Origin'],sha)

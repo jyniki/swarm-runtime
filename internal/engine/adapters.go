@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/workers"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
@@ -15,18 +14,22 @@ type adapterRegistry struct {
 	worker    func(workerSession) adapter.Worker
 	provider  adapter.Provider
 	endpoints adapter.Endpoints
+	sources   providerSources
 }
 
 type workerSession struct {
-	runID, poolTools string
-	relay            *Relay
-	trace            *SharedTrace
-	diagnostic       *workers.JcodeDiagnostic
+	runID, poolTools, model string
+	relay                   *Relay
+	trace                   *SharedTrace
+	diagnostic              *workers.JcodeDiagnostic
 }
 
 type codexCommanderAdapter struct{}
 type jcodeWorkerAdapter struct{ workerSession }
-type nativeProviderAdapter struct{ endpoints adapter.Endpoints }
+type nativeProviderAdapter struct {
+	endpoints adapter.Endpoints
+	sources   providerSources
+}
 
 func (codexCommanderAdapter) Name() string { return adapter.Codex }
 func (jcodeWorkerAdapter) Name() string    { return adapter.Jcode }
@@ -36,17 +39,19 @@ func buildAdapterRegistry(c Config) (*adapterRegistry, error) {
 	if err := c.bindings().Validate(); err != nil {
 		return nil, err
 	}
-	if c.ControllerGroup != routing.ControllerGroup || c.WorkerGroup != routing.WorkerGroup {
-		return nil, adapter.ErrUnsupportedBindings
-	}
-	return &adapterRegistry{commander: codexCommanderAdapter{}, worker: func(s workerSession) adapter.Worker { return jcodeWorkerAdapter{s} }, provider: nativeProviderAdapter{c.Providers}, endpoints: c.Providers}, nil
+	return &adapterRegistry{
+		commander: codexCommanderAdapter{},
+		worker:    func(s workerSession) adapter.Worker { return jcodeWorkerAdapter{s} },
+		provider:  nativeProviderAdapter{endpoints: c.Providers, sources: c.keySources},
+		endpoints: c.Providers, sources: c.keySources,
+	}, nil
 }
 
 func (c Config) registry() (*adapterRegistry, error) {
 	if c.adapters == nil {
 		return buildAdapterRegistry(c)
 	}
-	if c.bindings().Validate() != nil || c.adapters.endpoints != c.Providers || c.ControllerGroup != routing.ControllerGroup || c.WorkerGroup != routing.WorkerGroup {
+	if c.bindings().Validate() != nil || c.adapters.endpoints != c.Providers || c.adapters.sources != c.keySources {
 		return nil, adapter.ErrUnsupportedBindings
 	}
 	return c.adapters, nil

@@ -80,7 +80,7 @@ def exercise(exe, expected, demo_instance, save, duration=DAY, period=PERIOD):
                 else:
                     raise TimeoutError("coordinator unavailable")
                 health = cli("health")
-                assert health["instance"] == config["instance"] and health["protocol"] == "swarm/4"
+                assert health["instance"] == config["instance"] and health["protocol"] == "swarm/6"
                 assert health["coordinator"]["generation"] == 1
                 yield health["coordinator"]["boot_id"]
                 assert proc.poll() is None
@@ -138,7 +138,7 @@ def exercise(exe, expected, demo_instance, save, duration=DAY, period=PERIOD):
             check()
             assert cli("events", rid) == events + tail
             evidence = cli("evidence", rid)
-            assert evidence["schema"] == "swarm/4" and evidence["run_id"] == rid
+            assert evidence["schema"] == "swarm/6" and evidence["run_id"] == rid
             assert evidence["delivery_hash"] == done["goal"]["delivery_hash"]
             assert evidence["configured_checks_passed"] and evidence["calls"] == []
             assert not run("git", "status", "--porcelain").stdout

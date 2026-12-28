@@ -23,41 +23,83 @@ SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_official_source_is_selected_only_on_the_peer(self):
+        flags = ['--controller-key-env', 'DEEPSEEK_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
+        args = ['--host', 'demo', '--release', 'abc1234', '--node-version', 'v26.15.0', '--peer-sha256', 'a'*64]
+        with patch.dict(os.environ, DEEPSEEK_API_KEY='LOCAL_SENTINEL'), redirect_stdout(io.StringIO()), \
+                patch.object(live.subprocess, 'check_output', return_value='{}') as ssh:
+            live.main(args + flags)
+            program = ssh.call_args.kwargs['input']
+            self.assertNotIn('LOCAL_SENTINEL', program)
+            self.assertNotIn('DEEPSEEK_API_KEY', ssh.call_args.kwargs['env'])
+            with self.assertRaisesRegex(RuntimeError, 'source'):
+                live.main(args + flags, candidate=dict(head='abc1234'+'0'*33, linux='a'*64, key_sources={}))
+            self.assertEqual(ssh.call_count, 1)
+        params = ast.literal_eval(program.splitlines()[0].split('=', 1)[1])
+        self.assertEqual(params[-3], dict(controller='DEEPSEEK_API_KEY', worker='DEEPSEEK_API_KEY'))
+        unit = {}
+        exec(params[-2], unit)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root/'.config/swarm/providers.json'
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps(dict(controller='https://api.deepseek.com/v1', worker='https://api.deepseek.com/v1',
+                                             controller_model='deepseek/code', worker_model='deepseek/work')))
+            with patch.dict(os.environ, DEEPSEEK_API_KEY='PEER_SENTINEL', SWARM_CONTROLLER_KEY='other'):
+                self.assertEqual(unit['demo_providers'](root, key_sources=params[-3])[1], {'DEEPSEEK_API_KEY':'PEER_SENTINEL'})
+                config.write_text(config.read_text().replace('api.deepseek.com','demo.invalid'))
+                with self.assertRaises(ValueError):
+                    unit['demo_providers'](root, key_sources=params[-3])
+
     def test_provider_keys_stay_on_their_host(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             path = home/'.config/swarm/providers.json'
             path.parent.mkdir(parents=True)
-            providers = dict.fromkeys(('worker', 'controller', 'classifier'), 'https://example.invalid/v1')
+            providers = dict.fromkeys(('worker', 'controller'), 'https://example.invalid/v1')
             keys = {f'SWARM_{role.upper()}_KEY': 'PRIVATE_SENTINEL' for role in providers}
+            incomplete = providers.copy()
+            providers.update(worker_model='acme/org/worker', controller_model='labs/planner')
             path.write_text(json.dumps(providers))
+            path.chmod(0o600)
             with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
                 with self.assertRaises(ValueError):
                     fixture.demo_providers(home)
-                os.environ.update(keys)
+                os.environ.update(keys, SWARM_CLASSIFIER_KEY='PRIVATE_SENTINEL')
                 endpoints, local = fixture.demo_providers(home)
                 self.assertEqual(providers, endpoints)
                 self.assertEqual(keys, local)
                 for env in (fixture.git_env(live=True), fixture.without_provider_keys()):
                     self.assertFalse(set(keys) & set(env))
+                    self.assertNotIn('SWARM_CLASSIFIER_KEY', env)
                 self.assertNotIn('PRIVATE_SENTINEL', path.read_text())
-                path.write_text(json.dumps(dict(providers, keys={})))
-                with self.assertRaises(ValueError):
+                path.chmod(0o620)
+                with self.assertRaisesRegex(ValueError, 'host-owned'):
                     fixture.demo_providers(home)
+                path.chmod(0o600)
+                for bad in [json.dumps(dict(providers, keys={})), json.dumps(incomplete),
+                            json.dumps(dict(providers, classifier='https://old.invalid/v1', classifier_model='demo/rank')),
+                            json.dumps(providers)[:-1] + ',"worker_model":"acme/replaced"}',
+                            json.dumps(dict(providers, worker_model='gRoUp/local')),
+                            json.dumps(dict(providers, worker_model='UNKNOWN/local'))]:
+                    path.write_text(bad)
+                    with self.assertRaises(ValueError):
+                        fixture.demo_providers(home)
 
     def test_restart_does_not_count_as_uninterrupted_delivery(self):
         first = dict(run='r', instance='i', ready_ns=SECOND)
         row = dict(run='r', runtime=dict(instance='i', coordinator=dict(boot_id='second')),
                    state='ready', clock_stable=True, elapsed_ns=80*SECOND,
                    plan_end_ns=4*SECOND, first_worker_ns=5*SECOND, second_worker_ns=6*SECOND,
-                   last_end_ns=78*SECOND, verified=True, parallel=True, requests_after=12,
-                   evidence=dict(calls=[{}]*6), restart=dict(prior_boot='first', requests_before=10,
+                   last_end_ns=78*SECOND, verified=True, parallel=True, requests_after=6,
+                   evidence=dict(calls=[{}]*6), restart=dict(prior_boot='first', requests_before=5,
                    calls_before=5), duplicate_suppressed=True, original_clean=True,
                    checks_replayed=True, cleanup=True)
         with patch.object(live, 'routes_verified', return_value=True):
             self.assertFalse(live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1))
             self.assertTrue(live.assess_restart(row))
-            self.assertFalse(live.assess_restart(dict(row, requests_after=14)))
+            self.assertFalse(live.assess_restart(dict(row, requests_after=12)))
+            self.assertFalse(live.assess_restart(dict(row, restart=dict(row["restart"], requests_before=4))))
             self.assertFalse(live.assess_restart(dict(row, restart=None)))
             row['second_worker_ns'] = 57*SECOND
             live.assess_offline(row, first, 2*SECOND, 54*SECOND, 54, 1)
@@ -118,17 +160,42 @@ class OfflineTests(unittest.TestCase):
                 live.verify_restart(ready, after)
 
     def test_incomplete_stream_is_not_offline_delivery(self):
-        policy = dict(policy_fingerprint="p", controller=dict(group="gc", expected_model="o/c"),
-                      worker=dict(group="gw", expected_model="d/w"))
+        policy = dict(policy_fingerprint="p", provider_version="native/5", classifier="swarm/task-v2",
+                      controller=dict(agent="codex", provider="o", protocol="responses", expected_model="o/nested/c"),
+                      worker=dict(agent="jcode", provider="deepseek", protocol="chat/completions", expected_model="deepseek/w"))
         kinds = ["plan", "worker", "worker", "integration", "review"]
         calls = []
         for i in (1, 2, 3, 5):
             role = "worker" if kinds[i-1] == "worker" else "controller"
             model = policy[role]["expected_model"]
-            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p",
-                              requested_model=policy[role]["group"], sent_model=model, served_model=model[-1]))
-        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k) for k in kinds],
-                      evidence=dict(schema="swarm/4", run_id="r", calls=calls))
+            calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p", node="local",
+                              turn=1, request_index=1, effort_reason="bounded", target_effort="low", sent_effort="low",
+                              mapped_effort="low", reported_effort="unknown", reasoning_tokens=None, evidence_source="mapped",
+                              effective_effort="unknown", agent=policy[role]["agent"], provider=policy[role]["provider"],
+                              protocol=policy[role]["protocol"], requested_model=model, sent_model=model, served_model=model.split("/", 1)[1]))
+        report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k, node="local") for k in kinds],
+                      evidence=dict(schema="swarm/6", run_id="r", calls=calls))
+        self.assertTrue(live.routes_verified(report))
+        for update in (dict(classifier="remote/ranker"), dict(provider_version="native/4"), dict(classifier_configured=True)):
+            self.assertFalse(live.routes_verified(dict(report, runtime=dict(policy=dict(policy, **update)))))
+        for change in (dict(effective_effort="auto"), dict(effort_reason="arbitrary"), dict(classifier_status=429), dict(turn=2), dict(request_index=3),
+                       dict(turn=True), dict(request_index=True), dict(attempt_index=True),
+                       dict(effort_reason="acceptance"), dict(target_effort="medium"), dict(sent_effort="high")):
+            with self.subTest(change=change):
+                altered = deepcopy(report)
+                altered["evidence"]["calls"][0].update(change)
+                self.assertFalse(live.routes_verified(altered))
+        calls[1].update(target_effort="medium", sent_effort="high", mapped_effort="high", effort_reason="acceptance")
+        calls.insert(2, dict(calls[1], request_index=2, effective_effort="low", evidence_source="confirmed"))
+        self.assertTrue(live.routes_verified(report))
+        calls[2].update(target_effort="high", effort_reason="cross_file")
+        self.assertFalse(live.routes_verified(report))
+        calls[1].update(target_effort="high", effort_reason="dependencies")
+        self.assertFalse(live.routes_verified(report))
+        calls.pop(2)
+        calls[0]["served_model"] = "c"
+        self.assertFalse(live.routes_verified(report))
+        calls[0]["served_model"] = "o/nested/c"
         self.assertTrue(live.routes_verified(report))
         calls[0]["failure"] = "response_incomplete"
         self.assertFalse(live.routes_verified(report))
@@ -156,6 +223,29 @@ class OfflineTests(unittest.TestCase):
         del row['model_failure']
         with self.assertRaises(RuntimeError):
             orca.observe_delivery(inspect, 'one', allow_blocked=True)
+
+    def test_blocked_host_waits_for_the_same_attempts_to_settle(self):
+        running = dict(id='one', state='blocked', model_failure='quota_exhausted',
+                       attempts=[dict(id='a', status='failed'), dict(id='b', status='running')])
+        settled = deepcopy(running)
+        settled['attempts'][1]['status'] = 'failed'
+        changed = deepcopy(settled)
+        changed['attempts'][1]['id'] = 'replacement'
+        overwritten = deepcopy(settled)
+        overwritten['attempts'][0]['status'] = 'done'
+        extra = deepcopy(settled)
+        extra['attempts'].append(dict(id='c', status='failed'))
+        for last in (settled, changed, overwritten, extra):
+            rows = iter([running, last])
+            def inspect(*args):
+                self.assertEqual(args, ('inspect', 'one'))
+                return next(rows)
+            with patch.object(orca.time, 'sleep'):
+                if last is settled:
+                    self.assertEqual(orca.observe_delivery(inspect, 'one', allow_blocked=True), settled)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        orca.observe_delivery(inspect, 'one', allow_blocked=True)
 
     def test_generated_harness_watchdog(self):
         # Run the actual script sent to the transient service with a fake Runtime.
@@ -192,10 +282,10 @@ assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepa
         with self.assertRaises(ValueError):
             live.lifetimes(86400)
 
-        def prepare(*args):
+        def prepare(*args, key_sources):
             def health(cmd):
                 self.assertEqual(cmd, "health")
-                return dict(protocol="swarm/4", instance="demo", coordinator={"generation": 1})
+                return dict(protocol="swarm/6", instance="demo", coordinator={"generation": 1})
 
             return health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
 
@@ -224,7 +314,7 @@ assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepa
             ), patch.object(live.time, "sleep", side_effect=tick), self.assertRaises(TimeoutError):
                 # A transient change that has reversed by the time the client reconnects.
                 harness["clock_offset"] = lambda: SECOND if now == 20 else 0
-                harness["host_service"](root, exe, digest, prepare, watchdog)
+                harness["host_service"](root, exe, digest, prepare, watchdog, False, {})
             self.assertGreater(now, 300)
             self.assertLess(now, hard)
             self.assertFalse(root.exists())

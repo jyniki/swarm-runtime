@@ -23,11 +23,11 @@ from route_fixture import Loopback, Provider, command, env_for, replay, service
 class Fixture(Provider):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if body.get('model') == 'jev-latest' and self.path == '/v1/chat/completions':
-            self.reply(dict(model='jev-latest', choices=[dict(message=dict(role='assistant', content='2'))]))
+        if (self.path != '/v1/chat/completions' or body.get('model') != 'deepseek-flash'
+                or self.headers.get('Authorization') != 'Bearer ' + route_fixture.KEYS['SWARM_WORKER_KEY']):
+            self.server.errors.append('unexpected upstream request')
+            self.send_error(400)
             return
-        if self.path!='/v1/chat/completions' or body['model'] != 'deepseek-flash':
-            self.send_error(400);return
         texts=str(body['messages'])
         ids=set(re.findall(r'WORKER_(\d+)_ONLY',texts))
         if len(ids)!=1 or 'swarm-local-route:' in texts:
@@ -186,7 +186,7 @@ def load(exe,mode,workspace,size):
             if errors or monitor.is_alive() or not usage:
                 raise RuntimeError('incomplete resource sampling') from (errors[0] if errors else None)
             disk_peak = max(disk_bytes(root), base, max(sample[1] for sample in usage))
-            if upstream.errors or r['state']!='awaiting_review' or upstream.counts!={i:2 for i in range(size)}:
+            if upstream.records or upstream.errors or r['inference_requests'] != 2*size or r['state']!='awaiting_review' or upstream.counts!={i:2 for i in range(size)}:
                 raise RuntimeError((r['state'],upstream.errors,upstream.counts,failed_stages(r)))
             work=Path(r['delivery']);attempts=[a for a in r['attempts'] if a['kind']=='worker']
             if len(attempts)!=size or len({a['result']["session"] for a in attempts})!=size:raise RuntimeError('session collision')
@@ -265,7 +265,7 @@ def main():
     p.add_argument('--workspaces',nargs='+',choices=['git','layerfs'],default=['git'])
     p.add_argument('--sizes',type=int,nargs='+',choices=[2,4,8,16,32],default=[2,4]);p.add_argument('--rounds',type=int,choices=range(1,11),default=3)
     flags = p.add_mutually_exclusive_group()
-    flags.add_argument('--replay-only', action='store_true', help='Test both isolated native routes, including classifier outages')
+    flags.add_argument('--replay-only', action='store_true', help='Test both isolated native routes, including generation limits')
     flags.add_argument('--skip-replay', action='store_true', help='Only measure local Jcode capacity')
     p.add_argument('--stop-on-plateau', action='store_true', help='Stop a backend/mode when median throughput no longer increases')
     a=p.parse_args()
@@ -277,7 +277,7 @@ def main():
     if not a.skip_replay:
         report = replay(a.bin.resolve(strict=True))
         print(json.dumps(report), flush=True)
-        if not report['passed']:
+        if not route_fixture.replay_passed(report):
             raise SystemExit(1)
     if not a.replay_only:
         sweep(a)

@@ -26,6 +26,7 @@ type probeRequest struct {
 	ProviderProfile  string `json:"provider_profile"`
 	Write            bool   `json:"write"`
 	Action           string `json:"action,omitempty"`
+	WorkerChannel    string `json:"worker_channel,omitempty"`
 }
 type nodeReport struct {
 	Protocol         string `json:"protocol"`
@@ -33,6 +34,7 @@ type nodeReport struct {
 	Instance         string `json:"instance"`
 	Challenge        string `json:"challenge"`
 	Engine           string `json:"engine"`
+	WorkerChannel    string `json:"worker_channel,omitempty"`
 	OS               string `json:"os"`
 	Arch             string `json:"arch"`
 	Base             string `json:"base,omitempty"`
@@ -85,6 +87,10 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 		out.Write = true
 	}
 	if q.ModelPolicy != "" {
+		if q.WorkerChannel != workerChannelVersion {
+			return nodeReport{}, errors.New("missing worker channel")
+		}
+		out.WorkerChannel = workerChannelVersion
 		routes, err := checkRoutes(ctx, c)
 		if err != nil || routes.Fingerprint != q.ModelPolicy {
 			out.Error = "model policy mismatch"
@@ -98,13 +104,19 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 }
 
 func nodeTransport(ctx context.Context, n Node, operation string, raw []byte) ([]byte, error) {
-	return execute(ctx, "", baseEnv(), raw, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, operation)
+	return execute(ctx, "", baseEnv(), raw, append([]string{"ssh"}, nodeSSH(n, operation)...)...)
+}
+func nodeSSH(n Node, operation string) []string {
+	return []string{"-T", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", n.Host, n.Binary, operation}
 }
 func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash, policy, action string, write bool) (nodeReport, error) {
 	if !one(project, n.Projects...) || !hashRE.MatchString(base) || len(originHash) != 64 || !hashRE.MatchString(originHash) || write && !safeID.MatchString(n.Fetch[project]) {
 		return nodeReport{}, errors.New("missing authorization, baseline or project identity")
 	}
 	q := probeRequest{Protocol: Protocol, Version: Version, Nonce: uid(), Project: project, Base: base, Origin: originHash, ModelPolicy: policy, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Action: action, Write: write}
+	if policy != "" {
+		q.WorkerChannel = workerChannelVersion
+	}
 	raw := jsonBytes(q)
 	sub, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
@@ -119,13 +131,13 @@ func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash
 	if v.Error != "" {
 		return nodeReport{}, fmt.Errorf("node preflight denied: %s", trim(v.Error, 100))
 	}
-	if v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
+	if v.WorkerChannel != q.WorkerChannel || v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
 		return nodeReport{}, errors.New("node preflight mismatch")
 	}
 	return v, nil
 }
 func nodesCLI(ctx context.Context, c Config, args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 && c.keySources == (providerSources{}) {
 		printJSON(c.Nodes)
 		return nil
 	}
@@ -142,6 +154,9 @@ func nodesCLI(ctx context.Context, c Config, args []string) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New(usage)
+	}
+	if !*models && c.keySources != (providerSources{}) {
+		return errors.New("provider key selection requires nodes check --models")
 	}
 	peer, ok := c.Nodes[name]
 	if !ok || !one(project, peer.Projects...) {
@@ -197,6 +212,9 @@ func nodeStdio(ctx context.Context, c Config, op string, raw []byte) error {
 	var j dispatch
 	if decode(raw, &j) != nil || j.Protocol != Protocol || j.Instance != c.Instance || j.Version != Version {
 		return errors.New("node protocol, build or instance mismatch")
+	}
+	if op == "node-exec" && (j.ModelPolicy != "" || one(j.Task.Action, "", "jcode")) {
+		return errors.New("model job requires live worker channel")
 	}
 	v, err := node(ctx, c, raw, op == "node-receipt")
 	if err != nil {

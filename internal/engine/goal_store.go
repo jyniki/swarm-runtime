@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jyniki/swarm-runtime/internal/lifecycle"
 	"github.com/jyniki/swarm-runtime/internal/store"
 )
 
@@ -39,7 +40,7 @@ func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	if old.Goal == nil || old.Goal.ID != g.ID || old.working() || !one(old.State, "ready", "cancelled") {
 		return errors.New("goal already active")
 	}
-	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.ModelPolicy != r.ModelPolicy || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Goal.CheckManifest)) != digest(jsonBytes(g.CheckManifest)) || grantDigest(old.Request.Policy) != grantDigest(r.Request.Policy) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
+	if old.Path != r.Path || old.Origin != r.Origin || old.Request.Project != r.Request.Project || old.Request.Base != r.Request.Base || old.ModelPolicy != r.ModelPolicy || old.WorkerModel != r.WorkerModel || old.Request.Mode != r.Request.Mode || old.Request.Commander != r.Request.Commander || digest(jsonBytes(old.Goal.CheckManifest)) != digest(jsonBytes(g.CheckManifest)) || grantDigest(old.Request.Policy) != grantDigest(r.Request.Policy) || digest(jsonBytes(old.Request.Checks)) != digest(jsonBytes(r.Request.Checks)) {
 		return errors.New("goal grant, project, checks or baseline changed")
 	}
 	for _, a := range old.Attempts {
@@ -55,14 +56,18 @@ func reserveGoal(tx *store.Tx, r *Run, creating bool) error {
 	g.RepairLog = old.Goal.RepairLog
 	g.Revision = old.Goal.Revision + 1
 	g.AttemptsUsed = old.Goal.AttemptsUsed
-	g.PriorRequests = old.Goal.PriorRequests + max(old.Requests, countRequests(old.ID))
+	used := max(old.Requests, countRequests(old.ID))
+	if old.Goal.PriorRequests < 0 || used >= requestCeiling(g.Budget.MaxRequests)-old.Goal.PriorRequests {
+		return errGoalBudgetExhausted
+	}
+	g.PriorRequests = old.Goal.PriorRequests + used
 	g.Repairs, g.LastGap = old.Goal.Repairs, old.Goal.LastGap
 	r.Deadline = old.Deadline
-	if g.AttemptsUsed >= g.Budget.MaxAttempts || g.PriorRequests >= g.Budget.MaxRequests || r.Deadline <= time.Now().Unix() {
+	if !lifecycle.Allows(g.Budget.MaxAttempts, g.AttemptsUsed, 1) || r.expired() {
 		return errGoalBudgetExhausted
 	}
 	for i := range g.Decisions {
-		g.Decisions[i].Expires = minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour)).UTC().Format(time.RFC3339Nano)
+		g.Decisions[i].Expires = r.deadlineWithin(time.Hour).UTC().Format(time.RFC3339Nano)
 	}
 	return tx.ClaimGoal(g.ID, r.ID, current)
 }

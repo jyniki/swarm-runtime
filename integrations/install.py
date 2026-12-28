@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 
 ALIASES = ('swarm', 'swarmd', 'swarm-mcp')
@@ -131,6 +132,8 @@ def install(destination, build=None):
 
 
 if __name__ == '__main__':
+    if sys.version_info < (3, 11):
+        raise SystemExit('Swarm installer requires Python 3.11+. Run python3 --version to check your interpreter.')
     parser = argparse.ArgumentParser(description='Install or remove the four Swarm Runtime commands', allow_abbrev=False)
     parser.add_argument('action', choices=('install', 'uninstall', 'build'))
     parser.add_argument('--bin', required=True, action='append', metavar='DIRECTORY', help='Explicit installation directory')

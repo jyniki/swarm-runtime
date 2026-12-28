@@ -18,6 +18,7 @@ type GoalDecision = lifecycle.GoalDecision
 type GoalEvidence = lifecycle.GoalEvidence
 type GoalRevision = lifecycle.GoalRevision
 type GoalRepair = lifecycle.GoalRepair
+type TestProgress = lifecycle.TestProgress
 
 func initGoal(r *Run, c Config) error {
 	q := &r.Request
@@ -63,10 +64,10 @@ func initGoal(r *Run, c Config) error {
 	if b.MaxRequests == 0 {
 		b.MaxRequests = c.MaxRequests
 	}
-	if b.MaxRepairs == 0 {
-		b.MaxRepairs = min(c.MaxAttempts, 2)
-	}
-	if b.MaxAttempts < 1 || b.MaxAttempts > c.MaxAttempts || b.MaxSeconds < 1 || b.MaxSeconds > c.MaxSeconds || b.MaxRequests < 1 || b.MaxRequests > c.MaxRequests || b.MaxRepairs < 0 || b.MaxRepairs > c.MaxAttempts {
+	if b.MaxAttempts < 0 || c.MaxAttempts > 0 && b.MaxAttempts > c.MaxAttempts ||
+		!validRunSeconds(b.MaxSeconds) || c.MaxSeconds > 0 && b.MaxSeconds > c.MaxSeconds ||
+		b.MaxRequests < 0 || c.MaxRequests > 0 && b.MaxRequests > c.MaxRequests ||
+		b.MaxRepairs < 0 || c.MaxAttempts > 0 && b.MaxRepairs > c.MaxAttempts {
 		return errors.New("invalid or excessive goal budget")
 	}
 	if len(p.Criteria) == 0 {
@@ -89,7 +90,7 @@ func initGoal(r *Run, c Config) error {
 	} else if len(q.Checks) == 0 {
 		return errors.New("strict worktree goal requires registered checks")
 	}
-	r.Deadline = time.Now().Unix() + int64(b.MaxSeconds)
+	r.Deadline = runDeadline(b.MaxSeconds)
 	r.Goal = &GoalState{ID: p.GoalID, Revision: 1, Autonomy: p.Autonomy, Quality: p.Quality, Endpoint: endpoint, Budget: *b, Decisions: []GoalDecision{}, Evidence: []GoalEvidence{}}
 	if endpoint == "worktree" {
 		if err := r.pinChecks(c); err != nil {
@@ -144,7 +145,7 @@ func lowerPaths(paths []string) []string {
 }
 
 func (r *Run) gate(task, reason string) {
-	expires := minTime(time.Unix(r.Deadline, 0), time.Now().Add(time.Hour))
+	expires := r.deadlineWithin(time.Hour)
 	r.Goal.Decisions = append(r.Goal.Decisions, GoalDecision{ID: uid(), Task: task, Binding: r.decisionBinding(task), Reason: reason, Status: "pending", Revision: r.Revision, Expires: expires.UTC().Format(time.RFC3339Nano)})
 }
 

@@ -2,10 +2,12 @@
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from fixture import fixture_env, git_env
 from release_check import snapshot
@@ -25,6 +27,18 @@ def commit(repo, env):
 
 def check_archives(root):
     assert 'LICENSE' in DEMO
+    source = Path(__file__).resolve().parents[1]
+    demo = {name: source/name for name in DEMO}
+    archive(root/'demo.tar.gz', 'swarm-native-demo', demo)
+    unpack(root/'demo.tar.gz', root/'demo', 'swarm-native-demo', demo)
+    extracted = root/'demo/swarm-native-demo'
+    for guide in extracted.rglob('*.md'):
+        for target in re.findall(r'\]\(([^)]+)\)', guide.read_text(encoding='utf-8')):
+            link = urlsplit(target)
+            if link.scheme or link.netloc or not link.path:
+                continue
+            dest = (guide.parent/unquote(link.path)).resolve()
+            assert dest.is_relative_to(extracted) and dest.is_file(), f'{guide.name}: missing packaged link {target}'
     files = {'bin/swarmctl': root/'outer/seed'}
     archive(root/'first.tar.gz', 'swarm-runtime', files, ALIASES)
     os.utime(root/'outer/seed', (1, 1))

@@ -82,7 +82,7 @@ func TestRemotePromptSeparatesEvidence(t *testing.T) {
 	c.Providers = idleProviders(t)
 	routes, err := checkRoutes(ctx, c)
 	must(t, err)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Requests: 1, Instructions: []string{"instruction"}, Previous: []string{"result"}}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ModelPolicy: routes.Fingerprint, ID: uid(), Run: uid(), Project: "sample", Origin: origin(ctx, repo), Base: base, Task: Task{ID: "read", Goal: "test"}, Timeout: 10, Instructions: []string{"instruction"}, Previous: []string{"result"}}
 	_, err = node(ctx, c, jsonBytes(job), false)
 	must(t, err)
 	prompt, err := os.ReadFile(filepath.Join(probe, "prompt"))
@@ -98,9 +98,6 @@ func TestRelayDelayedEOF(t *testing.T) {
 	must(t, os.MkdirAll(runDir(r.ID), 0700))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if answerClassifier(t, w, q, "1") {
-			return
-		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"id\":\"resp\",\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"total_tokens\":42}}\n\ndata: [DONE]\n\n")
 		w.(http.Flusher).Flush()
@@ -116,7 +113,7 @@ func TestRelayDelayedEOF(t *testing.T) {
 	p, err := serveRelay(ctx, c, r, &Attempt{ID: uid()})
 	must(t, err)
 	defer p.close()
-	req, err := http.NewRequestWithContext(ctx, "POST", p.addr+"/chat/completions", strings.NewReader(`{"model":"`+c.WorkerGroup+`","reasoning_effort":"low"}`))
+	req, err := http.NewRequestWithContext(ctx, "POST", p.addr+"/chat/completions", strings.NewReader(`{"model":"`+c.Providers.WorkerModel+`","reasoning_effort":"low"}`))
 	must(t, err)
 	req.Header.Set("Authorization", "Bearer "+p.token)
 	res, err := http.DefaultClient.Do(req)

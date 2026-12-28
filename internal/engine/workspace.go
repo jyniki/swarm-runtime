@@ -204,28 +204,53 @@ func integrate(ctx context.Context, c Config, r *Run, a *Attempt) (ret Result, e
 		a.Checks = make(map[string]string)
 		a.Outputs = make(map[string]string)
 	}
+	verifyCandidate := func() error {
+		changed, e := g(ctx, dir, "rev-parse", "HEAD")
+		if e != nil || changed != r.Request.Base {
+			return errors.New("HEAD changed during verification")
+		}
+		after, final, e := diff(ctx, dir, dir, r.Request.Base, allow)
+		if e != nil || !slices.Equal(summary.Files, after.Files) || digest(b) != digest(final) {
+			return errors.New("checks mutated tracked output or produced unapproved files")
+		}
+		return nil
+	}
 	for _, key := range r.Request.Checks {
 		cmd := c.Checks[key]
 		if len(cmd) == 0 {
 			return ret, errors.New("missing approved check: " + key)
 		}
 		out, e := execute(ctx, dir, baseEnv(), nil, cmd...)
-		ret.Text += key + ": " + trim(string(out), 2048) + "\n"
 		if e != nil {
+			if problem := verifyCandidate(); problem != nil {
+				return ret, problem
+			}
+			detail := string(out)
+			if slices.Equal(cmd, goSuite) {
+				if progress, summary := goFailures(key, out); progress != nil {
+					detail = summary
+					if r.Goal != nil && len(ret.Hash) == 64 {
+						a.Tests = progress
+					}
+				} else {
+					detail = goBuildFailure(out)
+				}
+			}
+			ret.Text = key + ": " + trim(detail, 2048) + "\n" + ret.Text
 			return ret, fmt.Errorf("check %s failed: %w", key, e)
+		}
+		if slices.Equal(cmd, goSuite) {
+			ret.Text += key + ": passed\n"
+		} else {
+			ret.Text += key + ": " + trim(string(out), 2048) + "\n"
 		}
 		if r.Goal != nil {
 			a.Outputs[key] = digest(out)
 			a.Checks[key] = r.checkReceipt(a, ret.Hash, key)
 		}
 	}
-	changed, e := g(ctx, dir, "rev-parse", "HEAD")
-	if e != nil || changed != r.Request.Base {
-		return ret, errors.New("HEAD changed during verification")
-	}
-	after, final, e := diff(ctx, dir, dir, r.Request.Base, allow)
-	if e != nil || !slices.Equal(summary.Files, after.Files) || digest(b) != digest(final) {
-		return ret, errors.New("checks mutated tracked output or produced unapproved files")
+	if e = verifyCandidate(); e != nil {
+		return ret, e
 	}
 	ret.Passed = true
 	return ret, nil

@@ -1,6 +1,9 @@
 package lifecycle
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // GoalPolicy is the immutable grant for a goal. Autonomy never widens it.
 // Scope is an optional additional restriction inside the granted project.
@@ -86,16 +89,24 @@ type GoalRevision struct {
 	Evidence     []GoalEvidence `json:"evidence,omitempty"`
 }
 
+type TestProgress struct {
+	Suite  string `json:"suite"`
+	Total  int    `json:"total"`
+	Failed []int  `json:"failed"`
+}
+
 type GoalRepair struct {
-	Run          string `json:"run"`
-	GoalRevision int    `json:"goal_revision"`
-	Revision     int    `json:"revision"`
-	Task         string `json:"task"`
-	Attempt      string `json:"attempt"`
-	Kind         string `json:"kind"`
-	Key          string `json:"gap"`
-	Action       string `json:"action"`
-	Time         string `json:"time"`
+	Tests        *TestProgress `json:"tests,omitempty"`
+	PassedChecks int           `json:"passed_checks"`
+	Run          string        `json:"run"`
+	GoalRevision int           `json:"goal_revision"`
+	Revision     int           `json:"revision"`
+	Task         string        `json:"task"`
+	Attempt      string        `json:"attempt"`
+	Kind         string        `json:"kind"`
+	Key          string        `json:"gap"`
+	Action       string        `json:"action"`
+	Time         string        `json:"time"`
 }
 
 func (g *GoalState) Expire(at time.Time) bool {
@@ -132,13 +143,15 @@ func (g *GoalState) Reset(at time.Time) {
 	g.Evidence = []GoalEvidence{}
 }
 
-func (g *GoalState) RepairAction(key, kind string, minimumAttempts int) string {
-	for _, previous := range g.RepairLog {
-		if previous.GoalRevision == g.Revision && previous.Key == key {
-			return "stop_no_progress"
-		}
+func Allows(limit, used, needed int) bool {
+	if limit == 0 {
+		limit = math.MaxInt
 	}
-	if g.Repairs >= g.Budget.MaxRepairs || minimumAttempts < 1 || g.Budget.MaxAttempts-g.AttemptsUsed < minimumAttempts {
+	return used >= 0 && needed > 0 && limit >= used && limit-used >= needed
+}
+
+func (g *GoalState) RepairAction(kind string, minimumAttempts int) string {
+	if !Allows(g.Budget.MaxRepairs, g.Repairs, 1) || !Allows(g.Budget.MaxAttempts, g.AttemptsUsed, minimumAttempts) {
 		return "stop_budget"
 	}
 	if kind == "worker" {

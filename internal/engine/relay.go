@@ -6,16 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/jyniki/swarm-runtime/internal/routing"
+	"github.com/jyniki/swarm-runtime/internal/modelkit"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
@@ -47,25 +49,80 @@ func countRequests(id string) int {
 		return 0
 	}
 	n, e := strconv.Atoi(string(b))
-	if e != nil {
-		return 1 << 30
+	if e != nil || n < 0 {
+		return math.MaxInt
 	}
 	return n
 }
+func requestCeiling(limit int) int {
+	if limit == 0 {
+		return math.MaxInt
+	}
+	return limit
+}
+
+func goalRequestLimit(g *GoalState, configured int) int {
+	if g.PriorRequests < 0 {
+		return -1
+	}
+	if g.Budget.MaxRequests == 0 {
+		return configured
+	}
+	if g.Budget.MaxRequests <= g.PriorRequests {
+		return -1
+	}
+	return min(requestCeiling(configured), g.Budget.MaxRequests-g.PriorRequests)
+}
+
 func reserve(ctx context.Context, id string, max, count int) error {
+	return reserveWithQuota(ctx, id, max, count, nil)
+}
+
+type workerQuota struct {
+	exhausted atomic.Bool
+	peer      *workerChannel
+}
+
+func (q *workerQuota) stop() {
+	if q != nil && q.exhausted.CompareAndSwap(false, true) && q.peer != nil {
+		q.peer.stop()
+	}
+}
+
+func (q *workerQuota) stopped() bool { return q != nil && q.exhausted.Load() }
+
+var errRequestLimit = errors.New("model request budget exhausted")
+var errWorkerQuota = errors.New("worker quota exhausted")
+
+func reserveWithQuota(ctx context.Context, id string, max, count int, quota *workerQuota) error {
 	unlock, e := lockFile(ctx, filepath.Join(runDir(id), "requests.lock"))
 	if e != nil {
 		return e
 	}
 	defer unlock()
+	if quota.stopped() {
+		return errWorkerQuota
+	}
 	n := countRequests(id)
-	if count <= 0 || n < 0 || count > max-n {
-		return errors.New("model request budget exhausted")
+	if count <= 0 || max < 0 || count > requestCeiling(max)-n {
+		return errRequestLimit
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if quota != nil && quota.peer != nil {
+		if err := quota.peer.allow(ctx); err != nil {
+			return err
+		}
 	}
 	return atomicFile(filepath.Join(runDir(id), "requests"), []byte(strconv.Itoa(n+count)))
 }
 
 type Relay struct {
+	quota       *workerQuota
+	workerCtx   context.Context
+	stopWorker  context.CancelFunc
+	workerErr   error
 	admission   sync.Mutex
 	mu          sync.Mutex
 	firstSend   time.Time
@@ -84,11 +141,11 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	if blocked {
 		return -1, http.StatusConflict
 	}
-	requests := 1
-	if index == 0 {
-		requests++
-	}
-	if reserve(ctx, id, max, requests) != nil {
+	if err := reserveWithQuota(ctx, id, max, 1, p.quota); err != nil {
+		p.finishWorker(err)
+		if errors.Is(err, errWorkerQuota) {
+			return -1, http.StatusConflict
+		}
 		return -1, http.StatusForbidden
 	}
 	p.mu.Lock()
@@ -100,22 +157,45 @@ func (p *Relay) admit(ctx context.Context, id string, max int, row Route) (int, 
 	return index, 0
 }
 
-func (p *Relay) close() { p.srv.Close() }
+func (p *Relay) finishWorker(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopWorker != nil && p.workerErr == nil {
+		p.workerErr = err
+		time.AfterFunc(time.Second, p.stopWorker)
+	}
+}
+
+func (p *Relay) close() {
+	if p.stopWorker != nil {
+		p.stopWorker()
+	}
+	p.srv.Close()
+}
 func (p *Relay) snapshot() []Route {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]Route{}, p.rows...)
 }
 
+func (p *Relay) workerOutcome(err error) ([]Route, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.workerErr != nil {
+		err = p.workerErr
+	}
+	return append([]Route{}, p.rows...), err
+}
+
 // Each attempt owns exactly one Agent turn. Tool rounds on the same relay
 // retain the turn id; a new prompt gets a new relay and a fresh classification.
-func relayBody(raw []byte, group string) ([]byte, string, error) {
+func relayBody(raw []byte, expectedModel string) ([]byte, string, error) {
 	var body map[string]json.RawMessage
 	if json.Unmarshal(raw, &body) != nil || body == nil {
 		return nil, "", errors.New("invalid payload")
 	}
 	var model, effort string
-	if json.Unmarshal(body["model"], &model) != nil || model != group {
+	if json.Unmarshal(body["model"], &model) != nil || model != expectedModel {
 		return nil, "", errors.New("unexpected model")
 	}
 	if v, ok := body["reasoning_effort"]; ok {
@@ -157,31 +237,29 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	if err != nil {
 		return nil, err
 	}
-	group, path, kind, model := c.WorkerGroup, "/v1/chat/completions", "worker", routing.WorkerModel
+	policy := c.Providers.Policy()
+	binding, kind := policy.Worker, "worker"
 	if one(a.Kind, "plan", "review", "selection", "handoff") {
-		group, path, kind, model = c.ControllerGroup, "/v1/responses", "controller", routing.ControllerModel
+		binding, kind = policy.Controller, "controller"
 	}
-	task := r.Request.Goal
-	if kind == "controller" && task != "" {
-		task = controllerOperation(a.Kind, c.MaxTasks) + "\nGoal: " + task
-	} else if kind == "worker" {
-		if goal := r.task(a.Task).Goal; goal != "" {
-			task = goal
-		}
-	}
+	path, model := "/v1/"+binding.Protocol, binding.Model
+	assessment := assessAttempt(r, a, kind)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return nil, e
 	}
-	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid()}
+	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid(), quota: c.workerQuota}
 
+	if kind == "worker" {
+		p.workerCtx, p.stopWorker = context.WithCancel(ctx)
+	}
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if q.Header.Get("Authorization") != "Bearer "+p.token {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
 		if q.Method == "GET" && q.URL.Path == "/v1/models" {
-			fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"object":"model"}]}`, group)
+			fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"object":"model"}]}`, model)
 			return
 		}
 		if q.Method != "POST" || q.URL.Path != path {
@@ -193,12 +271,12 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 			http.Error(w, "invalid payload", 400)
 			return
 		}
-		body, requested, e := relayBody(body, group)
+		body, requested, e := relayBody(body, model)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		row := Route{Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: group, Requested: requested, Sent: "unknown", Effective: "unknown", Target: "unknown", Served: "unknown", Routed: "unknown"}
+		row := Route{Evidence: modelkit.Observation{}.Evidence("unknown", "unknown", 0), Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: model, Agent: binding.Agent, Provider: binding.Provider, Protocol: binding.Protocol, Requested: requested, Sent: "unknown", Effective: "unknown", Target: assessment.Target, Reason: assessment.Reason, Served: "unknown", Routed: "unknown"}
 		index, status := p.admit(ctx, r.ID, c.MaxRequests, row)
 		if status == http.StatusConflict {
 			http.Error(w, "previous generation unresolved or failed", status)
@@ -211,21 +289,21 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		// A client can finish its turn on [DONE] before the upstream sends
 		// EOF. Publish metadata before forwarding the corresponding bytes.
 		publish := func() {
+			if row.Failure == "quota_exhausted" {
+				p.quota.stop()
+			}
 			p.mu.Lock()
 			p.rows[index] = row
 			p.mu.Unlock()
-		}
-		previous := ""
-		if index > 0 {
-			p.mu.Lock()
-			previous = p.rows[index-1].Target
-			p.mu.Unlock()
+			if row.Failure == "quota_exhausted" {
+				p.finishWorker(errWorkerQuota)
+			}
 		}
 		sub, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(q.Context(), cancel)
 		defer stop()
 		defer cancel()
-		res, d, err := registry.provider.Generate(sub, adapter.ProviderRequest{Group: group, Payload: body, Task: task, PreviousTarget: previous, Session: a.ID, Accept: q.Header.Get("Accept")})
+		res, d, err := registry.provider.Generate(sub, adapter.ProviderRequest{Model: model, Agent: binding.Agent, Payload: body, Target: assessment.Target, Reason: assessment.Reason, Session: a.ID, Accept: q.Header.Get("Accept")})
 		row.recordDecision(d, res, err)
 		if err != nil {
 			publish()
@@ -242,8 +320,6 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		}
 		row.Failure = "response_truncated"
 		publish()
-		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
-		w.WriteHeader(res.StatusCode)
 		relayResponse(w, res, &row, model, publish)
 	})}
 	go p.srv.Serve(l)

@@ -113,6 +113,8 @@ def verify(root, go):
 
 
 def main():
+    if sys.version_info < (3, 11):
+        raise SystemExit('Release checks require Python 3.11+. Put a supported python3 first on PATH.')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', help='new directory for binaries and local evidence')
     parser.add_argument('--go', default='go')

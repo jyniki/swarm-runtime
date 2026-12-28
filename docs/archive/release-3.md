@@ -24,11 +24,11 @@
 |自动修复|`1ed7e7579edce8258873b2b7`|首次集成失败后重规划，4 Worker、2 集成、1 评审，最终 `ready`|
 |受限侧问|`a4930c622a6f8f0194250c76`|回答 `当前任务已通过 verify 检查`，来源 `check:verify`，前后 Attempt 数不变|
 
-固定路由为：
+当时的生成模型和判档策略：
 
 ```text
-Codex     → group/swarm-controller → openai/gpt-6.3-astra
-Jcode     → group/swarm-worker    → deepseek/deepseek-flash
+Codex → openai/gpt-6.3-astra
+Jcode → deepseek/deepseek-flash
 classifier=jevgo/jev-latest, effort=auto, stays=turn
 ```
 
@@ -51,3 +51,5 @@ classifier=jevgo/jev-latest, effort=auto, stays=turn
 4. 重新运行两个仓库的完整门禁并保持唯一干净 `main`。
 
 任何上游额度不足、远端版本不匹配、回执状态不明或契约不匹配都会停止对应路径，不自动换模、不重发、不降级。
+
+旧模型绑定示例已从公开文档移除；原始记录 SHA-256：`d2e8f94369629eace03348775d68f74e9cd0b57126b5fdd84df9302661fe3b8d`。

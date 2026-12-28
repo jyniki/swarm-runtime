@@ -15,7 +15,7 @@
 |参考|提取的交互|保留到 Studio 的形式|
 |---|---|---|
 |Zilin Playground / Devin Composer|上下文条、输入区、工具栏、变更栏|常驻 SwarmComposer；项目、基线、权限、附件集中在输入区上沿；命令和上下文可收起。|
-|Zilin Thread Chat|主线程、分支和自适应列|同一 Run 的 WorkerGroup 作为可折叠内联分支；不创建第二套任务状态。|
+|Zilin Thread Chat|主线程、分支和自适应列|同一 Run 的 Agent 作为可折叠内联分支；不创建第二套任务状态。|
 |Phasor|DAG、并排协作、任务看板、画布|默认对话，按需切换 WorkerGrid、Graph、Board；拖动只改变视图，不派工。|
 |Claude 风格对话|长文本、工具调用、恢复输入|消息区保持窄阅读宽度；工具调用折叠；底部输入区始终可见。|
 |Linear / macOS|中性背景、紧凑导航、低干扰工具栏|浅色中性侧栏、232–264px；正文 15–16px；靛紫只做强调；不使用持续光效。|
@@ -52,7 +52,7 @@
 |基础组件|React + TypeScript + Tailwind + shadcn/ui|先确定语义和键盘操作，再换样式。Base UI 与 Radix 只选一个。|
 |AI 交互|AI Elements 的 Prompt Input、Message、Confirmation、Tool、Reasoning、Task|只做呈现和输入，不让组件拥有 Run 状态；Runtime 是唯一状态源。|
 |运行时状态|TanStack Query + Zustand|Query 缓存服务端快照，Zustand 保存窗口、筛选和草稿。不要维护第二套 Run reducer。|
-|消息与分支|自建 MessageList + WorkerGroup|只有一个 External Store；分支是事件视图，不是新调度器。assistant-ui 仅在外部 Runtime 适配成本可控时评估。|
+|消息与分支|自建 MessageList + Agent|只有一个 External Store；分支是事件视图，不是新调度器。assistant-ui 仅在外部 Runtime 适配成本可控时评估。|
 |差异|`@pierre/diffs` 优先|先支持文本、重命名、二进制摘要和过期提示；不在第一版嵌入完整 IDE。|
 |任务图|React Flow 按需加载|只在 Graph 视图加载；控制节点数量和布局，不在每条消息渲染。|
 |输入|Tiptap 或轻量 contenteditable|支持 `@` 上下文、`/` 命令、附件提示、权限和基线信息；先做普通文本。|
@@ -70,7 +70,7 @@
 │                │                               │               │
 │ 搜索           │ 用户需求                        │ Run 摘要        │
 │ interval-lab   │ Codex 计划                      │ 当前节点        │
-│ 待验收 1       │ WorkerGroup（折叠）              │ 写范围          │
+│ 待验收 1       │ Agent（折叠）                    │ 写范围          │
 │ 最近 Run       │ 变更摘要                         │ 模型观测        │
 │                │ 事件 / 恢复 / 审批                │ 交付位置        │
 │                │                               │               │
@@ -79,7 +79,7 @@
 └────────────────┴───────────────────────────────┴───────────────┘
 ```
 
-常驻信息只有：当前项目、Run 状态、主控回复、任务进度、输入区和连接状态。模型、推理档位、成本、节点、原始工具调用只在检查器或 WorkerGroup 展开后出现；缺失值显示“未知”。
+常驻信息只有：当前项目、Run 状态、主控回复、任务进度、输入区和连接状态。模型、推理档位、成本、节点、原始工具调用只在检查器或 Agent 展开后出现；缺失值显示“未知”。
 
 ## 原型验证范围
 

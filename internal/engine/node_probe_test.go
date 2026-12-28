@@ -56,7 +56,7 @@ func TestNodeAdapterContractRefused(t *testing.T) {
 	must(t, err)
 	base, err := verifyBase(ctx, repo, "")
 	must(t, err)
-	job := dispatch{Protocol: Protocol, Version: Version, Instance: c.Instance, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Base: base, Origin: origin(ctx, repo), Task: Task{ID: "read", Goal: "inspect", Action: "noop"}, Timeout: 10, Requests: 1}
+	job := dispatch{Protocol: Protocol, Version: Version, Instance: c.Instance, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: uid(), Run: uid(), Project: "sample", Base: base, Origin: origin(ctx, repo), Task: Task{ID: "read", Goal: "inspect", Action: "noop"}, Timeout: 10}
 	probe := probeRequest{Protocol: Protocol, Version: Version, CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", Nonce: uid(), Project: job.Project, Base: job.Base, Origin: job.Origin, Action: job.Task.Action}
 	report, err := probeNode(ctx, c, jsonBytes(probe))
 	must(t, err)

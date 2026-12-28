@@ -13,6 +13,18 @@ from test_release_inputs import commit
 
 
 class ReleaseBuildTests(unittest.TestCase):
+    def test_unsupported_python_stops_before_creating_output(self):
+        script = 'import sys, runpy; sys.version_info=(3,10,12); runpy.run_path(sys.argv.pop(1), run_name="__main__")'
+        for name, args in [('install.py', ['install', '--bin']), ('release_check.py', [])]:
+            with self.subTest(script=name):
+                target = self.root/name
+                result = subprocess.run([sys.executable, '-B', '-c', script, name, *args, target],
+                                        cwd=Path(__file__).parent, env={'PATH': str(self.root/'no-tools')}, capture_output=True, text=True,
+                                        timeout=10)
+                self.assertIn('Python 3.11+', result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(target.exists())
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

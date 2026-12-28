@@ -16,7 +16,8 @@ import sys
 import tempfile
 import time
 
-from fixture import binary, demo_providers, without_provider_keys
+from fixture import add_source_options, provider_arguments, selected_sources
+from fixture import binary, demo_keys, demo_providers, without_provider_keys, worker_overlap_ns
 from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
 
 # Run identical source on each host. The origin is an offline identity label only.
@@ -58,27 +59,31 @@ import hashlib, json, os, subprocess, sys
 from pathlib import Path
 home=Path.home()
 exe=home/'.local/opt/swarm'/RELEASE/'swarmctl' if RELEASE else home/'.local/bin/swarmctl'
-def checked(*args, **kwargs):
+def checked(*args, stream=False, **kwargs):
     if RELEASE and exe.resolve(strict=True)!=exe:raise SystemExit('unexpected release symlink')
     with exe.open('rb') as program:
         digest=hashlib.sha256(program.read()).hexdigest()
         if digest!=EXPECTED:raise SystemExit('unexpected peer binary')
         fd=program.fileno()
-        return digest,subprocess.check_output([exe,*args],executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),**kwargs)
+        command=subprocess.check_call if stream else subprocess.check_output
+        return digest,command([exe,*args],executable=f'/proc/self/fd/{fd}',pass_fds=(fd,),**kwargs)
 """
 
 NODE_WRAPPER = r"""
 import time
 base=Path(__file__).resolve().parent
+op=sys.argv[1]
+if op not in ('node-probe','node-exec','node-worker','node-receipt'):raise SystemExit(2)
+env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
+if op=='node-worker':
+    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home,key_sources=SOURCES)[1])
+    checked(op,*FLAGS,stream=True,env=env,cwd=base)
+    raise SystemExit(0)
 raw=sys.stdin.buffer.read()
 job=json.loads(raw)
-op=sys.argv[1]
-if op not in ('node-probe','node-exec','node-receipt'):raise SystemExit(2)
-env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
-if job.get('model_policy'):
-    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin')
-    env.update(demo_providers(home)[1])
-_,reply=checked(op,input=raw,env=env,cwd=base)
+if job.get('model_policy') and op=='node-probe':
+    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home,key_sources=SOURCES)[1])
+_,reply=checked(op,*(FLAGS if op=='node-probe' and job.get('model_policy') else []),input=raw,env=env,cwd=base)
 if op=='node-exec' and not job.get('model_policy') and job['Task']['id']=='lost':
     if not (base/'state/node-jobs'/job['ID']/'receipt.json').is_file():raise SystemExit(99)
     print('SWARM_SYNTHETIC_RECEIPT_DURABLE',flush=True)
@@ -284,9 +289,8 @@ assert not hub('for-each-ref')
         if studio:
             assert row["goal"]["accepted"] and row["request"]["source"] == "studio"
         workers = [a for a in row["attempts"] if a["kind"] == "worker"]
-        assert len(row["attempts"]) == 5 and max(a["started"] for a in workers) < min(
-            a["ended"] for a in workers
-        )
+        assert len(row["attempts"]) == 5
+        overlap = worker_overlap_ns(workers)
         verify_live(row, report, cli("route-check")["routing"])
         assert all(a["result"].get("routes") for a in workers)
         work = Path(row["delivery"])
@@ -303,6 +307,7 @@ assert not hub('for-each-ref')
         result["live"] = dict(
             inspect(row, ["local", "peer"]),
             parallel=True,
+            worker_overlap_ns=overlap,
             checks_replayed=True,
             nodes=[a["node"] for a in workers],
             attempts=evidence["observed"]["attempts"],
@@ -311,23 +316,25 @@ assert not hub('for-each-ref')
     return result
 
 
-def peer_runner(release, expected):
+def peer_runner(release, expected, *, sources=None):
     if release is not None and not re.fullmatch("[0-9a-f]{7,40}", release):
         raise ValueError("expected a 7-40 digit lowercase Git revision")
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("expected full binary SHA-256")
-    return f"RELEASE={release!r}\nEXPECTED={expected!r}\n" + PEER_RUNNER + inspect.getsource(demo_providers)
+    return (f"RELEASE={release!r}\nEXPECTED={expected!r}\nSOURCES={sources or {}!r}\nFLAGS={provider_arguments(sources)!r}\n"
+            + PEER_RUNNER + inspect.getsource(demo_keys) + "\n" + inspect.getsource(demo_providers))
 
 
 def verify_peer(candidate, evidence, policy):
-    if (evidence['baseline_sha'] != candidate['baseline'] or policy != candidate['routing']
+    if (evidence['key_sources'] != candidate['key_sources'] or evidence['baseline_sha'] != candidate['baseline'] or policy != candidate['routing']
             or evidence['local_tools'] != candidate['local_tools']
             or any(evidence['peer_tools'][k] != candidate['tools'][k] for k in ('jcode', 'git'))):
         raise RuntimeError('hybrid baseline, policy or tools changed before submission')
 
 
 def main(argv=None, *, candidate=None, studio=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    add_source_options(parser)
     parser.add_argument(
         "--host", required=True, help="Existing, verified SSH alias; no configuration is changed"
     )
@@ -339,13 +346,19 @@ def main(argv=None, *, candidate=None, studio=None):
     parser.add_argument("--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl on the Linux peer")
     parser.add_argument("--peer-sha256", required=True, help="Expected installed Linux swarmctl SHA-256")
     args = parser.parse_args(argv)
+    sources = selected_sources(parser, args)
+    flags = provider_arguments(sources)
+    if sources and not args.models:
+        parser.error("key selection requires --models")
+    if candidate is not None and candidate["key_sources"] != sources:
+        raise RuntimeError("key source changed before SSH")
     live = candidate is not None
     if live and not (args.git and args.models):
         parser.error("hybrid acceptance needs --git --models")
     if studio and not live:
         parser.error("Studio acceptance requires the stability gate")
     try:
-        runner = peer_runner(args.release, args.peer_sha256)
+        runner = peer_runner(args.release, args.peer_sha256, sources=sources)
     except ValueError as exc:
         parser.error(str(exc))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.host):
@@ -402,7 +415,7 @@ cmd=[sys.executable,'-I','-B',str(root/'identify.py')]
 cfg=root/'state/config.json';c=json.loads(cfg.read_text())
 c.update(roots=[],workspace='git',worktrees=str(root/'trees'),actions={'identify':cmd},jcode_tools='write')
 if MODELS:
-    c['providers'] = demo_providers(home)[0]
+    c['providers'] = demo_providers(home,key_sources=SOURCES)[0]
 if CHANNEL:
     git('init','-q','--bare',str(root/'hub.git'))
     git('remote','add','hub',str(root/'hub.git'))
@@ -422,6 +435,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
             transport="ssh",
             project="synthetic demo",
             live=live,
+            key_sources=sources,
         )
         with tempfile.TemporaryDirectory(prefix="swarm-studio-dual-") as tmp:
             root = Path(tmp).resolve()
@@ -453,12 +467,13 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
             keys = {}
             if args.models:
                 env["HOME"] = os.environ["HOME"]
-                providers, keys = demo_providers(Path.home())
+                providers, keys = demo_providers(Path.home(), key_sources=sources)
 
             def cli(*argv, body=None, expect=0):
+                with_models = argv[0] == "route-check" or (argv[0] == "nodes" and "--models" in argv)
                 p = subprocess.run(
-                    [exe, *argv],
-                    env=env | keys if argv[0] in ("route-check", "nodes") else env,
+                    [exe, argv[0], *(flags if with_models else []), *argv[1:]],
+                    env=env | keys if with_models else env,
                     cwd=repo,
                     input=body,
                     text=True,
@@ -544,7 +559,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     capture_output=True,
                     check=True,
                 )
-            proc = subprocess.Popen([exe, "serve"], env=env | keys, cwd=root)
+            proc = subprocess.Popen([exe, "serve", *flags], env=env | keys, cwd=root)
             try:
                 for _ in range(100):
                     if proc.poll() is not None:

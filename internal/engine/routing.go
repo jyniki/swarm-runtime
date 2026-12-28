@@ -15,6 +15,23 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
+func assessWorker(t Task, revision int) routing.Assessment {
+	return routing.Assess(routing.Work{Goal: t.Goal, Acceptance: t.Acceptance, Writes: len(t.Write), Dependencies: len(t.Depends), Revision: revision, Candidate: t.Candidate != ""})
+}
+
+func assessAttempt(r *Run, a *Attempt, kind string) routing.Assessment {
+	if kind == "worker" {
+		return assessWorker(r.task(a.Task), r.Revision)
+	}
+	w := routing.Work{Goal: r.Request.Goal, Acceptance: r.Request.Acceptance, Checks: len(r.Request.Checks) > 0, Revision: r.Revision}
+	for _, t := range r.Tasks {
+		w.Writes += len(t.Write)
+		w.Dependencies += len(t.Depends)
+		w.Candidate = w.Candidate || t.Candidate != ""
+	}
+	return routing.Assess(w)
+}
+
 func needsModels(q Request) bool {
 	if q.Commander != "manual" {
 		return true
@@ -36,7 +53,7 @@ func completeEndpoints(raw []byte) bool {
 	for dec.More() {
 		tok, err := dec.Token()
 		key, ok := tok.(string)
-		if err != nil || !ok || !one(key, "controller", "worker", "classifier") || seen[key] {
+		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model") || seen[key] {
 			return false
 		}
 		value, err := dec.Token()
@@ -45,7 +62,7 @@ func completeEndpoints(raw []byte) bool {
 		}
 		seen[key] = true
 	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 3 {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 4 {
 		return false
 	}
 	_, err := dec.Token()
@@ -63,34 +80,59 @@ func checkRoutes(ctx context.Context, c Config) (routing.Status, error) {
 func probeRoutes(ctx context.Context, c Config) (routing.Status, []routeProbe, error) {
 	reg, err := c.registry()
 	if err != nil {
-		return routing.InitialStatus(), nil, err
+		return routing.InitialStatus(c.Providers), nil, err
 	}
 	return reg.provider.Probe(ctx)
 }
-func providerKey(stage string) string { return os.Getenv("SWARM_" + strings.ToUpper(stage) + "_KEY") }
+func providerKey(stage string) (key, problem string) {
+	return readProviderKey("SWARM_" + strings.ToUpper(stage) + "_KEY")
+}
+func readProviderKey(source string) (key, problem string) {
+	key = os.Getenv(source)
+	if key == "" {
+		return "", "missing_key"
+	}
+	if len(key) > 16384 || strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
+		return "", "invalid_key"
+	}
+	lower := strings.ToLower(key)
+	if strings.HasPrefix(lower, "eyj") || one(lower, "dummy", "placeholder", "unused", "none", "not-needed", "empty", "local", "gateway") || len(strings.FieldsFunc(key, func(c rune) bool { return c == '.' })) >= 3 {
+		return "", "invalid_key"
+	}
+	return key, ""
+}
+
 func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []routeProbe, error) {
-	status := routing.InitialStatus()
+	status := routing.InitialStatus(m.endpoints)
+	if m.endpoints != (adapter.Endpoints{}) && !m.endpoints.ModelsConfigured() {
+		return routing.InitialStatus(adapter.Endpoints{}), nil, errProviders
+	}
 	var checks []routeProbe
 	var failures []string
-	for _, item := range []struct{ stage, endpoint string }{{"classifier", m.endpoints.Classifier}, {"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
+	for _, item := range []struct{ stage, endpoint string }{{"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
 		start := time.Now()
 		code := "ok"
-		switch key := providerKey(item.stage); {
+		switch {
 		case item.endpoint == "":
 			code = "missing_endpoint"
 		case routing.ValidateEndpoint(item.endpoint) != nil:
 			code = "invalid_endpoint"
-		case strings.TrimSpace(key) == "" || strings.ContainsAny(key, "\r\n"):
-			code = "missing_key"
+		default:
+			if _, problem := m.key(item.stage); problem != "" {
+				code = problem
+			}
+		}
+		detail := code
+		if code == "key_source_mismatch" {
+			code = "invalid_key"
+			detail = "invalid_key: official key source does not match the endpoint and model"
 		}
 		checks = append(checks, routeProbe{Stage: item.stage, Code: code, Millis: time.Since(start).Milliseconds()})
 		if code != "ok" {
-			failures = append(failures, item.stage+": "+code)
+			failures = append(failures, item.stage+": "+detail)
 			continue
 		}
 		switch item.stage {
-		case "classifier":
-			status.JevConfigured = true
 		case "controller":
 			status.Controller.Status = "configured"
 		case "worker":
@@ -110,11 +152,11 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	return status, checks, nil
 }
 
-func writeCatalog(path string) error {
+func writeCatalog(path, modelName string) error {
 	var levels []object
-	for _, level := range routing.InitialStatus().Controller.Levels {
+	for _, level := range []string{"low", "medium", "high", "xhigh"} {
 		levels = append(levels, object{"effort": level, "description": level})
 	}
-	model := object{"slug": routing.ControllerGroup, "display_name": "Swarm Controller", "description": "Swarm controller", "default_reasoning_level": "medium", "supported_reasoning_levels": levels, "shell_type": "shell_command", "visibility": "list", "supported_in_api": true, "priority": 1, "base_instructions": "Follow the supplied task instructions.", "supports_reasoning_summaries": false, "support_verbosity": false, "truncation_policy": object{"mode": "tokens", "limit": 10000}, "supports_parallel_tool_calls": false, "experimental_supported_tools": []string{}, "input_modalities": []string{"text"}}
+	model := object{"slug": modelName, "display_name": "Swarm Controller", "description": "Swarm controller", "default_reasoning_level": "medium", "supported_reasoning_levels": levels, "shell_type": "shell_command", "visibility": "list", "supported_in_api": true, "priority": 1, "base_instructions": "Follow the supplied task instructions.", "supports_reasoning_summaries": false, "support_verbosity": false, "truncation_policy": object{"mode": "tokens", "limit": 10000}, "supports_parallel_tool_calls": false, "experimental_supported_tools": []string{}, "input_modalities": []string{"text"}}
 	return atomicFile(path, jsonBytes(object{"models": []object{model}}))
 }

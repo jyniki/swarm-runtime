@@ -16,6 +16,7 @@ type slot struct {
 	run, node, kind string
 	write           bool
 	cancel          context.CancelFunc
+	quota           *workerQuota
 }
 type Engine struct {
 	executors   executors
@@ -155,7 +156,7 @@ func (en *Engine) step(r *Run) error {
 			return err
 		}
 	}
-	if time.Now().Unix() >= r.Deadline {
+	if r.expired() {
 		return en.state(r, "blocked", "run deadline reached")
 	}
 	if r.State == "revising" {
@@ -323,11 +324,31 @@ func (en *Engine) node(r *Run, t Task) (string, error) {
 	}
 	return "local", nil
 }
-func minTime(a, b time.Time) time.Time {
-	if a.Before(b) {
-		return a
+func validRunSeconds(seconds int) bool {
+	last := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	return seconds >= 0 && int64(seconds) <= last.Unix()-time.Now().Unix()
+}
+
+func runDeadline(seconds int) int64 {
+	if seconds == 0 {
+		return 0
 	}
-	return b
+	return time.Now().Unix() + int64(seconds)
+}
+
+func (r *Run) expired() bool {
+	if r.Deadline == 0 {
+		return r.Goal != nil && r.Goal.Budget.MaxSeconds != 0
+	}
+	return time.Now().Unix() >= r.Deadline
+}
+
+func (r *Run) deadlineWithin(timeout time.Duration) time.Time {
+	end := time.Now().Add(timeout)
+	if r.Deadline != 0 && r.Deadline <= end.Unix() {
+		return time.Unix(r.Deadline, 0)
+	}
+	return end
 }
 func (en *Engine) finish(id string, x *Attempt) {
 	en.mu.Lock()

@@ -16,7 +16,6 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/auth"
 	"github.com/jyniki/swarm-runtime/internal/lifecycle"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/client"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
@@ -59,6 +58,10 @@ func problem(w http.ResponseWriter, code string) {
 	if _, ok := publicErrors[code]; !ok {
 		code = protocol.CodeInternal
 	}
+	reply(w, problemStatus(code), protocol.Error{Code: code, Message: publicErrors[code]})
+}
+
+func problemStatus(code string) int {
 	status := http.StatusConflict
 	switch code {
 	case protocol.CodeBadRequest:
@@ -74,7 +77,7 @@ func problem(w http.ResponseWriter, code string) {
 	case protocol.CodeBudgetExhausted:
 		status = http.StatusTooManyRequests
 	}
-	reply(w, status, protocol.Error{Code: code, Message: publicErrors[code]})
+	return status
 }
 func (en *Engine) api(token string) http.Handler {
 	m := http.NewServeMux()
@@ -97,7 +100,7 @@ func (en *Engine) api(token string) http.Handler {
 		en.mu.Lock()
 		workers, running := len(en.live), !en.stop
 		en.mu.Unlock()
-		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": auth.Instance(token), "capabilities": adminCaps, "routing_policy": adapter.CurrentPolicy(), "adapters": en.c.bindings(), "coordinator": en.coordinator})
+		reply(w, 200, map[string]any{"version": Version, "workers": workers, "running": running, "protocol": Protocol, "instance": auth.Instance(token), "capabilities": adminCaps, "routing_policy": en.c.Providers.Policy(), "adapters": en.c.bindings(), "coordinator": en.coordinator})
 	})
 	m.HandleFunc("POST /v1/runs", func(w http.ResponseWriter, q *http.Request) {
 		var req Request

@@ -46,7 +46,8 @@ def main():
                    Task=dict(action='head'), Timeout=10, **bindings)
         raw = json.dumps(job).encode()
         jobs = root / 'state/node-jobs'
-        for change in [dict(worker_adapter='other'), dict(model_policy='b'*64), dict(Task=dict(action='jcode'))]:
+        for change in [dict(protocol='swarm/5'), dict(version='4.0.0-alpha.6'), dict(worker_adapter='other'),
+                       dict(model_policy='b'*64), dict(Task=dict(action='jcode'))]:
             run(sys.executable, peer, 'node-exec', data=json.dumps(job | change).encode(), ok=False)
             assert not jobs.exists()
         result = json.loads(run(sys.executable, peer, 'node-exec', data=raw))
@@ -56,7 +57,30 @@ def main():
         run(*probe, ok=False)
         run(sys.executable, peer, 'node-receipt', data=raw, ok=False)
         assert not run('git', 'status', '--porcelain')
-        print('PASS: Go probe, Python read-only job, receipt, binding drift and model denial')
+        cfg['providers'] = dict(controller='https://api.deepseek.com/v1', controller_model='deepseek/demo',
+                                worker='https://api.deepseek.com/v1', worker_model='deepseek/worker')
+        config.write_text(json.dumps(cfg))
+        flags = ['--controller-key-env', 'DEEPSEEK_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
+        env['DEEPSEEK_API_KEY'] = 'local-demo-marker'
+        shim.write_text(f'''#!{sys.executable}
+import os, sys
+assert not any(k.endswith('_API_KEY') or k.startswith('SWARM_') and k.endswith('_KEY') for k in os.environ)
+assert sys.argv[-3:] == ['offline', '/peer', 'node-probe']
+os.environ.update(SWARM_HOME={str(root / 'state')!r}, DEEPSEEK_API_KEY='peer-demo-marker')
+os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
+''')
+        with_sources = (binary, 'nodes', *flags, 'check', 'peer', 'sample', '--models')
+        before = {p.relative_to(jobs) for p in jobs.rglob('*')}
+        result = json.loads(run(*with_sources))
+        assert result['engine'] == 'go' and result['worker_channel'] == 'grant/1'
+        assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']
+        env.pop('DEEPSEEK_API_KEY')
+        env.update(SWARM_CONTROLLER_KEY='other', SWARM_WORKER_KEY='other')
+        run(*with_sources, ok=False)
+        run(binary, 'nodes', *flags, ok=False)
+        run(binary, 'nodes', *flags, 'check', 'peer', 'sample', ok=False)
+        assert not run('git', 'status', '--porcelain') and before == {p.relative_to(jobs) for p in jobs.rglob('*')}
+        print('PASS: Go peer key selection, Python read-only job, receipt, binding drift and model denial')
 
 
 if __name__ == '__main__':

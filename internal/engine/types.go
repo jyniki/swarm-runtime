@@ -14,15 +14,15 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jyniki/swarm-runtime/internal/modelkit"
 	"github.com/jyniki/swarm-runtime/internal/plan"
-	"github.com/jyniki/swarm-runtime/internal/routing"
 	"github.com/jyniki/swarm-runtime/internal/store"
 	"github.com/jyniki/swarm-runtime/internal/workers"
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 	"github.com/jyniki/swarm-runtime/pkg/protocol"
 )
 
-const Version = "4.0.0-alpha.1"
+const Version = protocol.RuntimeVersion
 const Protocol = protocol.Version
 const MaxPayload = protocol.MaxPayload
 
@@ -112,17 +112,17 @@ type Config struct {
 	IntegrationSlots int                 `json:"integration_slots"`
 	Timeout          int                 `json:"timeout_seconds"`
 	MaxTasks         int                 `json:"max_tasks"`
-	MaxAttempts      int                 `json:"max_attempts"`
-	MaxSeconds       int                 `json:"max_run_seconds"`
-	MaxRequests      int                 `json:"max_inference_requests"`
+	MaxAttempts      int                 `json:"max_attempts,omitempty"`
+	MaxSeconds       int                 `json:"max_run_seconds,omitempty"`
+	MaxRequests      int                 `json:"max_inference_requests,omitempty"`
 	Providers        adapter.Endpoints   `json:"providers"`
 	CommanderAdapter string              `json:"commander_adapter"`
 	WorkerAdapter    string              `json:"worker_adapter"`
 	ProviderProfile  string              `json:"provider_profile"`
-	ControllerGroup  string              `json:"controller_group"`
-	WorkerGroup      string              `json:"worker_group"`
 	JcodeTools       string              `json:"jcode_tools"`
 	adapters         *adapterRegistry
+	keySources       providerSources
+	workerQuota      *workerQuota
 }
 type Node struct {
 	Fetch    map[string]string `json:"candidate_fetch_remote,omitempty"`
@@ -133,11 +133,14 @@ type Node struct {
 }
 
 func defaults() Config {
-	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Native, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, MaxAttempts: 48, MaxSeconds: 7200, MaxRequests: 128, ControllerGroup: routing.ControllerGroup, WorkerGroup: routing.WorkerGroup, JcodeTools: "read,glob,grep,write,apply_patch"}
+	return Config{Projects: map[string]string{}, Roots: []string{"~/.swarm/projects"}, Nodes: map[string]Node{}, Actions: map[string][]string{}, Checks: map[string][]string{}, Commander: "codex", CommanderAdapter: adapter.Codex, WorkerAdapter: adapter.Jcode, ProviderProfile: adapter.Native, Workspace: "git", Worktrees: "~/.codex/worktrees", Parallel: 4, WriteSlots: 2, IntegrationSlots: 1, Timeout: 600, MaxTasks: 32, JcodeTools: "read,glob,grep,write,apply_patch"}
 }
 func config() (Config, error) {
+	return configWithSources(providerSources{})
+}
+func configWithSources(sources providerSources) (Config, error) {
 	c := defaults()
-	c.ControllerGroup, c.WorkerGroup = "", "" // Never fill missing bindings from defaults on disk.
+	// Never fill missing bindings from defaults on disk.
 	c.CommanderAdapter, c.WorkerAdapter, c.ProviderProfile = "", "", ""
 	b, e := os.ReadFile(filepath.Join(home(), "config.json"))
 	if e != nil {
@@ -147,11 +150,11 @@ func config() (Config, error) {
 		return c, e
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) {
-		return c, errors.New("providers must specify controller, worker and classifier")
+	if json.Unmarshal(b, &fields) != nil || !completeEndpoints(fields["providers"]) || (c.Providers != (adapter.Endpoints{}) && !c.Providers.ModelsConfigured()) {
+		return c, errors.New("providers must specify two URLs and two provider/model names")
 	}
 	if c.Format != Protocol || !validInstance(c.Instance) {
-		return c, errors.New("configuration requires swarm/4 format and instance; use an empty directory")
+		return c, errors.New("configuration requires swarm/6 format and instance; use an empty directory")
 	}
 	if err := c.validateGrants(); err != nil {
 		return c, err
@@ -159,9 +162,10 @@ func config() (Config, error) {
 	if err := store.Validate(home(), c.Instance); err != nil {
 		return c, err
 	}
-	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 1 || c.MaxRequests < 1 || c.Timeout < 1 || c.MaxSeconds < 1 {
-		return c, errors.New("limits must be positive")
+	if c.Parallel < 1 || c.WriteSlots < 1 || c.IntegrationSlots < 1 || c.MaxTasks < 1 || c.MaxAttempts < 0 || c.MaxRequests < 0 || c.Timeout < 1 || !validRunSeconds(c.MaxSeconds) {
+		return c, errors.New("invalid execution limits")
 	}
+	c.keySources = sources
 	if c.adapters, e = buildAdapterRegistry(c); e != nil {
 		return c, e
 	}
@@ -245,6 +249,11 @@ type Request struct {
 type Command = protocol.Command
 
 type Route struct {
+	modelkit.Evidence
+	Agent             string  `json:"agent"`
+	Provider          string  `json:"provider"`
+	Protocol          string  `json:"protocol"`
+	Reason            string  `json:"effort_reason"`
 	Kind              string  `json:"kind"`
 	Turn              int     `json:"turn"`
 	Effective         string  `json:"effective_effort"`
@@ -263,6 +272,26 @@ type Route struct {
 	Tokens            int     `json:"tokens,omitempty"`
 	Status            int     `json:"status"`
 }
+
+func (r *Route) UnmarshalJSON(data []byte) error {
+	type routeFields Route
+	var value struct {
+		routeFields
+		Usage json.RawMessage `json:"reasoning_tokens"`
+	}
+	if err := decode(data, &value); err != nil {
+		return err
+	}
+	if len(value.Usage) == 0 {
+		return errors.New("missing reasoning_tokens in provider receipt")
+	}
+	if err := json.Unmarshal(value.Usage, &value.ReasoningTokens); err != nil {
+		return err
+	}
+	*r = Route(value.routeFields)
+	return nil
+}
+
 type Result struct {
 	JcodeDiagnostic *workers.JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
 	JcodeWriteCalls int                      `json:"jcode_write_calls,omitempty"`
@@ -283,6 +312,7 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
+	Tests        *TestProgress     `json:"tests,omitempty"`
 	ReusedFrom   string            `json:"reused_from,omitempty"`
 	FailureClass string            `json:"failure_class,omitempty"`
 	Outputs      map[string]string `json:"check_outputs,omitempty"`
@@ -300,6 +330,7 @@ type Attempt struct {
 	Result       Result            `json:"result"`
 }
 type Run struct {
+	WorkerModel     string            `json:"worker_model,omitempty"`
 	Goal            *GoalState        `json:"goal,omitempty"`
 	ModelPolicy     string            `json:"model_policy,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`

@@ -1,0 +1,245 @@
+package engine
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/jyniki/swarm-runtime/internal/recovery"
+)
+
+const workerChannelVersion = "grant/1"
+
+var errWorkerChannel = errors.New("worker grant unavailable")
+
+type workerChannel struct {
+	mu     sync.Mutex
+	in     *bufio.Reader
+	out    io.Writer
+	pin    string
+	seq    int
+	closed error
+}
+
+func newWorkerChannel(in io.Reader, out io.Writer, pin string) *workerChannel {
+	return &workerChannel{in: bufio.NewReader(in), out: out, pin: pin}
+}
+
+func (p *workerChannel) allow(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed != nil {
+		return p.closed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.seq++
+	stamp := fmt.Sprintf(" %s %d\n", p.pin, p.seq)
+	p.closed = errWorkerChannel
+	if _, err := io.WriteString(p.out, "grant"+stamp); err != nil {
+		return p.closed
+	}
+	response := make(chan string, 1)
+	go func() {
+		line, err := p.in.ReadSlice('\n')
+		if err != nil {
+			response <- ""
+			return
+		}
+		response <- string(line)
+	}()
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	case line := <-response:
+		switch line {
+		case "allow" + stamp:
+			p.closed = ctx.Err()
+		case "stop" + stamp:
+			p.closed = errWorkerQuota
+		case "budget" + stamp:
+			p.closed = errRequestLimit
+		}
+	}
+	return p.closed
+}
+
+func (p *workerChannel) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = errWorkerQuota
+	fmt.Fprintf(p.out, "quota %s %d\n", p.pin, p.seq)
+}
+
+func serveWorkerChannel(ctx context.Context, c Config, in io.Reader, out io.Writer) error {
+	reader := bufio.NewReaderSize(in, MaxPayload+1)
+	line, err := reader.ReadSlice('\n')
+	if err != nil {
+		return errWorkerChannel
+	}
+	raw := append([]byte(nil), line[:len(line)-1]...)
+	var job dispatch
+	if decode(raw, &job) != nil || job.Protocol != Protocol || job.Instance != c.Instance || job.Version != Version || len(job.ModelPolicy) != 64 || !hashRE.MatchString(job.ModelPolicy) || !one(job.Task.Action, "", "jcode") {
+		return errWorkerChannel
+	}
+	peer := newWorkerChannel(reader, out, digest(raw))
+	c.workerQuota = &workerQuota{peer: peer}
+	result, err := node(ctx, c, raw, false)
+	if err != nil {
+		return err
+	}
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	_, err = fmt.Fprintln(out, string(jsonBytes(result)))
+	return err
+}
+
+func workerTransport(ctx context.Context, c Config, n Node, job dispatch, raw []byte) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := childProcess(ctx, "ssh", nodeSSH(n, "node-worker")...)
+	cmd.Env = baseEnv()
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, errors.Join(recovery.ErrUnknown, err)
+	}
+	reader, output := io.Pipe()
+	cmd.Stdout = output
+	done := make(chan error, 1)
+	go func() {
+		err := guardedRun(ctx, cmd)
+		input.Close()
+		output.CloseWithError(err)
+		done <- err
+	}()
+	b, err := coordinateWorker(ctx, c, job, raw, reader, input)
+	reader.Close()
+	input.Close()
+	if err != nil {
+		cancel()
+	}
+	if exit := <-done; err != nil || exit != nil {
+		return nil, errors.Join(recovery.ErrUnknown, err, exit)
+	}
+	return b, nil
+}
+
+type workerGrants struct {
+	Fingerprint string `json:"fingerprint"`
+	Count       int    `json:"count"`
+	Stop        string `json:"stop"`
+}
+
+func (g workerGrants) save(job dispatch) error {
+	return atomicFile(filepath.Join(runDir(job.Run), job.ID, "grants.json"), jsonBytes(g))
+}
+
+func loadWorkerGrants(dir string, raw []byte) (workerGrants, error) {
+	var g workerGrants
+	b, err := os.ReadFile(filepath.Join(dir, "grants.json"))
+	if err != nil || decode(b, &g) != nil || !bytes.Equal(b, jsonBytes(g)) || g.Fingerprint != digest(raw) {
+		return workerGrants{}, errWorkerChannel
+	}
+	if g.Count < 0 || !one(g.Stop, "", "quota", "stop", "budget") || g.Stop == "quota" && g.Count == 0 {
+		return workerGrants{}, errWorkerChannel
+	}
+	return g, nil
+}
+
+func workerChannelOpen(dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "dispatch.json"))
+	if err != nil {
+		return false
+	}
+	grants, err := loadWorkerGrants(dir, raw)
+	return err == nil && grants.Stop == ""
+}
+
+func (r *Run) needsWorkerReceipt(a *Attempt) bool {
+	return a.Kind == "worker" && a.Node != "local" && one(r.task(a.Task).Action, "", "jcode") && !workerChannelOpen(attemptDir(r, a))
+}
+
+func (g workerGrants) matches(result Result, failed, recovering bool) bool {
+	if len(result.Routes) != g.Count {
+		return false
+	}
+	quota := g.Count > 0 && result.Routes[g.Count-1].Failure == "quota_exhausted"
+	if g.Stop == "" && !quota {
+		return true
+	}
+	if !failed || result.Passed {
+		return false
+	}
+	if recovering && quota && g.Stop == "" {
+		return true
+	}
+	return quota == (g.Stop == "quota")
+}
+
+func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, in io.Reader, out io.Writer) ([]byte, error) {
+	pin := digest(raw)
+	grants := workerGrants{Fingerprint: pin}
+	if err := grants.save(job); err != nil {
+		return nil, err
+	}
+	if _, err := fmt.Fprintln(out, string(raw)); err != nil {
+		return nil, err
+	}
+	scan := bufio.NewScanner(in)
+	scan.Buffer(nil, 16<<20)
+	for scan.Scan() {
+		line := scan.Text()
+		if len(line) > 0 && line[0] == '{' {
+			var result receipt
+			if decode([]byte(line), &result) != nil || result.ID != job.ID || result.Fingerprint != pin || !grants.matches(result.Result, result.Error != "", false) || scan.Scan() || scan.Err() != nil {
+				return nil, errWorkerChannel
+			}
+			return []byte(line), nil
+		}
+		if grants.Stop != "" {
+			return nil, errWorkerChannel
+		}
+		if grants.Count > 0 && line == fmt.Sprintf("quota %s %d", pin, grants.Count) {
+			c.workerQuota.stop()
+			grants.Stop = "quota"
+			if err := grants.save(job); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		stamp := fmt.Sprintf(" %s %d", pin, grants.Count+1)
+		if line != "grant"+stamp {
+			return nil, errWorkerChannel
+		}
+		reply := "allow"
+		if err := reserveWithQuota(ctx, job.Run, c.MaxRequests, 1, c.workerQuota); err != nil {
+			if errors.Is(err, errWorkerQuota) {
+				reply = "stop"
+			} else if errors.Is(err, errRequestLimit) {
+				reply = "budget"
+			} else {
+				return nil, err
+			}
+			grants.Stop = reply
+		} else {
+			grants.Count++
+		}
+		if err := grants.save(job); err != nil {
+			return nil, err
+		}
+		if _, err := fmt.Fprintln(out, reply+stamp); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errWorkerChannel
+}

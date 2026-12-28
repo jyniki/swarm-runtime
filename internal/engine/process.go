@@ -42,17 +42,21 @@ func baseEnv() []string {
 	}
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_LFS_SKIP_SMUDGE=1")
 }
+func childProcess(ctx context.Context, name string, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, name, args...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = 3 * time.Second
+	return c
+}
 func execute(ctx context.Context, dir string, env []string, input []byte, cmd ...string) ([]byte, error) {
 	if len(cmd) == 0 {
 		return nil, errors.New("no executable")
 	}
-	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
+	c := childProcess(ctx, cmd[0], cmd[1:]...)
 	c.Dir = dir
 	c.Env = env
 	c.Stdin = bytes.NewReader(input)
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
-	c.WaitDelay = 3 * time.Second
 	out := &capped{limit: 16 << 20}
 	er := &capped{limit: 8192}
 	c.Stdout = out

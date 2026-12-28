@@ -15,8 +15,9 @@ import sys
 import time
 
 if "DRILL" not in globals():
-    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence
-    from live import coordinator, prepare
+    from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
+    from live import ProviderConfigError, coordinator, demo_limits, prepare
+    from fixture import provider_arguments
 
 
 WINDOWS = (54, 120, 300)
@@ -50,7 +51,7 @@ def publish(path, record):
     staging.replace(path)
 
 
-def host_service(root, exe, expected, prepare, watchdog, restart=False):
+def host_service(root, exe, expected, prepare, watchdog, restart, key_sources):
     # Executed inside the user manager, without a login shell, SSH env or operator CLI settings.
     try:
         if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
@@ -62,15 +63,15 @@ def host_service(root, exe, expected, prepare, watchdog, restart=False):
                 .strip()
                 .splitlines()[0][:96]
             )
-        ctl, _, env, policy = prepare(exe, root, None)
+        ctl, _, env, policy = prepare(exe, root, None, key_sources=key_sources)
         offset = clock_offset()
         deadline = time.monotonic() + watchdog
         for cycle in range(2):
             if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
                 raise ValueError("release changed")
-            with coordinator(exe, root, env) as proc:
+            with coordinator(exe, root, env, provider_arguments(key_sources)) as proc:
                 health = ctl("health")
-                assert health["protocol"] == "swarm/4" and health["coordinator"]["generation"] == 1
+                assert health["protocol"] == "swarm/6" and health["coordinator"]["generation"] == 1
                 publish(
                     root / ("restarted.json" if cycle else "ready.json"),
                     dict(
@@ -78,6 +79,7 @@ def host_service(root, exe, expected, prepare, watchdog, restart=False):
                         coordinator=health["coordinator"],
                         address=env["SWARM_ADDR"],
                         tools=tools,
+                        key_sources=key_sources,
                         policy=policy,
                         sha256=expected,
                     ),
@@ -163,7 +165,7 @@ def restart_coordinator(root, exe, ready):
     wait_for(lambda: marker.exists() or not root.exists(), 15)
     after = json.loads(marker.read_text())
     verify_restart(ready, after)
-    assert all(after[k] == ready[k] for k in ("address", "sha256", "policy", "tools"))
+    assert all(after[k] == ready[k] for k in ("address", "sha256", "policy", "tools", "key_sources"))
     return after, client(root, exe, after)[0]
 
 
@@ -321,7 +323,28 @@ def finish(root, exe, ready, session):
     return result
 
 
-def remote(phase, tag, release, expected, node, restart, policy_pin, script, window):
+def service_program(home, node, script, watchdog, restart, key_sources):
+    env = dict(
+        HOME=str(home),
+        PATH=f"{home}/.local/bin:{home}/.nvm/versions/node/{node}/bin:/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_TERMINAL_PROMPT="0",
+        NO_PROXY="127.0.0.1,localhost",
+        LANG="C.UTF-8",
+    )
+    selected_names = tuple(sorted({key_sources.get(role, f'SWARM_{role.upper()}_KEY')
+                                   for role in ('controller', 'worker')}))
+    return (
+        script + f"\nservice_env = {env!r}\n"
+        + f"for key in {selected_names!r}:\n"
+        + "    if key in os.environ: service_env[key] = os.environ[key]\n"
+        + "os.environ.clear()\nos.environ.update(service_env)\n"
+        + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r},{key_sources!r})\n"
+    )
+
+
+def remote(phase, tag, release, expected, node, restart, policy_pin, key_sources, script, window):
     watchdog, hard_limit = lifetimes(window)
     assert __debug__ and sys.platform == "linux" and os.getuid() != 0
     assert phase in ("preflight", "start", "finish") and re.fullmatch("[0-9a-f]{32}", tag)
@@ -343,22 +366,7 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
         root.mkdir(mode=0o700)
         try:
             harness = root / "harness.py"
-            env = dict(
-                HOME=str(home),
-                PATH=f"{home}/.local/bin:{home}/.nvm/versions/node/{node}/bin:/usr/bin:/bin",
-                GIT_CONFIG_NOSYSTEM="1",
-                GIT_CONFIG_GLOBAL="/dev/null",
-                GIT_TERMINAL_PROMPT="0",
-                NO_PROXY="127.0.0.1,localhost",
-                LANG="C.UTF-8",
-            )
-            harness.write_text(
-                script + f"\nservice_env = {env!r}\n"
-                + "for key in ('SWARM_CONTROLLER_KEY', 'SWARM_WORKER_KEY', 'SWARM_CLASSIFIER_KEY'):\n"
-                + "    if key in os.environ: service_env[key] = os.environ[key]\n"
-                + "os.environ.clear()\nos.environ.update(service_env)\n"
-                + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r})\n"
-            )
+            harness.write_text(service_program(home, node, script, watchdog, restart, key_sources))
             subprocess.run(
                 [
                     "systemd-run",
@@ -396,6 +404,8 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, script, win
             raise RuntimeError("user unit failed before readiness")
         ready = json.loads((root / "ready.json").read_text())
         assert ready["sha256"] == expected and ready["tools"]["node"] == node
+        if ready["key_sources"] != key_sources:
+            raise RuntimeError("remote provider source changed")
         if phase == "preflight":
             ctl, _ = client(root, exe, ready)
             assert ctl("list") in (None, [])
@@ -462,27 +472,15 @@ def routes_verified(report):
     policy = report["runtime"]["policy"]
     calls = report["evidence"]["calls"]
     # Require attribution for every generation step, including both workers and the review.
-    expected = {
-        index: "worker" if a["kind"] == "worker" else "controller"
-        for index, a in enumerate(report["attempts"], 1)
-        if a["kind"] != "integration"
-    }
+    try:
+        verify_routes(report["attempts"], calls, policy)
+    except (AssertionError, AttributeError, KeyError, TypeError, ValueError):
+        return False
     return (
-        report["evidence"].get("schema") == "swarm/4"
+        report["evidence"].get("schema") == "swarm/6"
         and report["evidence"]["run_id"] == report["run"]
         and sorted(a["kind"] for a in report["attempts"])
         == ["integration", "plan", "review", "worker", "worker"]
-        and {c["attempt_index"] for c in calls} == set(expected)
-        and all(
-            c["kind"] == expected[c["attempt_index"]]
-            and c["http_status"] == 200
-            and not c.get("failure")
-            and c["policy_fingerprint"] == policy["policy_fingerprint"]
-            and c["sent_model"] == policy[c["kind"]]["expected_model"]
-            and c["served_model"] == c["sent_model"].split("/")[-1]
-            and c["requested_model"] == policy[c["kind"]]["group"]
-            for c in calls
-        )
     )
 
 
@@ -525,9 +523,9 @@ def assess_restart(report):
         return False
     return (
         restart["prior_boot"] != report["runtime"]["coordinator"]["boot_id"]
-        and restart["requests_before"] == 2 * restart["calls_before"]
+        and restart["requests_before"] == restart["calls_before"]
         and restart["requests_before"] < report["requests_after"] <= 16
-        and report["requests_after"] == 2 * len(report["evidence"]["calls"])
+        and report["requests_after"] == len(report["evidence"]["calls"])
         and all(report.get(k) for k in (
             "verified", "workers_started_offline", "routes_verified", "parallel",
             "duplicate_suppressed", "original_clean", "checks_replayed", "cleanup",
@@ -540,7 +538,8 @@ def main(argv=None, *, candidate=None):
     import fixture
     from studio_service import ssh, validate
 
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    fixture.add_source_options(p)
     p.add_argument("--host", required=True)
     p.add_argument(
         "--offline-seconds", choices=WINDOWS, type=int, default=54,
@@ -554,6 +553,9 @@ def main(argv=None, *, candidate=None):
         help="Crash only the isolated coordinator, compare original L2 checkpoint and approve the Demo integration",
     )
     args = p.parse_args(argv)
+    sources = fixture.selected_sources(p, args)
+    if candidate is not None and candidate["key_sources"] != sources:
+        raise RuntimeError("key source changed before SSH")
     if args.restart_at_approval and args.offline_seconds == 300:
         p.error("approval must precede the 210-second Demo deadline")
     if not __debug__ or not re.fullmatch("v[0-9]+[.][0-9]+[.][0-9]+", args.node_version):
@@ -567,11 +569,12 @@ def main(argv=None, *, candidate=None):
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
-            fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_providers, prepare, coordinator,
+            ProviderConfigError, fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_keys, fixture.demo_providers, demo_limits, provider_arguments, prepare, coordinator,
             wait_for, publish, clock_offset, host_service
         ]
     )
-    source = inspect.getsource(verify_demo_writes) + "\n" + inspect.getsource(verify_evidence) + "\n" + Path(__file__).read_text()
+    validators = (verify_demo_writes, verify_evidence, verify_routes)
+    source = "\n".join(inspect.getsource(fn) for fn in validators) + "\n" + Path(__file__).read_text()
 
     def visit(phase):
         params = (
@@ -582,7 +585,7 @@ def main(argv=None, *, candidate=None):
             args.node_version,
             args.restart_at_approval,
             (candidate['policy'], candidate['tools']) if candidate is not None else None,
-            host_code if phase != "finish" else None,
+            sources, host_code if phase != "finish" else None,
             args.offline_seconds,
         )
         code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source

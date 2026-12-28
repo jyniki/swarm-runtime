@@ -21,12 +21,13 @@ type dispatch struct {
 	Instance                       string `json:"instance"`
 	Protocol                       string `json:"protocol"`
 	ID, Run, Project, Base, Origin string
+	Revision                       int    `json:"revision,omitempty"`
 	ModelPolicy                    string `json:"model_policy,omitempty"`
 	CommanderAdapter               string `json:"commander_adapter"`
 	WorkerAdapter                  string `json:"worker_adapter"`
 	ProviderProfile                string `json:"provider_profile"`
 	Task                           Task
-	Timeout, Requests              int
+	Timeout                        int
 	Instructions                   []string
 	Previous                       []string
 }
@@ -43,7 +44,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
 		return Result{}, errors.New("missing project authorization, origin or read-only scope")
 	}
-	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Task: t, Timeout: c.Timeout, Requests: 1, Instructions: r.Instructions}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Task: t, Timeout: c.Timeout, Instructions: r.Instructions}
 	for _, d := range t.Depends {
 		prev := r.latest(d)
 		if prev == nil || prev.Result.Patch != "" {
@@ -58,6 +59,7 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		}
 		action = ""
 		job.ModelPolicy = r.ModelPolicy
+		job.Revision = r.Revision
 	}
 	if len(t.Write) > 0 {
 		if _, err := g(ctx, r.Path, "remote", "get-url", n.Fetch[r.Request.Project]); err != nil {
@@ -70,17 +72,24 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	}
 	job.Instance = peer.Instance
 	job.Version = peer.Version
-	if job.ModelPolicy != "" {
-		job.Requests = 4
-		if e := reserve(ctx, r.ID, c.MaxRequests, job.Requests); e != nil {
-			return Result{}, e
-		}
+	if job.ModelPolicy != "" && c.workerQuota.stopped() {
+		return Result{}, errWorkerQuota
 	}
 	raw := jsonBytes(job)
 	if e := atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw); e != nil {
 		return Result{}, e
 	}
-	result, e := sshCall(ctx, n, "node-exec", raw)
+	var result Result
+	var e error
+	if job.ModelPolicy != "" {
+		var reply []byte
+		reply, e = workerTransport(ctx, c, n, job, raw)
+		if e == nil {
+			result, e = readNodeReceipt(job, raw, reply)
+		}
+	} else {
+		result, e = sshCall(ctx, n, "node-exec", raw)
+	}
 	if e == nil {
 		e = receiveCandidate(ctx, n, r, a, &result)
 	}
@@ -98,8 +107,11 @@ func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error)
 	if e != nil {
 		return Result{}, fmt.Errorf("%w: %v", recovery.ErrUnknown, e)
 	}
+	return readNodeReceipt(job, raw, b)
+}
+func readNodeReceipt(job dispatch, raw, b []byte) (Result, error) {
 	var out receipt
-	if e = decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
+	if e := decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
 		return Result{}, recovery.ErrUnknown
 	}
 	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.Valid()) {
@@ -134,7 +146,7 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		j.CommanderAdapter != c.CommanderAdapter || j.WorkerAdapter != c.WorkerAdapter || j.ProviderProfile != c.ProviderProfile {
 		return receipt{}, errors.New("remote adapter contract mismatch")
 	}
-	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 || j.Requests < 1 {
+	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.Run) || !hashRE.MatchString(j.Base) || len(j.Task.Write) > 0 && !safeID.MatchString(c.Publish[j.Project]) || j.Origin == "" || j.Timeout <= 0 {
 		return receipt{}, errors.New("invalid remote job")
 	}
 	dir := filepath.Join(home(), "node-jobs", j.ID)
@@ -188,12 +200,11 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		if e = validatePlan(c, req, []Task{t}, false); e != nil {
 			return Result{}, e
 		}
-		a := &Attempt{ID: j.ID, Node: "local"}
-		r := &Run{ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
+		a := &Attempt{ID: j.ID, Node: "local", Task: j.Task.ID, Kind: "worker", Revision: j.Revision}
+		r := &Run{Tasks: []Task{j.Task}, Revision: j.Revision, ModelPolicy: j.ModelPolicy, ID: "n" + j.ID, Request: req, Origin: j.Origin, Path: path, Instructions: j.Instructions}
 		if e = os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 			return Result{}, e
 		}
-		c.MaxRequests = min(c.MaxRequests, j.Requests)
 		jobCtx, cancel := context.WithTimeout(ctx, time.Duration(min(c.Timeout, j.Timeout))*time.Second)
 		defer cancel()
 		v, err := runLocalWorker(jobCtx, c, r, t, a, j.Previous)
@@ -277,6 +288,17 @@ func confirmPublication(ctx context.Context, path, remote, id string, res Result
 }
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
+	if one(t.Action, "", "jcode") {
+		if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || !adapter.ValidModel(r.WorkerModel) || verifyRoutes(res.Routes, r.WorkerModel) != nil {
+			return fmt.Errorf("%w: unverified remote worker model", recovery.ErrUnknown)
+		}
+		expected := assessWorker(t, r.Revision)
+		for _, row := range res.Routes {
+			if row.Turn != 1 || row.Reason != expected.Reason || row.Target != expected.Target || row.Kind != "worker" || row.Model != r.WorkerModel || row.Routed != r.WorkerModel || row.PolicyFingerprint != r.ModelPolicy {
+				return fmt.Errorf("%w: remote worker routing policy mismatch", recovery.ErrUnknown)
+			}
+		}
+	}
 	if len(t.Write) == 0 {
 		if res.GitRef != "" || res.Commit != "" || res.Hash != "" || len(res.Files) > 0 {
 			return errors.New("unexpected output for read task")

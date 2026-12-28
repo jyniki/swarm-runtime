@@ -13,22 +13,23 @@ python3 -I -B install.py install --bin "$swarm_bin"
 export PATH="$swarm_bin:$PATH"
 ```
 
-安装器需要 Python 3.11+，不需要 Go 或 Make。`package.json` 用来核对平台和程序摘要，不能替代来源核验。安装器创建 `swarmctl`、三个相对链接 `swarm`、`swarmd`、`swarm-mcp` 及 `.swarm-install.json`。任何同名文件已存在时请选择新目录。不会创建实例、修改 shell 启动文件或启动服务。使用项目仍需 Git；模型任务另需配置 Codex、Jcode 和三个原生端点。
+安装器需要 Python 3.11+，不需要 Go 或 Make。`package.json` 用来核对平台和程序摘要，不能替代来源核验。安装器创建 `swarmctl`、三个相对链接 `swarm`、`swarmd`、`swarm-mcp` 及 `.swarm-install.json`。任何同名文件已存在时请选择新目录。不会创建实例、修改 shell 启动文件或启动服务。使用项目仍需 Git；模型任务另需配置 Codex、Jcode 和两个原生端点。
 
-Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and three native endpoints.
+Installation requires Python 3.11+, without Go or Make. The bundled `package.json` checks platform and binary consistency, not publisher identity. The installer creates the four commands and a receipt. Use a fresh directory if any name is occupied. Installation does not start services, create state or edit your shell profile. Git is required for projects. Model tasks also require configured Codex, Jcode and two native endpoints.
 
 ## 模型任务前检查 / Before model tasks
 
-原生路由直接连接三个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。把示例地址替换为实际支持相应模型的服务地址。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`、`SWARM_CLASSIFIER_KEY`。不要把密钥写入 JSON。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换示例地址和两个模型名；判档由 Runtime 本地完成。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`。不要把密钥写入 JSON。
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace the example addresses with endpoints that serve the required models. Supply `SWARM_CONTROLLER_KEY`, `SWARM_WORKER_KEY` and `SWARM_CLASSIFIER_KEY` in the Runtime process environment. Keep secrets out of JSON.
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both addresses and model IDs. Runtime assesses each task locally. Supply `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` in the Runtime process environment. Keep secrets out of JSON.
 
 ```json
 {
   "providers": {
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
-    "classifier": "https://classifier.example/v1"
+    "controller_model": "your-provider/your-controller-model",
+    "worker_model": "your-provider/your-worker-model"
   }
 }
 ```

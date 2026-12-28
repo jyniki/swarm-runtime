@@ -21,17 +21,17 @@ func TestGoalDecisionExpiryAndRevision(t *testing.T) {
 		t.Fatal(g)
 	}
 }
-func TestRepairScopeAndLimits(t *testing.T) {
-	g := GoalState{Revision: 2, Budget: GoalBudget{MaxRepairs: 1, MaxAttempts: 3}, RepairLog: []GoalRepair{{GoalRevision: 1, Key: "gap"}}}
-	if g.RepairAction("gap", "worker", 2) != "retry_worker" || g.RepairAction("gap", "integration", 3) != "replan" {
-		t.Fatal("prior target prevented repair")
+
+func TestExplicitRepairAndAttemptLimits(t *testing.T) {
+	g := GoalState{Budget: GoalBudget{MaxRepairs: 1, MaxAttempts: 3}}
+	if g.RepairAction("worker", 2) != "retry_worker" || g.RepairAction("integration", 3) != "replan" {
+		t.Fatal("blocked affordable repair")
+	}
+	if g.RepairAction("review", 4) != "stop_budget" {
+		t.Fatal("started a replan without enough attempts")
 	}
 	g.Repairs = 1
-	if g.RepairAction("gap", "worker", 2) != "stop_budget" {
-		t.Fatal("budget ignored")
-	}
-	g.RepairLog = append(g.RepairLog, GoalRepair{GoalRevision: 2, Key: "gap"})
-	if g.RepairAction("gap", "review", 4) != "stop_no_progress" {
-		t.Fatal("gap repeated")
+	if g.RepairAction("worker", 2) != "stop_budget" {
+		t.Fatal("repair limit ignored")
 	}
 }
