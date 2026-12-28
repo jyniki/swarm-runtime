@@ -123,7 +123,7 @@ Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 
 Go 节点 `binary` 填 `swarmctl` 的绝对路径，使用自身 `config.json`。远端各自直接检出同一 SHA，配置同名项目，Git origin 规范化指纹必须一致。节点回执在 `node-jobs/<attempt>/receipt.json`，作业编号与请求指纹同时匹配才可复用。
 
-- `local` 限协调器本机；`remote` 强制 Worker 走远端；`auto` 和 `hybrid` 优先使用空闲本机并根据在途负载选其他节点。显式 `task.node` 可指定节点，集成与验收固定在协调器。各节点独立提供密钥，不经任务载荷分发。
+- `local` 限协调器本机；`remote` 强制 Worker 走远端；`auto` 和 `hybrid` 优先使用空闲本机并根据在途负载选其他节点。显式 `task.node` 可指定节点，集成与验收固定在协调器。默认只在总控配置模型；`nodes.rt_dev.model_access` 显式设为 `direct` 时，节点还须独立提供密钥。见[双机配置](dual-node.md#模型接入方式)。
 - 写任务默认本机。**只有明确获准的 Git 通道**才在节点配置 `candidate_push_remote: {"sample":"approved"}`，同时在协调器 `nodes.rt_dev` 配置 `candidate_fetch_remote: {"sample":"approved"}`。`approved` 指两端 Git 已存在且获准使用的 remote 名称，不是 URL。Go 节点用独立 commit-tree 和只允许新建的 `refs/swarm/candidates/<attempt>` 传递成果。协调器独立 fetch，校验 SHA、父提交、内容摘要与路径。候选引用不自动删除。实际推送前需核对仓库规则和授权，不能以此绕过提交、评审与保护分支流程。
 - 有未发布前驱补丁的步骤必须回协调器继续，强制远端时明确阻塞。网络失败后先查原回执，不用新编号重放未知任务。SSH 进程断开不保证远端自动停止。常驻服务若迁至远端，先停旧派工并核对剩余任务，不能同时启动两套协调器处理同一批任务。
 

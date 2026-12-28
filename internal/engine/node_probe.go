@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os/exec"
 	"runtime"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 // The probe carries identity and capability requirements only. No task,
 // repository contents, credentials or host paths are sent to an unverified peer.
 type probeRequest struct {
+	ModelAccess      string `json:"model_access,omitempty"`
 	Protocol         string `json:"protocol"`
 	Version          string `json:"version"`
 	Nonce            string `json:"nonce"`
@@ -29,6 +31,7 @@ type probeRequest struct {
 	WorkerChannel    string `json:"worker_channel,omitempty"`
 }
 type nodeReport struct {
+	ModelAccess      string `json:"model_access,omitempty"`
 	Protocol         string `json:"protocol"`
 	Version          string `json:"version"`
 	Instance         string `json:"instance"`
@@ -87,16 +90,24 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 		out.Write = true
 	}
 	if q.ModelPolicy != "" {
-		if q.WorkerChannel != workerChannelVersion {
+		if q.WorkerChannel != workerChannelVersion || !one(q.ModelAccess, "coordinator", "direct") {
 			return nodeReport{}, errors.New("missing worker channel")
 		}
 		out.WorkerChannel = workerChannelVersion
-		routes, err := checkRoutes(ctx, c)
-		if err != nil || routes.Fingerprint != q.ModelPolicy {
-			out.Error = "model policy mismatch"
+		out.ModelAccess = q.ModelAccess
+		if q.ModelAccess == "direct" {
+			routes, err := checkRoutes(ctx, c)
+			if err != nil || routes.Fingerprint != q.ModelPolicy {
+				out.Error = "model policy mismatch"
+				return out, nil
+			}
+		} else if _, err := exec.LookPath("jcode"); err != nil {
+			out.Error = "worker executable unavailable"
 			return out, nil
 		}
-		out.Policy = routes.Fingerprint
+		out.Policy = q.ModelPolicy
+	} else if q.WorkerChannel != "" || q.ModelAccess != "" {
+		return nodeReport{}, errors.New("unexpected worker channel")
 	}
 	out.Origin = q.Origin
 	out.Base = q.Base
@@ -116,6 +127,7 @@ func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash
 	q := probeRequest{Protocol: Protocol, Version: Version, Nonce: uid(), Project: project, Base: base, Origin: originHash, ModelPolicy: policy, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Action: action, Write: write}
 	if policy != "" {
 		q.WorkerChannel = workerChannelVersion
+		q.ModelAccess = n.modelAccess()
 	}
 	raw := jsonBytes(q)
 	sub, cancel := context.WithTimeout(ctx, 18*time.Second)
@@ -131,7 +143,7 @@ func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash
 	if v.Error != "" {
 		return nodeReport{}, fmt.Errorf("node preflight denied: %s", trim(v.Error, 100))
 	}
-	if v.WorkerChannel != q.WorkerChannel || v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
+	if v.ModelAccess != q.ModelAccess || v.WorkerChannel != q.WorkerChannel || v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
 		return nodeReport{}, errors.New("node preflight mismatch")
 	}
 	return v, nil
@@ -147,7 +159,7 @@ func nodesCLI(ctx context.Context, c Config, args []string) error {
 	name, project := args[1], args[2]
 	fs := flag.NewFlagSet("nodes check", flag.ContinueOnError)
 	base := fs.String("base", "", "full Git baseline")
-	models := fs.Bool("models", false, "compare checked routing fingerprints")
+	models := fs.Bool("models", false, "verify model access and worker channel")
 	write := fs.Bool("write", false, "check configured candidate channel without publishing")
 	if err := fs.Parse(args[3:]); err != nil {
 		return err

@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/recovery"
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-const workerChannelVersion = "grant/1"
+const workerChannelVersion = "worker/2"
 
 var errWorkerChannel = errors.New("worker grant unavailable")
 
@@ -24,6 +25,7 @@ type workerChannel struct {
 	in     *bufio.Reader
 	out    io.Writer
 	pin    string
+	policy string
 	seq    int
 	closed error
 }
@@ -92,7 +94,18 @@ func serveWorkerChannel(ctx context.Context, c Config, in io.Reader, out io.Writ
 	if decode(raw, &job) != nil || job.Protocol != Protocol || job.Instance != c.Instance || job.Version != Version || len(job.ModelPolicy) != 64 || !hashRE.MatchString(job.ModelPolicy) || !one(job.Task.Action, "", "jcode") {
 		return errWorkerChannel
 	}
+	if !adapter.ValidModel(job.WorkerModel) || !one(job.ModelAccess, "coordinator", "direct") {
+		return errWorkerChannel
+	}
 	peer := newWorkerChannel(reader, out, digest(raw))
+	if job.ModelAccess == "coordinator" {
+		peer.policy = job.ModelPolicy
+		c.Providers = adapter.Endpoints{WorkerModel: job.WorkerModel}
+		c.adapters = nil
+		c.keySources = providerSources{}
+	} else if c.Providers.WorkerModel != job.WorkerModel {
+		return errWorkerChannel
+	}
 	c.workerQuota = &workerQuota{peer: peer}
 	result, err := node(ctx, c, raw, false)
 	if err != nil {
@@ -135,9 +148,11 @@ func workerTransport(ctx context.Context, c Config, n Node, job dispatch, raw []
 }
 
 type workerGrants struct {
-	Fingerprint string `json:"fingerprint"`
-	Count       int    `json:"count"`
-	Stop        string `json:"stop"`
+	RoutesDigest string `json:"routes_digest,omitempty"`
+	Pending      bool   `json:"pending,omitempty"`
+	Fingerprint  string `json:"fingerprint"`
+	Count        int    `json:"count"`
+	Stop         string `json:"stop"`
 }
 
 func (g workerGrants) save(job dispatch) error {
@@ -150,7 +165,11 @@ func loadWorkerGrants(dir string, raw []byte) (workerGrants, error) {
 	if err != nil || decode(b, &g) != nil || !bytes.Equal(b, jsonBytes(g)) || g.Fingerprint != digest(raw) {
 		return workerGrants{}, errWorkerChannel
 	}
-	if g.Count < 0 || !one(g.Stop, "", "quota", "stop", "budget") || g.Stop == "quota" && g.Count == 0 {
+	var job dispatch
+	if decode(raw, &job) == nil && job.ModelAccess == "coordinator" && (len(g.RoutesDigest) != 64 || !hashRE.MatchString(g.RoutesDigest)) {
+		return workerGrants{}, errWorkerChannel
+	}
+	if g.Pending || g.Count < 0 || !one(g.Stop, "", "quota", "stop", "budget") || g.Stop == "quota" && g.Count == 0 {
 		return workerGrants{}, errWorkerChannel
 	}
 	return g, nil
@@ -170,7 +189,7 @@ func (r *Run) needsWorkerReceipt(a *Attempt) bool {
 }
 
 func (g workerGrants) matches(result Result, failed, recovering bool) bool {
-	if len(result.Routes) != g.Count {
+	if g.Pending || len(result.Routes) != g.Count || g.RoutesDigest != "" && g.RoutesDigest != routesDigest(result.Routes) {
 		return false
 	}
 	quota := g.Count > 0 && result.Routes[g.Count-1].Failure == "quota_exhausted"
@@ -189,6 +208,22 @@ func (g workerGrants) matches(result Result, failed, recovering bool) bool {
 func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, in io.Reader, out io.Writer) ([]byte, error) {
 	pin := digest(raw)
 	grants := workerGrants{Fingerprint: pin}
+	var relay *Relay
+	if job.ModelAccess == "coordinator" {
+		policy, err := checkRoutes(ctx, c)
+		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel {
+			return nil, errWorkerChannel
+		}
+		r := &Run{ID: job.Run, ModelPolicy: job.ModelPolicy, Tasks: []Task{job.Task}, Revision: job.Revision}
+		relay, err = relayHandler(ctx, c, r, &Attempt{ID: job.ID, Task: job.Task.ID, Kind: "worker"})
+		if err != nil {
+			return nil, err
+		}
+		defer relay.close()
+		grants.RoutesDigest = routesDigest(nil)
+	} else if job.ModelAccess != "direct" {
+		return nil, errWorkerChannel
+	}
 	if err := grants.save(job); err != nil {
 		return nil, err
 	}
@@ -196,7 +231,7 @@ func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, i
 		return nil, err
 	}
 	scan := bufio.NewScanner(in)
-	scan.Buffer(nil, 16<<20)
+	scan.Buffer(nil, 24<<20)
 	for scan.Scan() {
 		line := scan.Text()
 		if len(line) > 0 && line[0] == '{' {
@@ -208,6 +243,12 @@ func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, i
 		}
 		if grants.Stop != "" {
 			return nil, errWorkerChannel
+		}
+		if relay != nil {
+			if err := grants.generate(ctx, job, relay, line, out); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if grants.Count > 0 && line == fmt.Sprintf("quota %s %d", pin, grants.Count) {
 			c.workerQuota.stop()

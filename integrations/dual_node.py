@@ -75,14 +75,17 @@ base=Path(__file__).resolve().parent
 op=sys.argv[1]
 if op not in ('node-probe','node-exec','node-worker','node-receipt'):raise SystemExit(2)
 env=dict(HOME=str(base),SWARM_HOME=str(base/'state'),PATH='/usr/bin:/bin')
+if op in ('node-worker','node-probe'):
+    env.update(PATH=str(home/'.local/bin')+':/usr/bin:/bin')
 if op=='node-worker':
-    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home,key_sources=SOURCES)[1])
+    if DIRECT:
+        env.update(**demo_providers(home,key_sources=SOURCES)[1])
     checked(op,*FLAGS,stream=True,env=env,cwd=base)
     raise SystemExit(0)
 raw=sys.stdin.buffer.read()
 job=json.loads(raw)
-if job.get('model_policy') and op=='node-probe':
-    env.update(HOME=str(home),PATH=str(home/'.local/bin')+':/usr/bin:/bin',**demo_providers(home,key_sources=SOURCES)[1])
+if DIRECT and job.get('model_policy') and op=='node-probe':
+    env.update(**demo_providers(home,key_sources=SOURCES)[1])
 _,reply=checked(op,*(FLAGS if op=='node-probe' and job.get('model_policy') else []),input=raw,env=env,cwd=base)
 if op=='node-exec' and not job.get('model_policy') and job['Task']['id']=='lost':
     if not (base/'state/node-jobs'/job['ID']/'receipt.json').is_file():raise SystemExit(99)
@@ -316,17 +319,20 @@ assert not hub('for-each-ref')
     return result
 
 
-def peer_runner(release, expected, *, sources=None):
+def peer_runner(release, expected, *, sources=None, access='coordinator'):
     if release is not None and not re.fullmatch("[0-9a-f]{7,40}", release):
         raise ValueError("expected a 7-40 digit lowercase Git revision")
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("expected full binary SHA-256")
-    return (f"RELEASE={release!r}\nEXPECTED={expected!r}\nSOURCES={sources or {}!r}\nFLAGS={provider_arguments(sources)!r}\n"
+    if access != 'direct':
+        sources = {}
+    return (f"DIRECT={access == 'direct'!r}\nRELEASE={release!r}\nEXPECTED={expected!r}\nSOURCES={sources or {}!r}\nFLAGS={provider_arguments(sources)!r}\n"
             + PEER_RUNNER + inspect.getsource(demo_keys) + "\n" + inspect.getsource(demo_providers))
 
 
 def verify_peer(candidate, evidence, policy):
     if (evidence['key_sources'] != candidate['key_sources'] or evidence['baseline_sha'] != candidate['baseline'] or policy != candidate['routing']
+            or evidence['model_access'] != candidate['model_access']
             or evidence['local_tools'] != candidate['local_tools']
             or any(evidence['peer_tools'][k] != candidate['tools'][k] for k in ('jcode', 'git'))):
         raise RuntimeError('hybrid baseline, policy or tools changed before submission')
@@ -342,7 +348,8 @@ def main(argv=None, *, candidate=None, studio=None):
     parser.add_argument(
         "--git", action="store_true", help="Use only a new, disposable bare repo on the peer"
     )
-    parser.add_argument("--models", action="store_true", help="Compare native policies, no inference")
+    parser.add_argument("--models", action="store_true", help="Verify model access, no inference")
+    parser.add_argument('--model-access', choices=('coordinator','direct'), default='coordinator')
     parser.add_argument("--release", help="Use ~/.local/opt/swarm/<commit>/swarmctl on the Linux peer")
     parser.add_argument("--peer-sha256", required=True, help="Expected installed Linux swarmctl SHA-256")
     args = parser.parse_args(argv)
@@ -358,7 +365,7 @@ def main(argv=None, *, candidate=None, studio=None):
     if studio and not live:
         parser.error("Studio acceptance requires the stability gate")
     try:
-        runner = peer_runner(args.release, args.peer_sha256, sources=sources)
+        runner = peer_runner(args.release, args.peer_sha256, sources=sources, access=args.model_access)
     except ValueError as exc:
         parser.error(str(exc))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.host):
@@ -414,7 +421,7 @@ sha256,_=checked('init','--project',repo,env=dict(HOME=str(root),SWARM_HOME=str(
 cmd=[sys.executable,'-I','-B',str(root/'identify.py')]
 cfg=root/'state/config.json';c=json.loads(cfg.read_text())
 c.update(roots=[],workspace='git',worktrees=str(root/'trees'),actions={'identify':cmd},jcode_tools='write')
-if MODELS:
+if MODELS and DIRECT:
     c['providers'] = demo_providers(home,key_sources=SOURCES)[0]
 if CHANNEL:
     git('init','-q','--bare',str(root/'hub.git'))
@@ -518,6 +525,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
             )
             if args.models:
                 c["providers"] = providers
+                c['nodes']['peer']['model_access'] = args.model_access
             if args.git:
                 git("remote", "add", "hub", args.host + ":" + remote + "/hub.git")
                 c["nodes"]["peer"]["candidate_fetch_remote"] = {"demo": "hub"}
@@ -589,7 +597,7 @@ print(json.dumps(dict(sha=sha,worker=sha256)))
                     "protocol": health["protocol"],
                     "version": health["version"],
                 }
-                if live:
+                if args.models:
                     evidence["local_tools"] = {
                         key: subprocess.check_output([key,"--version"], env=env, cwd=root, timeout=8,
                                                      text=True).strip().splitlines()[0][:96]
@@ -605,6 +613,8 @@ print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=Tru
 """))
                 if args.models:
                     policy = cli("route-check")["routing"]
+                    assert health['worker_channel'] == 'worker/2' and health['model_access'] == args.model_access
+                    evidence.update(model_access=args.model_access, routing=policy)
                     assert health["model_policy"] == policy["policy_fingerprint"]
                     evidence["policy"] = health["model_policy"]
                 if live:

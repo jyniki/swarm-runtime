@@ -220,6 +220,7 @@ def evaluate(record, window, pin, *, restart=False, studio=False):
         assert all(record[k] is True for k in ('passed', 'local_cleanup', 'remote_cleanup'))
         assert record['local_sha256'] == pin['mac'] and record['remote_sha256'] == pin['linux']
         assert record['key_sources'] == pin['key_sources']
+        assert record['model_access'] == pin['model_access']
         assert record['policy'] == pin['policy'] and record['baseline_sha'] == pin['baseline']
         assert all(pin['tools'][k] == record['peer_tools'][k] for k in ('jcode', 'git'))
         assert pin['local_tools'] == record['local_tools']
@@ -296,11 +297,15 @@ def main():
     p.add_argument('--checksums-sha256', help='gateway: trusted SHA-256 of the release checksum list')
     p.add_argument('--host')
     p.add_argument('--node-version')
+    p.add_argument('--model-access', choices=('coordinator','direct'))
     p.add_argument('--studio-dir', type=Path, help='hybrid-once: run the Studio bridge instead of the CLI')
     p.add_argument('--offline-seconds', type=int, choices=(54, 120, 300), help='single offline or restart drill only')
     add_source_options(p)
     args = p.parse_args()
     args.key_sources = selected_sources(p, args)
+    hybrid = args.series in ('hybrid','hybrid-once')
+    if args.model_access and not hybrid:
+        p.error('--model-access requires hybrid or hybrid-once')
     if not __debug__:
         p.error('requires assertions')
     if args.series == 'gateway':
@@ -310,9 +315,9 @@ def main():
             p.error('gateway is synthetic and local only; omit --execute, --host and --node-version')
     elif args.checksums_sha256 is not None:
         p.error('--checksums-sha256 is only for the synthetic gateway')
-    elif not args.execute or not args.host or not args.node_version:
-        p.error('live series require --execute, --host and --node-version')
-    elif not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', args.host) or not re.fullmatch(r'v\d+\.\d+\.\d+', args.node_version):
+    elif not args.execute or not args.host or (not hybrid and not args.node_version):
+        p.error('live series require --execute and --host; remote coordinators also require --node-version')
+    elif not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', args.host) or args.node_version is not None and not re.fullmatch(r'v\d+\.\d+\.\d+', args.node_version):
         p.error('expected one SSH alias and an explicit Node version')
     if args.studio_dir and (args.series != 'hybrid-once' or not (args.studio_dir / 'Package.swift').is_file()):
         p.error('--studio-dir requires hybrid-once and a Studio source directory')
@@ -377,7 +382,8 @@ def run_series(args, out, release, pin, host, exe):
     node = common + ['--node-version', args.node_version]
     if restart:
         node.append('--restart-at-approval')
-    mac = common + ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models']
+    access = args.model_access or 'coordinator'
+    mac = common + ['--bin', str(release / 'swarmctl-darwin-arm64'), '--git', '--models', '--model-access', access]
     try:
         check_gateway(exe, out, summary, save, lambda: frozen(release))
         if args.series == 'gateway':
@@ -387,25 +393,25 @@ def run_series(args, out, release, pin, host, exe):
             return
         files = gateway_files(summary)
         summary['files'] = files
-        summary['active'] = 'preflight.json'
+        summary['active'] = 'fixed.json' if hybrid else 'preflight.json'
         save()
         check_inputs()
-        pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
-        assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
-        if pre['key_sources'] != args.key_sources:
-            raise RuntimeError('remote provider source changed before submission')
-        pin.update(key_sources=pre['key_sources'], policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['routing']['provider_version'] == 'native/5' and pin['routing']['classifier'] == 'swarm/task-v2'
         if hybrid:
-            summary['active'] = 'fixed.json'
-            save()
-            check_inputs()
             fixed, files['fixed.json'] = sample(out / 'fixed.json', 'dual', mac, 220)
             if (not all(fixed[k] is True for k in ('passed', 'remote_cleanup', 'local_cleanup'))
-                    or fixed['key_sources'] != pin['key_sources'] or fixed['live'] is not False or fixed['policy'] != pin['policy']
+                    or fixed['key_sources'] != args.key_sources or fixed['live'] is not False or fixed['policy'] != fixed['routing']['policy_fingerprint']
+                    or fixed['model_access'] != access or fixed['local_tools'] != pin['local_tools']
                     or fixed['local_sha256'] != pin['mac'] or fixed['remote_sha256'] != pin['linux']):
                 raise RuntimeError('fixed hybrid check did not match candidate or cleanup requirements')
-            pin['baseline'] = fixed['baseline_sha']
+            pin.update(baseline=fixed['baseline_sha'], key_sources=args.key_sources, model_access=access,
+                       policy=fixed['policy'], routing=fixed['routing'], tools=fixed['peer_tools'])
+        else:
+            pre, files['preflight.json'] = sample(out / 'preflight.json', 'managed', node, 100)
+            assert pre['cleanup'] and pre['generation_requests'] == 0 and pre['sha256'] == pin['linux']
+            if pre['key_sources'] != args.key_sources:
+                raise RuntimeError('remote provider source changed before submission')
+            pin.update(key_sources=pre['key_sources'], policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
+        assert pin['routing']['provider_version'] == 'native/5' and pin['routing']['classifier'] == 'swarm/task-v2'
         for i, window in enumerate(windows, 1):
             check_inputs()
             name = f'{i:02d}.json'

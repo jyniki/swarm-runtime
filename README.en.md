@@ -144,6 +144,8 @@ Use `swarmctl wait ID 900`, `swarmctl inspect ID` and `swarmctl evidence ID` to 
 
 ## Operations and development
 
+Remote Jcode workers send model requests to the coordinator over the existing SSH channel by default. Only the coordinator needs provider URLs and API keys. Set `nodes.<name>.model_access` to `direct` to use credentials configured on the worker instead. Both modes require a live coordinator. Run `swarmctl nodes check NODE PROJECT --models` to verify access without generating a response.
+
 Only fresh installations and same-version recovery are supported. Protocol, configuration, state and evidence must match. Keep the private instance and original repository together. For remote workers, check out the same commit on both hosts. Write tasks require an approved Git candidate channel. The coordinator verifies the parent, paths and digest before integration. See [remote validation](docs/remote-acceptance.md) and [operations](docs/operations.md).
 
 Run `make verify` for race tests and static checks, `make acceptance` for isolated integration tests and `make release-check RELEASE_DIR=/new/output` for local packages from a clean commit with cached modules. Cross-compilation is not native execution. Most detailed guides are in Chinese.

@@ -3,9 +3,12 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,53 @@ import (
 
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
+
+func TestCoordinatorRejectsUnboundAndRepeatedGenerations(t *testing.T) {
+	c, _ := fixture(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer PRIVATE_WORKER" {
+			t.Error("worker provider not pinned")
+		}
+		w.Header().Set("X-Private", "PRIVATE_HEADER")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"chat","model":"deepseek-flash","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer up.Close()
+	c.Providers = nativeEndpoints(t, up.URL)
+	policy, err := checkRoutes(t.Context(), c)
+	must(t, err)
+	job := dispatch{ID: uid(), Run: uid(), Task: task("read", "jcode"), ModelAccess: "coordinator", WorkerModel: testWorkerModel, ModelPolicy: policy.Fingerprint}
+	dir := filepath.Join(runDir(job.Run), job.ID)
+	must(t, os.MkdirAll(dir, 0700))
+	raw := jsonBytes(job)
+	stamp := " " + digest(raw) + " 1"
+	request := func(model string) string {
+		return "generate" + stamp + " " + base64.StdEncoding.EncodeToString(jsonBytes(object{"model": model, "messages": []object{{"role": "user", "content": "sample"}}})) + "\n"
+	}
+	valid := request(testWorkerModel)
+	for _, line := range []string{"grant" + stamp + "\n", request(testControllerModel), strings.Replace(valid, stamp, " wrong 1", 1), strings.Replace(valid, stamp, stamp+"0", 1)} {
+		if _, err := coordinateWorker(t.Context(), c, job, raw, strings.NewReader(line), io.Discard); err == nil || countRequests(job.Run) != 0 {
+			t.Fatal("invalid generation admitted")
+		}
+	}
+	var buf bytes.Buffer
+	_, err = coordinateWorker(t.Context(), c, job, raw, strings.NewReader(valid+valid), &buf)
+	if err == nil || countRequests(job.Run) != 1 || strings.Contains(buf.String(), "PRIVATE_") || strings.Contains(buf.String(), up.URL) {
+		t.Fatal("replay or private routing data reached peer")
+	}
+	var frame generationFrame
+	_, payload, ok := strings.Cut(buf.String(), "reply"+stamp+" ")
+	if !ok || decode([]byte(payload), &frame) != nil || !frame.End || frame.Route == nil || frame.Route.Effective != "unknown" || frame.Route.Failure != "" || !bytes.Contains(frame.Data, []byte("ok")) {
+		t.Fatal("missing JSON result or unconfirmed effort")
+	}
+	grants, err := loadWorkerGrants(dir, raw)
+	must(t, err)
+	grants.Pending = true
+	must(t, grants.save(job))
+	if _, err := loadWorkerGrants(dir, raw); err == nil {
+		t.Fatal("unresolved generation treated as completed")
+	}
+}
 
 func TestModelJobCannotBypassWorkerChannel(t *testing.T) {
 	c, _ := fixture(t)
@@ -32,7 +82,7 @@ func TestModelJobCannotBypassWorkerChannel(t *testing.T) {
 
 func TestCoordinatorWorkerPermits(t *testing.T) {
 	c, _ := fixture(t)
-	job := dispatch{ID: uid(), Run: uid()}
+	job := dispatch{ID: uid(), Run: uid(), ModelAccess: "direct"}
 	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	c.workerQuota = new(workerQuota)
 	c.MaxRequests = 2
@@ -75,7 +125,7 @@ func TestRemoteQuotaSurvivesInterruptedWorkerAndCoordinator(t *testing.T) {
 	r.Tasks[0].Action = "jcode"
 	r.Goal.AttemptsUsed = 1
 	must(t, en.store.record(r, "attempt.started", a))
-	job := dispatch{ID: a.ID, Run: r.ID, ModelPolicy: strings.Repeat("b", 64), Task: r.Tasks[0]}
+	job := dispatch{ID: a.ID, Run: r.ID, ModelAccess: "direct", ModelPolicy: strings.Repeat("b", 64), Task: r.Tasks[0]}
 	raw := jsonBytes(job)
 	must(t, os.MkdirAll(attemptDir(r, a), 0700))
 	must(t, atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw))
@@ -141,7 +191,7 @@ func TestWorkerSSHDisconnectIsUnknown(t *testing.T) {
 	c.workerQuota = new(workerQuota)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	job := dispatch{ID: uid(), Run: uid(), ModelPolicy: strings.Repeat("c", 64)}
+	job := dispatch{ID: uid(), Run: uid(), ModelAccess: "direct", ModelPolicy: strings.Repeat("c", 64)}
 	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	raw := jsonBytes(job)
 	for _, script := range []string{"exit 255", "read job; echo 'grant " + digest(raw) + " 1'; read reply; exit 255", "read job; sleep 10"} {
@@ -180,7 +230,7 @@ func TestWorkerGrantDeadline(t *testing.T) {
 func TestDefaultWorkerChannelBeyond128(t *testing.T) {
 	c, _ := fixture(t)
 	c.workerQuota = new(workerQuota)
-	job := dispatch{ID: uid(), Run: uid()}
+	job := dispatch{ID: uid(), Run: uid(), ModelAccess: "direct"}
 	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
 	raw := jsonBytes(job)
 	pin := digest(raw)

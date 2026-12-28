@@ -26,7 +26,7 @@ swarmctl studio setup --project /absolute/path/to/demo --name sample \
 
 模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 和 `unknown` 前缀（不区分大小写）与完整 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。正式任务和单次生成检查都只接受回执中的完整模型名 `gateway/team/code:2` 或实际发送的模型 ID `team/code:2`，不接受 `other/team/code:2` 或 `code:2`。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
 
-新实例的四项初始值均为空，健康检查中两端的 `provider` 和 `model` 均为 `unknown`。未配置时只可执行无需模型的任务。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
+新实例的四项初始值均为空，健康检查中两端的 `provider` 和 `model` 均为 `unknown`。发起模型任务的总控须完成配置；默认[集中接入](dual-node.md#模型接入方式)的远端 Worker 保留四项空值。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
 
 | 用途 | 环境变量 | 追加路径 | 请求模型 |
 | --- | --- | --- | --- |

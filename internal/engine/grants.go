@@ -34,7 +34,7 @@ func (c Config) workerPolicy(project string) ([]string, string) {
 	for id, n := range c.Nodes {
 		if one(project, n.Projects...) {
 			names = append(names, id)
-			peers[id] = Node{Host: n.Host, Binary: n.Binary, Fetch: map[string]string{project: n.Fetch[project]}}
+			peers[id] = Node{Host: n.Host, Binary: n.Binary, ModelAccess: n.modelAccess(), Fetch: map[string]string{project: n.Fetch[project]}}
 		}
 	}
 	slices.Sort(names)

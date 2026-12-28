@@ -11,10 +11,23 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 ```
 
 - 使用 `--release` 时只接受指定安装目录，拒绝软链和摘要漂移，不回退默认入口。Linux 初始化、探测、执行及读取回执分别打开程序、校验 SHA-256 并从同一文件描述符执行。未指定版本时仍须校验默认安装的摘要；两条示例按对应二进制分别取值。
-- 默认只跑固定只读动作。两端独立生成相同 Git 基线，核验来源、完整 SHA、版本和挑战。错来源与未知 SHA 在执行前拒绝。`swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]` 可独立预检。`--models` 核对两端的策略指纹，本身不发生成请求。
+- 默认只跑固定只读动作。两端独立生成相同 Git 基线，核验来源、完整 SHA、版本和挑战。错来源与未知 SHA 在执行前拒绝。`swarmctl nodes check NODE PROJECT [--base SHA] [--models] [--write]` 可独立预检。`--models` 核对接入方式和通道，不发生成请求。
 - `--git` 在此次 Linux 临时目录创建专用裸仓库。远端 Worker 仅创建 `refs/swarm/candidates/<attempt>`，本机经 SSH Git 取回，检查提交、唯一父提交、补丁摘要、文件清单及范围，再集成到 Worktree。只清理本次 Demo 的引用并校验旧值；真实通道不自动清理。新代码拒绝多个推送地址和执行期间目的地漂移，不随推标签。两端都更新后才能将发送侧限制计入跨机验收。
 - 固定故障样本在远端写完回执后断开专属 SSH 子进程。Run 阻塞、原尝试状态未知；同键重投不新增 Run，禁止直接重试，`recover` 用原尝试取回结果。固定动作日志、回执数、临时 Worktree 和双方清理独立核对。
-- 真实模型改用[单次远端验收](stability-gate.md#单次远端验收)的 `hybrid-once`，会使用两端已经配置的模型并产生费用。该模式可追加 `--studio-dir /absolute/path/to/swarm-studio`，由独立 Swift 原生桥提交唯一的模型任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
+- 真实模型改用[单次远端验收](stability-gate.md#单次远端验收)的 `hybrid-once`，会产生模型调用。该模式可追加 `--studio-dir /absolute/path/to/swarm-studio`，由独立 Swift 原生桥提交唯一的模型任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
+
+### 模型接入方式
+
+协调器的 `nodes.<节点名>.model_access` 决定谁连接供应商。它与 `hybrid`、`remote` 这样的执行位置无关。切换方式需重新授权 Studio 混合或远端执行。两种方式都要求同版 `worker/2`，不自动回退。
+
+| 配置 | 协调器 | Worker 节点 |
+| --- | --- | --- |
+| `coordinator`（省略时默认） | 保存模型服务地址与密钥来源，判断任务强度并请求绑定的 Worker 模型 | 使用 `init` 的空 `providers`，只需 Jcode、项目、Git 和同版 Runtime；预检回显协调器策略指纹，不声称本地 Provider 可用 |
+| `direct`（显式选择） | 检查策略一致并逐次许可 | 自行配置对应服务和密钥，独立核验指纹并调用供应商 |
+
+集中模式下，远端 Jcode 的模型输入（可能含代码或工具结果）经本次 SSH 连接返回协调器，响应沿同一连接返回节点。节点不能选择上游地址、请求头或其他模型。仅向可信节点派工。双机验收脚本默认使用集中模式；直连追加 `--model-access direct`。
+
+关闭 Studio 不会停止独立运行的总控。若 Mac 承担总控，离线后两种模式均不能继续获得新的推理或许可。需要 Mac 离线期间交付时，在远端独立运行总控并在那里提供模型配置，另验 `offline-once`。
 
 ### 每台机器独立选择官方变量
 
@@ -27,17 +40,17 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
   --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY
 ```
 
-参数只填变量名。也可按通道选择 `OPENAI_API_KEY`，具体绑定规则见[原生 CLI](model-chain.md#原生-cli-选择官方变量)。未指定的通道只读自己的默认变量。双机脚本只传选择的名称，两台机器的值可不同。混合执行需要本机、远端非交互 SSH 进程各自提供所选变量；托管预检还要求远端 systemd 用户服务能读取相应变量。不要依赖登录 shell、SSH 转发或个人 CLI 登录。预检不会配置用户环境。
+参数只填变量名。也可按通道选择 `OPENAI_API_KEY`，具体绑定规则见[原生 CLI](model-chain.md#原生-cli-选择官方变量)。默认混合执行只在总控读取这些变量。显式直连时远端非交互 SSH 进程也须提供所选变量，值可不同。远端托管总控要求当地 systemd 用户服务能读取相应变量。预检不会配置用户环境。
 
-单独测试 Go 节点时，变量名放在 `nodes` 之后、`check` 之前，例如 `swarmctl nodes --worker-key-env DEEPSEEK_API_KEY check peer demo --models`。只列节点或不带 `--models` 时拒绝这些选项。自定义节点入口须在远端为 `node-probe` 和 `node-worker` 显式提供相应选项；本机 CLI 的选择不会自动改变远端启动参数。`node-exec` 和 `node-receipt` 不需要模型凭据。
+单独测试 Go 节点时，变量名放在 `nodes` 之后、`check` 之前，例如 `swarmctl nodes --worker-key-env DEEPSEEK_API_KEY check peer demo --models`。仅直连时才需要在自定义远端入口为 `node-probe` 和 `node-worker` 提供相应选项。`node-exec` 和 `node-receipt` 不需要模型凭据。
 
 ### 远端模型逐次许可
 
-Go 节点的模型预检必须确认 `worker_channel: grant/1`。模型任务使用双向 `node-worker`，固定动作使用 `node-exec`，核销仍用 `node-receipt`。两端必须同时更新，缺少能力时不派发模型任务。自定义 SSH 包装程序必须直接转发标准输入输出，不能先读到 EOF 或暂存整个输出。密钥只从节点本机获取。
+Go 节点的模型预检必须确认 `worker_channel: worker/2` 和 `model_access`。模型任务使用双向 `node-worker`，固定动作使用 `node-exec`，核销仍用 `node-receipt`。自定义 SSH 包装程序必须直接转发标准输入输出，不能先读到 EOF 或暂存整个输出。
 
 每次生成和工具续调都在原 SSH 连接上按派发摘要和递增序号申请一次许可。协调器核对当前 Run 的停止状态和显式限制，持久记录一次后才允许发送。没有固定 4 次预留。已发放的许可不因丢包而退款。断线、超时或错序不能继续申请；缺失最终回执时优先取回原尝试，禁止以新尝试代替核销。远端额度信号到达协调器之前已获准的请求可能继续完成。
 
-协调器在每次远端模型尝试目录内原子写入 `grants.json`，只记录派发摘要、累计许可次数和停止原因。收到额度耗尽信号后即使丢失最终回执、协调器重启，也不能继续派工或只凭 `confirmed-inactive` 恢复执行。用 `recover` 取回原回执；若本机许可记录缺失、损坏，或回执的请求条数、额度信号与记录冲突，结果保持未知，不接收 Git 候选。若断线先于额度信号到达，仍可从原始失败回执确认额度耗尽。固定动作不依赖该记录。
+协调器在每次远端模型尝试目录内原子写入 `grants.json`，记录派发摘要、累计许可次数和停止原因。集中模式另存进行中标志与路由证据摘要。收到额度耗尽信号后即使丢失最终回执、协调器重启，也不能继续派工或只凭 `confirmed-inactive` 恢复执行。用 `recover` 取回原回执；若记录缺失、损坏、仍在请求中或回执与记录冲突，结果保持未知，不接收 Git 候选。直连模式若断线先于额度信号到达，仍可从原始失败回执确认额度耗尽。固定动作不依赖该记录。
 
 本机可用 `python3 -B integrations/test_worker_channel.py bin/swarmctl` 验证。需要安装 Jcode。测试使用多个独立 Go 进程、临时 Git 仓库和回环模型，以本地进程替代 SSH。覆盖两种混合方向、两个远端角色、主动设定的请求上限和正常交付。丢回执样本在核销前后分别重启协调器：先拒绝与许可不符的回执，再以原尝试恢复额度阻塞或 Git 交付。该结果不代表真实双机或真实模型验收。
 

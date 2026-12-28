@@ -125,11 +125,19 @@ type Config struct {
 	workerQuota      *workerQuota
 }
 type Node struct {
-	Fetch    map[string]string `json:"candidate_fetch_remote,omitempty"`
-	Host     string            `json:"host"`
-	Binary   string            `json:"binary"`
-	Projects []string          `json:"projects"`
-	Slots    int               `json:"slots"`
+	ModelAccess string            `json:"model_access,omitempty"`
+	Fetch       map[string]string `json:"candidate_fetch_remote,omitempty"`
+	Host        string            `json:"host"`
+	Binary      string            `json:"binary"`
+	Projects    []string          `json:"projects"`
+	Slots       int               `json:"slots"`
+}
+
+func (n Node) modelAccess() string {
+	if n.ModelAccess == "" {
+		return "coordinator"
+	}
+	return n.ModelAccess
 }
 
 func defaults() Config {
@@ -176,6 +184,9 @@ func configWithSources(sources providerSources) (Config, error) {
 		return c, errors.New("invalid workspace")
 	}
 	for id, n := range c.Nodes {
+		if !one(n.modelAccess(), "coordinator", "direct") {
+			return c, fmt.Errorf("invalid model access for node %q", id)
+		}
 		if !safeID.MatchString(id) || id == "local" || !safeID.MatchString(n.Host) || !regexp.MustCompile(`^(/[a-zA-Z0-9_.-]+)+$`).MatchString(n.Binary) || n.Slots < 1 {
 			return c, fmt.Errorf("invalid SSH node %q", id)
 		}
