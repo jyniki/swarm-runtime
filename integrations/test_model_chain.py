@@ -361,7 +361,13 @@ def verify_repair(ctl, cmd, root, rid, calls):
     goal = run["goal"]
     assert len(ctl("list")) == 1 and run["state"] == "ready" and goal["verified"]
     assert run["revision"] == 2 and goal["revision"] == 1 and goal["repairs"] == 1
-    assert goal["repairs_log"][0]["kind"] == "review_rejected"
+    repair, = goal["repairs_log"]
+    assert (repair["kind"], repair["progress"], repair["reason"], repair["strategy"]) == (
+        "review_rejected", "unknown", "first_observation", "replan")
+    defect = repair["defect"]
+    assert (defect["expected"], defect["actual"]) == ("review_accepted", "review_rejected")
+    assert defect["artifacts"] == [goal["revisions"][0]["delivery_hash"]]
+    assert len(bytes.fromhex(defect["evidence"])) == 32
     assert goal["revisions"][0]["delivery_hash"] != goal["delivery_hash"]
     assert not cmd("git", "status", "--porcelain")
     work = Path(run["delivery"])

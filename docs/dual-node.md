@@ -16,6 +16,14 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 - 固定故障样本在远端写完回执后断开专属 SSH 子进程。Run 阻塞、原尝试状态未知；同键重投不新增 Run，禁止直接重试，`recover` 用原尝试取回结果。固定动作日志、回执数、临时 Worktree 和双方清理独立核对。
 - 真实模型改用[单次远端验收](stability-gate.md#单次远端验收)的 `hybrid-once`，会产生模型调用。该模式可追加 `--studio-dir /absolute/path/to/swarm-studio`，由独立 Swift 原生桥提交唯一的模型任务。每个入口要求 1 Run、2 个执行时间重叠的成功 Worker、1 次集成，独立重放验证并核验原检出干净。Studio 桥不等于窗口实操。
 
+### Studio 检查节点
+
+`GET /v1/projects` 只列授权。`execution_mode=hybrid|remote` 的 Studio 项目同时返回 `worker_nodes`（远端名）和 `node_access`（逐节点的 `coordinator|direct`）。`hybrid` 还允许在总控所在主机执行。列表、恢复连接和切视图均不主动探测。
+
+在「节点与模型」单击「检查节点」才会发起 `GET /v1/projects/{project}/nodes/{node}?base={完整提交}`。仅限该项目具备控制权的 Studio 授权，校验来源、基线和节点策略；不能传主机或路径。总控检查本地模型配置和已配置的取回通道，经 SSH 发起挑战，核对远端仓库、执行器、模型接入方式和候选通道。检查不创建 Run、不请求生成、不推送，不能证明供应商有额度或 Git 实际可写。
+
+响应绑定 `project`、`base`、`node`、`model_access`、`checked_at` 和配置并发 `slots`。`status=ready` 时 `worker_channel=worker/2`、`worker_adapter=jcode`，`candidate_push` 独立表示是否通过候选推送配置检查；为假时不能把写任务交给该节点。`model_unavailable`、`git_unavailable`、`unavailable` 分别提示检查模型配置、仓库与候选通道、节点连接及执行器，均不返回可用能力。检查结果不替代派工时的再次核验。
+
 ### 模型接入方式
 
 协调器的 `nodes.<节点名>.model_access` 决定谁连接供应商。它与 `hybrid`、`remote` 这样的执行位置无关。切换方式需重新授权 Studio 混合或远端执行。两种方式都要求同版 `worker/2`，不自动回退。

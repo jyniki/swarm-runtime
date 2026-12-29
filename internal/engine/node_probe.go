@@ -101,7 +101,8 @@ func probeNode(ctx context.Context, c Config, raw []byte) (nodeReport, error) {
 				out.Error = "model policy mismatch"
 				return out, nil
 			}
-		} else if _, err := exec.LookPath("jcode"); err != nil {
+		}
+		if _, err := exec.LookPath("jcode"); err != nil {
 			out.Error = "worker executable unavailable"
 			return out, nil
 		}
@@ -141,7 +142,7 @@ func verifyPeer(ctx context.Context, c Config, n Node, project, base, originHash
 		return nodeReport{}, errors.New("unverified node response")
 	}
 	if v.Error != "" {
-		return nodeReport{}, fmt.Errorf("node preflight denied: %s", trim(v.Error, 100))
+		return nodeReport{}, &peerDenial{reason: trim(v.Error, 100)}
 	}
 	if v.ModelAccess != q.ModelAccess || v.WorkerChannel != q.WorkerChannel || v.Policy != policy || v.Base != base || v.Origin != originHash || v.Write != write || v.CommanderAdapter != c.CommanderAdapter || v.WorkerAdapter != c.WorkerAdapter || v.ProviderProfile != c.ProviderProfile || (write || policy != "") && v.Engine != "go" {
 		return nodeReport{}, errors.New("node preflight mismatch")

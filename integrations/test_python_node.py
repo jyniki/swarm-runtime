@@ -72,6 +72,8 @@ os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
 ''')
         with_sources = (binary, 'nodes', *flags, 'check', 'peer', 'sample', '--models')
         before = {p.relative_to(jobs) for p in jobs.rglob('*')}
+        run(*with_sources, ok=False)
+        (root / 'jcode').symlink_to('/usr/bin/false')
         result = json.loads(run(*with_sources))
         assert result['engine'] == 'go' and result['worker_channel'] == 'worker/2' and result['model_access'] == 'direct'
         assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']

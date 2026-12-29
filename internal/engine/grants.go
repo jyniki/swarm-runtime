@@ -174,7 +174,7 @@ func (s *Grant) key(k string) string { return "scoped:" + s.Digest + ":" + k }
 func (s *Grant) caps() []string {
 	caps := []string{"projects", "runs", "events", "delivery"}
 	if s.Client == "studio" {
-		caps = append(caps, "inbox", "turns")
+		caps = append(caps, "inbox", "turns", "node_probe", "repair_evidence")
 	}
 	if s.Control {
 		caps = append(caps, "submit", "context")

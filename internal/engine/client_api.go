@@ -115,6 +115,11 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 				if g.ExecutionMode != "" {
 					names, _ := en.c.workerPolicy(g.Project)
 					project["execution_mode"], project["worker_nodes"] = g.ExecutionMode, names
+					access := make(map[string]string, len(names))
+					for _, name := range names {
+						access[name] = en.c.Nodes[name].modelAccess()
+					}
+					project["node_access"] = access
 				}
 				out = append(out, project)
 			}
@@ -131,6 +136,7 @@ func (en *Engine) clientAPI(grants []*Grant) http.Handler {
 		return valid
 	}
 	if principal.Client == "studio" {
+		m.HandleFunc("GET /v1/projects/{project}/nodes/{node}", en.projectNodeHandler(grants))
 		en.registerQuestions(m, principal)
 		m.HandleFunc("GET /v1/runs/{id}/turns", func(w http.ResponseWriter, q *http.Request) {
 			if _, grant, ok := snapshot(w, q, q.PathValue("id")); ok {
