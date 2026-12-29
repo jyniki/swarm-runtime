@@ -216,7 +216,7 @@ Linux amd64 在本机只做交叉构建与包内容验证，未冒充 Linux 原�
 - 前批单独记录（Studio `b7a625e`、Runtime `602b9f5`，不计入本次验包）：Swift 核心和配套程序直连 `https://api.deepseek.com/v1`，查询到两个模型。对 `deepseek/deepseek-flash` 发起一次独立生成，固定请求上限为 64 token，结果为 `generated`。未创建实例；缺少总控时仍拒绝建项。该结果不能证明双端任务或原生窗口操作。
 - Build 27 的 99 项 Swift 测试通过（`b7a625e` 至 `902446e` 仅文档变更）。实例、版本、协议、绑定和策略共七种异常场景只访问 `/v1/health`。Go 管理客户端及 Multica Profile 另验版本缺失、旧版、未来版本，均无业务请求。健康和诊断 JSON Schema 同样只接受当前发行版本。
 - 评审拒绝专项独立完成 1 次返工，复用 1 项成果，总计 3 次 Worker 执行、2 次集成，不计入下方正常样本。
-- 配对验收中，四次 Worker 请求均为目标 `medium`、发送 `high`、回环服务声明 `low`。两次总控生成没有服务声明，明确记录 `unknown`。重启后按次核对记录。详见[服务声明边界](model-chain.md#服务报告的生效档位)。
+- 配对验收中，四次 Worker 请求均为目标 `medium`、发送 `high`、回环服务声明 `low`。两次总控生成没有服务声明，明确记录 `unknown`。重启后按次核对记录。详见[服务声明边界](model-chain.md#观测边界)。
 
 ## 能力与复验方式
 

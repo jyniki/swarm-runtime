@@ -18,7 +18,7 @@ import (
 const (
 	testControllerModel = "openai/gpt-6.3-astra"
 	testWorkerModel     = "deepseek/deepseek-flash"
-	testClassifierModel = "swarm/task-v2"
+	testClassifierModel = "swarm/task-v3"
 )
 
 func nativeEndpoints(t *testing.T, url string) adapter.Endpoints {
@@ -45,7 +45,7 @@ func TestPreflightAndDrift(t *testing.T) {
 	ctx := t.Context()
 	status, checks, err := probeRoutes(ctx, c)
 	must(t, err)
-	if status.Fingerprint == "" || status.Version != "native/7" || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 2 {
+	if status.Fingerprint == "" || status.Version != "native/8" || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 2 {
 		t.Fatal(status, checks)
 	}
 	for i, stage := range []string{"controller", "worker"} {
@@ -139,7 +139,7 @@ func TestRoleRelay(t *testing.T) {
 		t.Fatal("wrong reservation or call count", countRequests(r.ID), calls.Load(), p.snapshot())
 	}
 	rows := p.snapshot()
-	if len(rows) != 2 || verifyRoutes(rows, testControllerModel, "responses") != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Effective != "unknown" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" || rows[0].Reason != "complex_goal" || rows[1].Reason != rows[0].Reason {
+	if len(rows) != 2 || verifyRoutes(rows, testControllerModel, "responses") != nil || rows[0].Kind != "controller" || rows[0].Requested != "low" || rows[0].Target != "high" || rows[0].Sent != "high" || rows[0].Verification != "sent" || rows[0].Tokens != 9 || rows[0].Served != "gpt-6.3-astra" || rows[1].Requested != "medium" || rows[1].Sent != "high" || rows[0].Reason != "complex_goal" || rows[1].Reason != rows[0].Reason {
 		t.Fatal(rows)
 	}
 }

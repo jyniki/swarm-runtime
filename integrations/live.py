@@ -380,7 +380,7 @@ def exercise(exe, destination, *, entry="cli", studio=None, multica=None, questi
                 verify_routes(attempts, evidence["calls"], policy)
                 summary["verified_routes"] = True
                 summary["service_effort_reports"] = sum(
-                    c["effective_effort"] != "unknown" for c in evidence["calls"]
+                    c["reported_effort"] != "unknown" for c in evidence["calls"]
                 )
                 stability_gate.verify_local_gateway(exe, gateway, receipt, policy)
                 summary["gateway_rechecked"] = True
@@ -415,7 +415,7 @@ def offline_route(exe, providers, sources):
             return 'invalid', None
         policy = status['routing']
         fingerprint = policy['policy_fingerprint']
-        if (policy['provider_version'] != 'native/7' or policy['classifier'] != 'swarm/task-v2'
+        if (policy['provider_version'] != 'native/8' or policy['classifier'] != 'swarm/task-v3'
                 or not re.fullmatch('[0-9a-f]{64}', fingerprint)):
             return 'runtime_mismatch', None
         return 'valid', fingerprint

@@ -94,8 +94,10 @@ func TestModelKitEvidenceAcrossFrames(t *testing.T) {
 			relayResponse(httptest.NewRecorder(), res, &row, model, func() {})
 			var fields map[string]any
 			must(t, json.Unmarshal(jsonBytes(row), &fields))
+			_, obsoleteEffort := fields["effective_effort"]
+			_, obsoleteSource := fields["evidence_source"]
 			n, ok := fields["reasoning_tokens"]
-			if !ok || (tc.count < 0 && n != nil) || (tc.count >= 0 && n != float64(tc.count)) || fields["reported_effort"] != tc.reported || fields["mapped_effort"] != "high" || fields["evidence_source"] != tc.source || row.Effective != "unknown" {
+			if !ok || (tc.count < 0 && n != nil) || (tc.count >= 0 && n != float64(tc.count)) || fields["reported_effort"] != tc.reported || fields["mapped_effort"] != "high" || fields["verification"] != tc.source || obsoleteEffort || obsoleteSource {
 				t.Fatal(fields)
 			}
 		})
@@ -103,16 +105,25 @@ func TestModelKitEvidenceAcrossFrames(t *testing.T) {
 }
 
 func TestRouteRequiresExplicitNullableUsage(t *testing.T) {
-	row := Route{Kind: "worker", Model: testWorkerModel, Agent: "jcode", Provider: "deepseek", Protocol: "chat/completions", Target: "medium", Reason: "acceptance", Sent: "high", Effective: "unknown", Routed: testWorkerModel, Served: "deepseek-flash", Status: 200, Turn: 1}
+	row := Route{Kind: "worker", Model: testWorkerModel, Agent: "jcode", Provider: "deepseek", Protocol: "chat/completions", Target: "medium", Reason: "acceptance", Sent: "high", Routed: testWorkerModel, Served: "deepseek-flash", Status: 200, Turn: 1}
 	row.Issue = "none"
-	row.Mapped, row.Reported, row.Source = "high", "unknown", "sent"
+	row.Mapped, row.Reported, row.Verification = "high", "unknown", "sent"
 	var decoded Route
+	messages := row
+	messages.Protocol = "messages"
+	if !messages.validReasoningEvidence() {
+		t.Fatal("valid messages receipt rejected")
+	}
+	messages.Reported, messages.Verification = "high", "reported"
+	if messages.validReasoningEvidence() {
+		t.Fatal("messages cannot report a reasoning level")
+	}
 	data := jsonBytes(row)
 	must(t, decode(data, &decoded))
 	must(t, verifyRoutes([]Route{decoded}, testWorkerModel, "chat/completions"))
 	var fields object
 	must(t, json.Unmarshal(data, &fields))
-	for _, key := range []string{"agent", "provider", "protocol", "reasoning_tokens", "effort_issue", "mapped_effort", "reported_effort", "evidence_source", "effective_effort"} {
+	for _, key := range []string{"agent", "provider", "protocol", "reasoning_tokens", "effort_issue", "mapped_effort", "reported_effort", "verification"} {
 		old := fields[key]
 		delete(fields, key)
 		var candidate Route
@@ -136,11 +147,16 @@ func TestMappingSurvivesUnconfirmedTransport(t *testing.T) {
 	}
 	row := Route{Kind: "worker", Agent: adapter.Jcode, Provider: "deepseek", Model: ep.WorkerModel, Protocol: "chat/completions", Requested: "low"}
 	row.recordDecision(d, res, err)
-	if !row.validEffectiveEffort() || row.Mapped != "high" || row.Sent != "unknown" || row.Effective != "unknown" || row.Routed != "unknown" || row.Source != "unknown" {
+	if !row.validReasoningEvidence() || row.Mapped != "high" || row.Sent != "unknown" || row.Routed != "unknown" || row.Verification != "unknown" {
 		t.Fatal(row)
 	}
+	unmapped := row
+	unmapped.Mapped, unmapped.Target = "unknown", "max"
+	if unmapped.validReasoningEvidence() {
+		t.Fatal("unmapped target contradicts reason")
+	}
 	row.Sent = "high"
-	if row.validEffectiveEffort() {
+	if row.validReasoningEvidence() {
 		t.Fatal("unconfirmed transport marked sent")
 	}
 }
@@ -156,7 +172,7 @@ func TestOnlyExplicitEffortRejectionMarksUnsupported(t *testing.T) {
 			raw := jsonBytes(object{"error": object{"code": tc.code, "param": tc.param}})
 			row := Route{Protocol: wire}
 			row.recordDecision(adapter.Decision{Mapped: "high", Sent: "high", Model: testWorkerModel}, &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil)
-			if (row.Source == "unsupported") != tc.unsupported || (row.Failure == "effort_unsupported") != tc.unsupported || row.Effective != "unknown" {
+			if (row.Verification == "unsupported") != tc.unsupported || (row.Failure == "effort_unsupported") != tc.unsupported {
 				t.Fatal(wire, tc, row)
 			}
 		}

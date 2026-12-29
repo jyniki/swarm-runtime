@@ -2,7 +2,7 @@ package routing
 
 import (
 	"strings"
-	"unicode/utf8"
+	"unicode"
 )
 
 type Work struct {
@@ -13,8 +13,23 @@ type Work struct {
 
 type Assessment struct{ Target, Reason string }
 
+func textUnits(text string) int {
+	units, letters := 0, 0
+	for _, r := range text {
+		switch {
+		case unicode.IsSpace(r):
+			continue
+		case unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana):
+			units++
+		default:
+			letters++
+		}
+	}
+	return units + (letters+3)/4
+}
+
 func Assess(w Work) Assessment {
-	size := utf8.RuneCountInString(strings.TrimSpace(w.Goal)) + utf8.RuneCountInString(strings.TrimSpace(w.Acceptance))
+	size := textUnits(w.Goal) + textUnits(w.Acceptance)
 	var reason string
 	switch {
 	case w.Writes >= 5 || w.Dependencies >= 4 || size >= 4096:

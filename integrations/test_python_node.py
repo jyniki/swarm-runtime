@@ -46,7 +46,7 @@ def main():
                    Task=dict(action='head'), Timeout=10, **bindings)
         raw = json.dumps(job).encode()
         jobs = root / 'state/node-jobs'
-        for change in [dict(protocol='swarm/5'), dict(version='4.0.0-alpha.6'), dict(worker_adapter='other'),
+        for change in [dict(protocol='swarm/5'), dict(version='4.0.0-alpha.7'), dict(worker_adapter='other'),
                        dict(model_policy='b'*64), dict(Task=dict(action='jcode'))]:
             run(sys.executable, peer, 'node-exec', data=json.dumps(job | change).encode(), ok=False)
             assert not jobs.exists()
@@ -76,7 +76,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
         run(*with_sources, ok=False)
         (root / 'jcode').symlink_to('/usr/bin/false')
         result = json.loads(run(*with_sources))
-        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/4' and result['model_access'] == 'direct'
+        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/5' and result['model_access'] == 'direct'
         assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']
         env.pop('DEEPSEEK_API_KEY')
         env.update(SWARM_CONTROLLER_KEY='other', SWARM_WORKER_KEY='other')

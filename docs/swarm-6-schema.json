@@ -11,7 +11,7 @@
     { "$ref": "#/$defs/turnPage" }
   ],
   "$defs": {
-    "runtimeVersion": {"const": "4.0.0-alpha.7"},
+    "runtimeVersion": {"const": "4.0.0-alpha.8"},
     "evidence": {
       "type": "object",
       "required": ["schema", "run_id", "goal_id", "goal_revision", "revision", "base", "delivery_hash", "state", "configured_checks_passed", "calls"],
@@ -50,12 +50,12 @@
     },
     "effortAgreement": {
       "anyOf": [
-        {"properties": {"sent_effort": {"const": "unknown"}, "reported_effort": {"const": "unknown"}, "effective_effort": {"const": "unknown"}}},
-        {"properties": {"sent_effort": {"const": "low"}, "reported_effort": {"enum": ["unknown", "low"]}, "effective_effort": {"enum": ["unknown", "low"]}}},
-        {"properties": {"sent_effort": {"const": "medium"}, "reported_effort": {"enum": ["unknown", "medium"]}, "effective_effort": {"enum": ["unknown", "medium"]}}},
-        {"properties": {"sent_effort": {"const": "high"}, "reported_effort": {"enum": ["unknown", "high"]}, "effective_effort": {"enum": ["unknown", "high"]}}},
-        {"properties": {"sent_effort": {"const": "xhigh"}, "reported_effort": {"enum": ["unknown", "xhigh"]}, "effective_effort": {"enum": ["unknown", "xhigh"]}}},
-        {"properties": {"sent_effort": {"const": "max"}, "reported_effort": {"enum": ["unknown", "max"]}, "effective_effort": {"enum": ["unknown", "max"]}}}
+        {"properties": {"sent_effort": {"const": "unknown"}, "reported_effort": {"const": "unknown"}}},
+        {"properties": {"sent_effort": {"const": "low"}, "reported_effort": {"enum": ["unknown", "low"]}}},
+        {"properties": {"sent_effort": {"const": "medium"}, "reported_effort": {"enum": ["unknown", "medium"]}}},
+        {"properties": {"sent_effort": {"const": "high"}, "reported_effort": {"enum": ["unknown", "high"]}}},
+        {"properties": {"sent_effort": {"const": "xhigh"}, "reported_effort": {"enum": ["unknown", "xhigh"]}}},
+        {"properties": {"sent_effort": {"const": "max"}, "reported_effort": {"enum": ["unknown", "max"]}}}
       ]
     },
     "effortEvidence": {
@@ -63,29 +63,24 @@
         {"properties": {"effort_issue": {"const": "none"}}},
         {"properties": {"effort_issue": {"enum": ["invalid_report", "conflicting_reports"]}, "reported_effort": {"const": "unknown"}}},
         {"properties": {"effort_issue": {"const": "invalid_usage"}, "reasoning_tokens": {"type": "null"}}},
-        {"properties": {"effort_issue": {"const": "invalid_confirmation"}, "effective_effort": {"const": "unknown"}}},
         {"properties": {"effort_issue": {"const": "unsupported"}, "http_status": {"enum": [400, 422]}, "failure": {"const": "effort_unsupported"}}, "required": ["failure"]}
       ],
       "if": {"properties": {"effort_issue": {"const": "unsupported"}}},
-      "then": {"properties": {"evidence_source": {"const": "unsupported"}}},
+      "then": {"properties": {"verification": {"const": "unsupported"}}},
       "else": {
         "properties": {"failure": {"not": {"const": "effort_unsupported"}}},
         "if": {"anyOf": [{"properties": {"effort_issue": {"const": "conflicting_reports"}}}, {"not": {"$ref": "#/$defs/effortAgreement"}}]},
-        "then": {"properties": {"evidence_source": {"const": "conflict"}}},
+        "then": {"properties": {"verification": {"const": "conflict"}}},
         "else": {
-          "if": {"properties": {"effective_effort": {"not": {"const": "unknown"}}}},
-          "then": {"properties": {"evidence_source": {"const": "confirmed"}}},
+          "if": {"properties": {"reported_effort": {"not": {"const": "unknown"}}}},
+          "then": {"properties": {"verification": {"const": "reported"}}},
           "else": {
-            "if": {"properties": {"reported_effort": {"not": {"const": "unknown"}}}},
-            "then": {"properties": {"evidence_source": {"const": "reported"}}},
+            "if": {"properties": {"reasoning_tokens": {"type": "integer", "minimum": 1}}},
+            "then": {"properties": {"verification": {"const": "observed"}}},
             "else": {
-              "if": {"properties": {"reasoning_tokens": {"type": "integer", "minimum": 1}}},
-              "then": {"properties": {"evidence_source": {"const": "observed"}}},
-              "else": {
-                "if": {"properties": {"sent_effort": {"const": "unknown"}}},
-                "then": {"properties": {"evidence_source": {"const": "unknown"}}},
-                "else": {"properties": {"evidence_source": {"const": "sent"}}}
-              }
+              "if": {"properties": {"sent_effort": {"const": "unknown"}}},
+              "then": {"properties": {"verification": {"const": "unknown"}}},
+              "else": {"properties": {"verification": {"const": "sent"}}}
             }
           }
         }
@@ -94,7 +89,7 @@
     "call": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "agent", "provider", "protocol", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "effort_reason", "target_effort", "sent_effort", "mapped_effort", "reported_effort", "effective_effort", "reasoning_tokens", "effort_issue", "evidence_source", "http_status", "reported_tokens", "reported_usd"],
+      "required": ["kind", "agent", "provider", "protocol", "node", "turn", "request_index", "attempt_for_task", "task_index", "attempt_index", "revision", "attempt_status", "attempt_ms", "policy_fingerprint", "requested_model", "sent_model", "served_model", "requested_effort", "effort_reason", "target_effort", "sent_effort", "mapped_effort", "reported_effort", "reasoning_tokens", "effort_issue", "verification", "http_status", "reported_tokens", "reported_usd"],
       "oneOf": [
         {"properties": {"effort_reason": {"const": "bounded"}, "target_effort": {"const": "low"}}},
         {"properties": {"effort_reason": {"const": "acceptance"}, "target_effort": {"const": "medium"}}},
@@ -103,11 +98,12 @@
       ],
       "allOf": [
         {"$ref": "#/$defs/providerPrefix"},
+        {"if": {"properties": {"protocol": {"const": "messages"}}},
+         "then": {"properties": {"reported_effort": {"const": "unknown"}, "effort_issue": {"enum": ["none", "invalid_usage", "unsupported"]}}}},
         {"if": {"properties": {"kind": {"const": "controller"}}},
          "then": {"$ref": "#/$defs/controllerAgent"}, "else": {"$ref": "#/$defs/workerAgent"}},
         {
           "if": {"anyOf": [
-            {"properties": {"effective_effort": {"not": {"const": "unknown"}}}},
             {"properties": {"reported_effort": {"not": {"const": "unknown"}}}},
             {"properties": {"reasoning_tokens": {"type": "integer"}}},
             {"properties": {"effort_issue": {"not": {"enum": ["none", "unsupported"]}}}}
@@ -156,10 +152,9 @@
         "sent_effort": {"$ref": "#/$defs/text"},
         "mapped_effort": {"$ref": "#/$defs/text"},
         "reported_effort": {"$ref": "#/$defs/observedEffort"},
-        "effective_effort": {"$ref": "#/$defs/observedEffort"},
         "reasoning_tokens": {"type": ["integer", "null"], "minimum": 0},
-        "effort_issue": {"enum": ["none", "conflicting_reports", "invalid_report", "invalid_usage", "invalid_confirmation", "unsupported"]},
-        "evidence_source": {"enum": ["confirmed", "reported", "observed", "sent", "unsupported", "conflict", "unknown"]},
+        "effort_issue": {"enum": ["none", "conflicting_reports", "invalid_report", "invalid_usage", "unsupported"]},
+        "verification": {"enum": ["reported", "observed", "sent", "unsupported", "conflict", "unknown"]},
         "http_status": {"type": "integer", "minimum": 0, "maximum": 599},
         "failure": {"$ref": "#/$defs/text"},
         "reported_tokens": {"type": ["integer", "null"], "minimum": 1},
@@ -239,10 +234,10 @@
       "type": "object", "additionalProperties": false,
       "required": ["policy_version", "controller", "worker", "classifier", "effort"],
       "properties": {
-        "policy_version": {"const": "native/7"},
+        "policy_version": {"const": "native/8"},
         "controller": {"allOf": [{"$ref": "#/$defs/controllerAgent"}, {"$ref": "#/$defs/agentBinding"}]},
         "worker": {"allOf": [{"$ref": "#/$defs/workerAgent"}, {"$ref": "#/$defs/agentBinding"}]},
-        "classifier": {"const": "swarm/task-v2"}, "effort": {"const": "auto"}
+        "classifier": {"const": "swarm/task-v3"}, "effort": {"const": "auto"}
       },
       "if": {"properties": {"controller": {"properties": {"model": {"const": "unknown"}}}}},
       "then": {"properties": {"worker": {"properties": {"model": {"const": "unknown"}}}}},
@@ -329,8 +324,8 @@
         "worker": {
           "allOf": [{"$ref": "#/$defs/workerAgent"}, {"$ref": "#/$defs/routeBinding"}]
         },
-        "classifier": {"const": "swarm/task-v2"},
-        "provider_version": {"const": "native/7"}, "effort": {"const": "auto"},
+        "classifier": {"const": "swarm/task-v3"},
+        "provider_version": {"const": "native/8"}, "effort": {"const": "auto"},
         "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
       },
       "oneOf": [

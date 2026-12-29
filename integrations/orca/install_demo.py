@@ -11,9 +11,9 @@ import sys
 import tempfile
 
 
-VERSION = '4.0.0-alpha.7'
+VERSION = '4.0.0-alpha.8'
 PROTOCOL = 'swarm/6'
-POLICY = 'native/7'
+POLICY = 'native/8'
 BINDINGS = {'controller': dict(agent='codex', protocol='unknown'), 'worker': dict(agent='jcode', protocol='unknown')}
 MISMATCH = 'Runtime does not expose the current Orca Demo contract'
 
@@ -30,7 +30,7 @@ def check_contract(binary, repo, env, cfg):
         if (result.returncode != 1 or report['code'] != 'unavailable' or
                 checks != [(role, 'missing_endpoint') for role in BINDINGS] or
                 report['version'] != VERSION or report['protocol'] != PROTOCOL or
-                routing['provider_version'] != POLICY or routing['classifier'] != 'swarm/task-v2' or
+                routing['provider_version'] != POLICY or routing['classifier'] != 'swarm/task-v3' or
                 routing['effort'] != 'auto' or set(routing) != {'provider_version', 'classifier', 'effort', *BINDINGS} or
                 any(routing[role] != dict(binding, provider='unknown', expected_model='unknown', reasoning_levels=[], status='unknown')
                     for role, binding in BINDINGS.items())):

@@ -88,13 +88,13 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    assert policy['provider_version'] == 'native/7' and policy['classifier'] == 'swarm/task-v2'
+    assert policy['provider_version'] == 'native/8' and policy['classifier'] == 'swarm/task-v3'
     assert 'classifier_configured' not in policy
     targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='max',
                    complex_goal='high', revision='high', candidate='high')
     deepseek = dict(low='low', medium='high', high='high', max='max')
     compatible = dict(low='low', medium='medium', high='high', max='xhigh')
-    effective_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
+    report_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
     decisions = {}
     requests = {}
     for role, agent in [('controller', 'codex'), ('worker', 'jcode')]:
@@ -129,29 +129,29 @@ def verify_routes(attempts, calls, policy):
         target = targets[reason]
         sent = (deepseek if c['sent_model'].startswith('deepseek/') else compatible)[target]
         assert c.get('target_effort') == target and c.get('sent_effort') == sent, f"{label}: effort mismatch"
-        assert c.get('effective_effort') in effective_levels, f"{label}: effective_effort"
+        assert 'effective_effort' not in c and 'evidence_source' not in c, f"{label}: obsolete evidence"
         assert c.get('mapped_effort') == sent, f"{label}: mapped_effort"
-        assert c.get('reported_effort') in effective_levels, f"{label}: reported_effort"
+        assert c.get('reported_effort') in report_levels, f"{label}: reported_effort"
         tokens = c.get('reasoning_tokens')
         assert 'reasoning_tokens' in c and (tokens is None or type(tokens) is int and tokens >= 0), f"{label}: reasoning_tokens"
         issue = c.get('effort_issue')
-        assert issue in ('none', 'conflicting_reports', 'invalid_report', 'invalid_usage', 'invalid_confirmation'), f"{label}: effort_issue"
-        reported, effective = c['reported_effort'], c['effective_effort']
+        assert issue in ('none', 'conflicting_reports', 'invalid_report', 'invalid_usage'), f"{label}: effort_issue"
+        total = c.get('reported_tokens')
+        assert total is None or type(total) is int and total >= 0 and (tokens is None or tokens <= total), f"{label}: reported_tokens"
+        reported = c['reported_effort']
+        if c['protocol'] == 'messages':
+            assert reported == 'unknown' and issue in ('none', 'invalid_usage'), f"{label}: messages effort report"
         if issue in ('conflicting_reports', 'invalid_report'):
             assert reported == 'unknown', f"{label}: invalid reported_effort"
         if issue == 'invalid_usage':
             assert tokens is None, f"{label}: invalid reasoning_tokens"
-        if issue == 'invalid_confirmation':
-            assert effective == 'unknown', f"{label}: invalid effective_effort"
-        if issue == 'conflicting_reports' or any(value not in ('unknown', sent) for value in (reported, effective)):
+        if issue == 'conflicting_reports' or reported not in ('unknown', sent):
             source = 'conflict'
-        elif effective != 'unknown':
-            source = 'confirmed'
         elif reported != 'unknown':
             source = 'reported'
         else:
             source = 'observed' if tokens else 'sent'
-        assert c.get('evidence_source') == source, f"{label}: evidence_source"
+        assert c.get('verification') == source, f"{label}: verification"
         assert decisions.setdefault(index, reason) == reason, f"{label}: changed decision across tool requests"
         requests[index] = requests.get(index, 0) + 1
         assert type(c.get('request_index')) is int and c['request_index'] == requests[index], f"{label}: request order"

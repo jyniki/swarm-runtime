@@ -241,7 +241,7 @@ def managed_restart(exe):
                 assert service.poll() is None and 'PRIVATE_' not in marker.read_text()
                 ready = json.loads(marker.read_text())
                 assert ready['key_sources'] == dict.fromkeys(('controller', 'worker'), 'DEEPSEEK_API_KEY')
-                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/7'
+                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/8'
                 assert managed_live.client(root, exe, ready)[0]('list') in (None, [])
                 _, restored = managed_live.restart_coordinator(root, exe, ready)
                 assert restored('list') in (None, [])
@@ -277,8 +277,8 @@ def check(exe):
         assert all(empty[role]['protocol'] == 'unknown' for role in fixture.ROLES)
         cfg['providers'] = fixture.endpoints(upstream.url)
         route = probe({})
-        assert route['provider_version'] == 'native/7' and route['policy_fingerprint']
-        assert route['classifier'] == 'swarm/task-v2' and 'classifier_configured' not in route
+        assert route['provider_version'] == 'native/8' and route['policy_fingerprint']
+        assert route['classifier'] == 'swarm/task-v3' and 'classifier_configured' not in route
         assert fixture.ROLES == ('controller', 'worker')
         for model, levels in [('deepseek/deepseek-v4-pro', ['low', 'high', 'max']),
                               ('openai/gpt-6.3-astra', ['low', 'medium', 'high', 'xhigh']),
@@ -317,10 +317,10 @@ def check(exe):
         for role, status in [('controller', 400), ('worker', 422)]:
             rows = {row['case']: row for row in report['offline_routing'] if row['role'] == role}
             assert rows['unsupported']['status'] == status and rows['unsupported']['effort_issue'] == 'unsupported'
-            assert rows['confirmed']['effective'] == rows['confirmed']['sent'] == 'high'
-            assert rows['acceptance']['evidence_source'] == 'conflict'
-            assert rows['wide_scope']['evidence_source'] == 'sent'
-    print('PASS: native/7 diagnostics, policy drift, task routing, effort evidence and 400/422/429 handling; one request per generation')
+            assert rows['no_report']['reported_effort'] == 'unknown' and rows['no_report']['sent'] == 'high'
+            assert rows['acceptance']['verification'] == 'conflict'
+            assert rows['wide_scope']['verification'] == 'sent'
+    print('PASS: native/8 diagnostics, policy drift, task routing, effort evidence and 400/422/429 handling; one request per generation')
 
 
 if __name__ == '__main__':

@@ -60,8 +60,8 @@ func TestCoordinatorRejectsUnboundAndRepeatedGenerations(t *testing.T) {
 	}
 	var frame generationFrame
 	_, payload, ok := strings.Cut(buf.String(), "reply"+stamp+" ")
-	if !ok || decode([]byte(payload), &frame) != nil || !frame.End || frame.Route == nil || frame.Route.Effective != "unknown" || frame.Route.Failure != "" || !bytes.Contains(frame.Data, []byte("ok")) {
-		t.Fatal("missing JSON result or unconfirmed effort")
+	if !ok || decode([]byte(payload), &frame) != nil || !frame.End || frame.Route == nil || frame.Route.Verification != "sent" || frame.Route.Failure != "" || !bytes.Contains(frame.Data, []byte("ok")) {
+		t.Fatal("missing JSON result or invalid reasoning evidence")
 	}
 	grants, err := loadWorkerGrants(dir, raw)
 	must(t, err)
@@ -80,6 +80,16 @@ func TestModelJobCannotBypassWorkerChannel(t *testing.T) {
 		job.ModelPolicy = policy
 		if nodeStdio(t.Context(), c, "node-exec", jsonBytes(job)) == nil {
 			t.Fatal("model job accepted without live grant channel")
+		}
+	}
+	job.Version = "4.0.0-alpha.7"
+	job.WorkerModel, job.WorkerProtocol = testWorkerModel, "chat/completions"
+	for _, mode := range []string{"coordinator", "direct"} {
+		job.ModelAccess = mode
+		var replies bytes.Buffer
+		in := bytes.NewReader(append(jsonBytes(job), '\n'))
+		if err := serveWorkerChannel(t.Context(), c, in, &replies); !errors.Is(err, errWorkerChannel) || replies.Len() != 0 {
+			t.Fatal("obsolete dispatch reached worker", mode, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(home(), "node-jobs")); !errors.Is(err, os.ErrNotExist) {

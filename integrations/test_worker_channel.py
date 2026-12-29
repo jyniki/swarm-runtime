@@ -106,7 +106,7 @@ if op == 'node-receipt' and {lost!r} and host == 'peer' and not (base/'manual').
         if {lookup!r} == 'conflict':
             receipt['Result']['text'] = 'conflicting result'
         else:
-            receipt['Result']['routes'][-1]['effective_effort'] = 'high'
+            receipt['Result']['routes'][-1]['verification'] = 'reported'
         print(json.dumps(receipt))
         raise SystemExit(0)
 if {lost!r} and host == 'peer' and op == 'node-worker':
@@ -186,7 +186,7 @@ os.execve(exe, [exe, op], env)
                         routes[-1]['failure'] = 'rate_limited'
                     else:
                         assert len(routes) == 2
-                        routes[-1]['effective_effort'] = 'high'
+                        routes[-1]['verification'] = 'reported'
                     receipt.write_text(json.dumps(altered))
                     refused = subprocess.run([binary, 'recover', rid, unknown['id']], env=local, cwd=root,
                                              timeout=15, capture_output=True)

@@ -46,7 +46,7 @@ def configured_policy(policy):
                 or protocol not in allowed or protocol == 'messages' and provider != 'deepseek'
                 or binding != dict(agent=agent, provider=provider, model=model, protocol=protocol)):
             return False
-    return fields == dict(policy_version='native/7', classifier='swarm/task-v2', effort='auto')
+    return fields == dict(policy_version='native/8', classifier='swarm/task-v3', effort='auto')
 
 
 def unique_fields(pairs):
@@ -62,7 +62,7 @@ def valid_health(health, instance):
         return False
     boot = health['coordinator']
     caps = health['capabilities']
-    return (health['protocol'] == 'swarm/6' and health['version'] == '4.0.0-alpha.7'
+    return (health['protocol'] == 'swarm/6' and health['version'] == '4.0.0-alpha.8'
             and health['client'] == 'multica' and health['demo'] is False
             and isinstance(instance, str) and re.fullmatch('[0-9a-f]{24}', instance) is not None
             and health['instance'] == instance

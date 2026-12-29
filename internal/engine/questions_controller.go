@@ -168,6 +168,6 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	}
 	var observation modelkit.Observation
 	observation.Observe(response.Metadata, false)
-	row.observeEffort(res.Header, observation)
+	row.observeEffort(observation)
 	return result, nil
 }

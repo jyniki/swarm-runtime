@@ -341,10 +341,10 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
         assert row["sent_model"] == row["requested_model"] == MODELS[row["kind"]]
         assert row["served_model"] == row["sent_model"].split("/")[1]
         assert row["http_status"] == 200 and row["sent_effort"] != "unknown"
-        assert row["effective_effort"] == "unknown" and row["reported_usd"] is None
+        assert "effective_effort" not in row and row["reported_usd"] is None
         assert row["reported_tokens"] == 80 and row["mapped_effort"] == row["sent_effort"]
         assert row["effort_issue"] == "none"
-        assert (row["reported_effort"], row["reasoning_tokens"], row["evidence_source"]) == (
+        assert (row["reported_effort"], row["reasoning_tokens"], row["verification"]) == (
             ("low", 7, "reported" if row["sent_effort"] == "low" else "conflict") if row["kind"] == "controller" else ("unknown", 0, "sent"))
     assert len(calls) == len(report['calls']) == run['inference_requests'] == 6
     verify_routes(run['attempts'], report['calls'], check['routing'])
@@ -352,7 +352,7 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
     assert [r["phase"] for r in controller] == ["plan", "review"]
     assert controller[0]["max_tasks"] == len(WORK), controller
     assert controller[1]['effort'] == 'high'
-    for name, reason in [('intervals', 'complex_goal'), ('serialize', 'acceptance')]:
+    for name, reason in [('intervals', 'acceptance'), ('serialize', 'acceptance')]:
         worker = [(r['done'], r['effort']) for r in calls if r.get('task') == name]
         assert worker == [(False, 'high'), (True, 'high')], worker
         attempt, = [a for a in run['attempts'] if a['task'] == name]
@@ -409,12 +409,12 @@ def verify_repair(ctl, cmd, root, rid, calls):
 
 def gateway_failure_effort_valid(call):
     if (call.get('effort_issue') != 'none' or call.get('reported_effort') != 'unknown'
-            or call.get('effective_effort') != 'unknown' or 'reasoning_tokens' not in call
+            or 'effective_effort' in call or 'evidence_source' in call or 'reasoning_tokens' not in call
             or call['reasoning_tokens'] is not None):
         return False
     if call['http_status'] == 0:
-        return call.get('sent_effort') == call.get('evidence_source') == 'unknown'
-    return (call.get('evidence_source') == 'sent' and call.get('sent_effort') == call.get('mapped_effort')
+        return call.get('sent_effort') == call.get('verification') == 'unknown'
+    return (call.get('verification') == 'sent' and call.get('sent_effort') == call.get('mapped_effort')
             and call.get('sent_effort') in ('low', 'medium', 'high', 'xhigh', 'max'))
 
 
@@ -523,8 +523,8 @@ def observe_fault(ctl, cmd, rid, check, server):
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
                calls=[{k: c.get(k) if k == 'failure' else c[k] for k in ('kind', 'agent', 'provider', 'protocol', 'requested_model',
                                              'requested_effort', 'sent_effort', 'target_effort',
-                                             'mapped_effort', 'reported_effort', 'reasoning_tokens', 'effort_issue', 'evidence_source',
-                                             'effort_reason', 'effective_effort', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
+                                             'mapped_effort', 'reported_effort', 'reasoning_tokens', 'effort_issue', 'verification',
+                                             'effort_reason', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
     return row
 
 
@@ -603,7 +603,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         try:
             check = ctl("route-check")
             assert check["route_available"] and not server.records
-            assert check['routing']['provider_version'] == 'native/7' and check['routing']['classifier'] == 'swarm/task-v2'
+            assert check['routing']['provider_version'] == 'native/8' and check['routing']['classifier'] == 'swarm/task-v3'
             with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
                 if multica:
                     entry = "Multica Profile"
