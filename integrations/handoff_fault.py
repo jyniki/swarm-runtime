@@ -41,6 +41,8 @@ decision = json.dumps(dict(accepted=True, reason=kind+' '+phase+' accepted', tas
 assert kind == 'codex' and phase == 'review'
 model = sys.argv[sys.argv.index('--model')+1]
 assert model == 'openai/gpt-6.3-astra'
+overrides = dict(value.split('=', 1) for flag, value in zip(sys.argv, sys.argv[1:]) if flag == '-c')
+assert overrides.get('analytics.enabled') == 'false'
 toml=(pathlib.Path(os.environ['CODEX_HOME'])/'config.toml').read_text()
 addr=toml.split('base_url = "http://')[1].split('/v1')[0]
 conn=http.client.HTTPConnection(addr,timeout=5)
