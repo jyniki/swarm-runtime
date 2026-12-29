@@ -72,6 +72,16 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             return
         review = role == 'controller' and 'Review the actual integrated patch' in text
         task = ('review' if review else 'plan') if role == 'controller' else next(n for n in WORK if n + '-task' in text)
+        if review and fault == 'review_timeout' and not self.server.rejected:
+            self.server.rejected = True
+            call['phase'] = 'timeout'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            self.wfile.write(b': pending\n\n')
+            self.wfile.flush()
+            self.server.cancel_gate.wait(30)
+            return
         if task == 'plan' and fault == 'gateway_down':
             call['injected'] = task
             self.close_connection = True
@@ -447,6 +457,36 @@ def settled_run(ctl, rid):
     raise TimeoutError('model chain did not settle')
 
 
+def verify_review_timeout(ctl, cmd, rid, server):
+    first = settled_run(ctl, rid)
+    assert first['state'] == 'blocked' and not first['goal'].get('verified')
+    old = first['attempts']
+    assert [a['kind'] for a in old] == ['plan', 'worker', 'worker', 'integration', 'review']
+    assert [a['status'] for a in old] == ['done'] * 4 + ['failed']
+    assert old[-1]['failure_class'] == 'review_timeout'
+    assert old[-1]['result']['routes'][-1]['failure'] == 'response_truncated'
+    patch = old[-2]['result']['sha256']
+    count = len(server.records)
+    assert count == 6 and server.records[-1]['phase'] == 'timeout'
+    server.cancel_gate.set()
+    args = ('retry-review', rid, old[-1]['id'], patch, '--key', 'checked-review')
+    ctl(*args)
+    restored = settled_run(ctl, rid)
+    assert restored['state'] == 'ready' and restored['goal']['verified'] and not restored['goal'].get('accepted')
+    assert restored['goal']['delivery_hash'] == patch and restored['delivery'] == first['delivery']
+    assert restored['attempts'][:4] == old[:4] and len(restored['attempts']) == 6
+    assert restored['attempts'][4]['status'] == 'superseded'
+    assert restored['attempts'][5]['kind'] == 'review' and restored['attempts'][5]['status'] == 'done'
+    repair, = restored['goal']['repairs_log']
+    assert repair['action'] == 'retry_review' and repair['attempt'] == old[-1]['id'] and repair['defect']['artifacts'] == [patch]
+    ctl(*args)
+    assert ctl('inspect', rid)['attempts'] == restored['attempts'] and len(ctl('list')) == 1
+    assert len(server.records) == count + 1 and server.records[-1]['phase'] == 'review'
+    assert not cmd('git', 'status', '--porcelain')
+    return dict(run=rid, models='synthetic', workers=2, integrations=1, reviews=2, calls=len(server.records),
+                before=first['state'], after=restored['state'], repair=repair, delivery_sha256=patch, replay_requests=0)
+
+
 def observe_fault(ctl, cmd, rid, check, server):
     run = settled_run(ctl, rid)
     evidence = ctl('evidence', rid)
@@ -541,7 +581,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
             require_checks=True,
             max_tasks=len(WORK),
             max_inference_requests=24 if repair else 16,
-            timeout_seconds=50,
+            timeout_seconds=12 if fault == 'review_timeout' else 50,
         )
         cf.write_text(json.dumps(cfg))
         if studio_dir or multica or orca:
@@ -574,6 +614,8 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                 else:
                     entry = "Studio bridge" if studio_dir else "CLI"
                     rid = submit(ctl, env, root, studio_dir)
+                if fault == 'review_timeout':
+                    return verify_review_timeout(ctl, cmd, rid, server)
                 if fault:
                     return observe_fault(ctl, cmd, rid, check, server)
                 if repair:
@@ -597,6 +639,7 @@ if __name__ == "__main__":
     entry.add_argument('--limit-faults', action='store_true', help='Check controller quota and rate limits separately')
     entry.add_argument('--worker-quota', action='store_true', help='Stop parallel Worker tool follow-ups on quota exhaustion')
     entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
+    entry.add_argument("--review-timeout", action="store_true", help="Verify explicit review-only recovery after a stalled stream")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
     entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
@@ -606,6 +649,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("Python assertions required")
+    if args.review_timeout:
+        print(json.dumps(exercise(args.binary.resolve(strict=True), fault='review_timeout')))
+        sys.exit(0)
     if args.worker_quota:
         print(json.dumps(exercise(args.binary.resolve(strict=True), fault='worker_quota')))
         sys.exit(0)

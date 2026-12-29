@@ -48,6 +48,7 @@ const usage = `Swarm Runtime
   swarmctl turns ID [after [through]] | receipt KEY
   swarmctl pause|resume|cancel ID [--key KEY]
   swarmctl message|approve|accept|retry|select ID VALUE [--key KEY]
+  swarmctl retry-review ID ATTEMPT INTEGRATION_SHA256 [--key KEY]
   swarmctl decide ID DECISION_ID approve|reject [--key KEY]
   swarmctl bind ID SOURCE REFERENCE | reconcile ID ATTEMPT confirmed-inactive
   swarmctl recover ID ATTEMPT | swarmctl mcp | swarmctl route-check
@@ -528,7 +529,7 @@ func RunCLI(ctx context.Context, args []string) error {
 					cmd.Value = args[1]
 				}
 			}
-			if op == "decide" {
+			if op == "decide" || op == "retry-review" {
 				if len(args) != 2 {
 					return errors.New(usage)
 				}

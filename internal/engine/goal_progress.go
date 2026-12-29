@@ -28,8 +28,11 @@ func (r *Run) recordRepair(a *Attempt, kind, key, action string, passed int) {
 		d.Expected, d.Owner = "worker_success", a.Task
 	case "check_failed":
 		d.Expected, d.Check = "check_passed", r.failedCheck(a, passed)
-	case "review_rejected":
+	case "review_rejected", "review_timeout":
 		d.Expected = "review_accepted"
+		if kind == "review_timeout" {
+			d.Expected = "review_decision"
+		}
 		if integration := r.latest("@integration"); integration != nil {
 			source = integration
 		}
@@ -50,6 +53,8 @@ func repairReason(log []GoalRepair, next GoalRepair) (string, bool) {
 	switch next.Action {
 	case "stop_budget":
 		return "budget_exhausted", false
+	case "retry_review":
+		return "review_timeout", false
 	case "explicit_retry":
 		return "confirmed_inactive", false
 	}

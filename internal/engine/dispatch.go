@@ -137,9 +137,14 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		defer cancel()
 		ctx := context.WithValue(ctx, managedJob{}, true)
 		e := supervise(ctx, cancel, &snap, &x, func() error {
+			if x.Kind == "review" && snap.Goal != nil {
+				if err := verifyDelivery(ctx, &snap); err != nil {
+					return err
+				}
+			}
 			var e error
 			x.Result, e = en.executors.execute(ctx, config, &snap, t, &x)
-			if e == nil && x.Kind == "review" && x.Result.Passed {
+			if e == nil && x.Kind == "review" && (snap.Goal != nil || x.Result.Passed) {
 				e = verifyDelivery(ctx, &snap)
 			}
 			return e
@@ -149,6 +154,14 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		if e != nil {
 			x.Status = "failed"
 			x.Error = trim(e.Error(), 800)
+			if x.Kind == "review" && errors.Is(e, context.DeadlineExceeded) && ctx.Err() == context.DeadlineExceeded {
+				deadline, _ := ctx.Deadline()
+				if snap.Deadline != 0 && deadline.Equal(time.Unix(snap.Deadline, 0)) {
+					x.FailureClass = "run_deadline"
+				} else if x.modelFailure() == "response_truncated" {
+					x.FailureClass = "review_timeout"
+				}
+			}
 			if errors.Is(e, recovery.ErrUnknown) {
 				x.Status = "unknown"
 			}

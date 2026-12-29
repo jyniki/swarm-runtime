@@ -366,7 +366,7 @@ def check_client(exe, control):
             worker=dict(agent="jcode", provider="unknown", model="unknown", protocol="chat/completions"),
             policy_version="native/5", classifier="swarm/task-v2", effort="auto")
         caps = health["capabilities"]
-        assert {"turns", "node_probe", "repair_evidence"}.issubset(caps) and settings["protocol"] == "swarm/6"
+        assert {"turns", "node_probe", "repair_evidence_v2"}.issubset(caps) and settings["protocol"] == "swarm/6"
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps

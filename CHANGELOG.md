@@ -4,7 +4,9 @@
 
 ## Unreleased
 
-- **Studio 契约**：健康响应声明 `node_probe` 和 `repair_evidence`。混合与远端项目明确节点的模型接入方式，可按需检查连接、Git 通道和 Jcode。修复日志必须包含结构化缺陷和决策依据，旧记录不可用于恢复。
+- **总控评审超时**：区分单次超时与运行总时限。核对上游记录后，管理员可用 [`retry-review`](docs/goal-contract.md#总控评审超时后的恢复) 对相同补丁显式重试评审。Studio 需支持新修复记录，旧能力握手不再接受。
+
+- **Studio 契约**：健康响应声明 `node_probe` 和 `repair_evidence_v2`。混合与远端项目明确节点的模型接入方式，可按需检查连接、Git 通道和 Jcode。修复日志必须包含结构化缺陷和决策依据，旧记录不可用于恢复。
 
 - **ModelKit · 破坏性变更**：工作台协议 `swarm/6`、适配契约 `swarm-adapter/2`、SQLite `user_version=6`、策略 `native/5`、判档器 `swarm/task-v2`。最高任务目标为 `max`。总控和 Worker 按同一模型前缀规则映射，移除按角色转换档位的路径。模型调用新增必填 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`；用量不再与生效档位混淆。旧版客户端和节点不得接管实例。
 
