@@ -275,7 +275,7 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		modelJob := one(r.task(target.Task).Action, "", "jcode")
 		if modelJob {
 			grants, err = loadWorkerGrants(attemptDir(r, target), raw)
-			if err != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy {
+			if err != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy || job.ModelAccess != n.modelAccess() || job.WorkerModel != r.WorkerModel {
 				return recovery.ErrUnknown
 			}
 		}

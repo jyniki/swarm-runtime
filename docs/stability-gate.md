@@ -38,8 +38,8 @@ python3 -B integrations/stability_gate.py --series gateway --candidate "$CANDIDA
 真实模型测试统一从 `stability_gate.py` 启动。只有在隔离节点已经安装同版 Runtime，且有真实模型调用授权时，才从以下命令中选择一条。每条命令都要指定本机干净提交的发布检查目录 `CANDIDATE` 和全新输出目录。首次 SSH 前会自动重新执行正常对照、13 例路由回放、五项故障检查及两项 429 对照。不读取上次的通过结论。
 
 ```sh
-python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series hybrid-once --output "$REPORT/cli"
-python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series hybrid-once --studio-dir ../swarm-studio --output "$REPORT/studio"
+python3 -B integrations/stability_gate.py --execute --host rt_dev --candidate "$CANDIDATE" --series hybrid-once --output "$REPORT/cli"
+python3 -B integrations/stability_gate.py --execute --host rt_dev --candidate "$CANDIDATE" --series hybrid-once --studio-dir ../swarm-studio --output "$REPORT/studio"
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series offline-once --offline-seconds 120 --output "$REPORT/disconnect"
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series restart-once --offline-seconds 120 --output "$REPORT/restart"
 ```
@@ -59,13 +59,13 @@ python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version
 只对已授权、独立的 Demo 节点运行。离线测试 `make acceptance` 不连服务器或调用模型。以下两组命令需要真实推理、临时用户服务及已安装的同版 Linux 候选；不能用于正式项目。`CANDIDATE` 是 `make release-check` 的结果目录，源码须为对应的干净提交。先按 [双机说明](dual-node.md) 完成 Linux 原生执行、CLI 对照和无生成预检。两组串行执行；每组输出到全新目录。
 
 ```sh
-python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series hybrid --output "$REPORT/hybrid"
+python3 -B integrations/stability_gate.py --execute --host rt_dev --candidate "$CANDIDATE" --series hybrid --output "$REPORT/hybrid"
 python3 -B integrations/stability_gate.py --execute --host rt_dev --node-version v26.15.0 --candidate "$CANDIDATE" --series offline --output "$REPORT/offline"
 ```
 
 两个批次均在首次 SSH 之前重新执行上述本机网关检查，不复用独立报告。`hybrid` 的发起端要求 macOS arm64；`offline` 也可从 Linux amd64 原生构建发起。未全部通过时退出非零，不发起远端预检或真实推理。
 
-本机检查通过后才执行远端无生成预检。要求两端 Runtime 版本和模型策略一致；版本一致不证明两个网关服务行为一致，本机故障检查不能代替远端实测。每份样本须包含五次不同且成功的执行尝试、两名 Worker 各一次写调用、按尝试从 1 连续编号的请求回执。逐条比对角色、实际执行节点、策略指纹、请求组、路由模型和服务模型。远端单机报告中的 `local` 指远端总控所在节点。
+本机检查通过后才执行远端无生成预检。混合批次的 `fixed.json` 锁定两端程序、工具、基线、接入方式和总控模型策略，默认只在总控配置密钥。追加 `--model-access direct` 时还需核验节点独立配置。远端托管批次使用 `preflight.json` 单独核验远端总控和 Node 版本。每份真实样本须包含五次不同且成功的执行尝试、两名 Worker 各一次写调用、按尝试从 1 连续编号的请求回执。逐条比对角色、实际执行节点、策略指纹、路由模型和服务模型。远端单机报告中的 `local` 指远端总控所在节点。
 
 - `hybrid` 先验固定动作、错误基线和丢回执，再运行 10 个独立的 CLI 实例。每次只能有一个 Run、两个并行完成的 Worker、一次集成、一个远端回执，逐次核对规划、两名 Worker 与评审的模型、节点、策略、测试、原检出及候选清理。
 - `offline` 依次运行 3 次 120 秒、3 次 300 秒的断开窗口，分别验证首次重连、游标、同一实例、钟差和原键去重。无需关机或等待 24 小时。

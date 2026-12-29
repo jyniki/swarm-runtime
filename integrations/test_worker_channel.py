@@ -11,11 +11,11 @@ import threading
 import time
 from pathlib import Path
 
-from route_fixture import command, endpoints, env_for, service
+from route_fixture import KEYS, command, endpoints, env_for, service
 from test_model_chain import Upstream, VERIFY, WORK
 
 
-def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False):
+def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False, direct=False):
     with (tempfile.TemporaryDirectory(prefix='swarm-channel-') as tmp,
           http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream) as server):
         root = Path(tmp).resolve()
@@ -33,6 +33,9 @@ def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False
             repo = base / 'demo'
             repo.mkdir(parents=True)
             env = env_for(base) | common
+            if name != 'local' and not direct:
+                for key in KEYS:
+                    env.pop(key)
             peers[name] = env
             command(['git', 'init', '-q'], env, repo)
             command(['git', 'remote', 'add', 'origin', 'https://example.invalid/demo'], env, repo)
@@ -45,12 +48,18 @@ def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False
             cfg = json.loads(file.read_text())
             if budget is not None and name == 'local':
                 cfg['max_inference_requests'] = budget
-            cfg.update(roots=[], workspace='git', worktrees=str(base / 'trees'), jcode_tools='write', timeout_seconds=45,
-                       providers=endpoints(f'http://127.0.0.1:{server.server_port}/v1'))
+            cfg.update(roots=[], workspace='git', worktrees=str(base / 'trees'), jcode_tools='write', timeout_seconds=45)
+            if name == 'local' or direct:
+                cfg['providers'] = endpoints(f'http://127.0.0.1:{server.server_port}/v1')
+            else:
+                assert not any(cfg['providers'].values())
             if name == 'local':
                 cfg.update(checks={'verify': [sys.executable, '-B', 'verify.py']}, require_checks=True,
                            nodes={n: dict(host=n, binary='/test/swarmctl', projects=['demo'], slots=1,
                                           candidate_fetch_remote={'demo': 'hub'}) for n in nodes if n != 'local'})
+                if direct:
+                    for node in cfg['nodes'].values():
+                        node['model_access'] = 'direct'
             else:
                 cfg['candidate_push_remote'] = {'demo': 'hub'}
             file.write_text(json.dumps(cfg))
@@ -122,7 +131,7 @@ os.execve(exe, [exe, op], env)
                         routes[-1]['failure'] = 'rate_limited'
                     else:
                         assert len(routes) == 2
-                        routes.pop()
+                        routes[-1]['effective_effort'] = 'high'
                     receipt.write_text(json.dumps(altered))
                     refused = subprocess.run([binary, 'recover', rid, unknown['id']], env=local, cwd=root,
                                              timeout=15, capture_output=True)
@@ -145,12 +154,12 @@ os.execve(exe, [exe, op], env)
                     assert all(a['status'] == 'failed' and a['error'] == 'model request budget exhausted' for a in workers)
                 elif quota:
                     expected_calls = [('intervals', False), ('serialize', False)]
-                    if drop_signal:
+                    if drop_signal and direct:
                         expected_calls.append(('serialize', True))
                     assert calls == expected_calls
                     assert run['state'] == 'blocked' and run['model_failure'] == 'quota_exhausted'
                     assert len(run['attempts']) == 2 and all(
-                        a['status'] == ('done' if drop_signal and a['task'] == 'serialize' else 'failed') for a in workers)
+                        a['status'] == ('done' if direct and drop_signal and a['task'] == 'serialize' else 'failed') for a in workers)
                     assert next(a['task'] for a in workers if a['id'] == run['blocking_attempt']) == 'intervals'
                     assert not run.get('delivery')
                 else:
@@ -179,6 +188,8 @@ if __name__ == '__main__':
         exercise(binary, nodes, True)
     exercise(binary, ('peer', 'second'), True, lost=True)
     exercise(binary, ('peer', 'local'), True, lost=True, drop_signal=True)
+    exercise(binary, ('peer', 'local'), True, lost=True, drop_signal=True, direct=True)
+    exercise(binary, ('local', 'peer'), False, direct=True)
     exercise(binary, ('local', 'peer'), False, lost=True)
     exercise(binary, ('peer', 'second'), False, budget=2)
     exercise(binary, ('peer', 'second'), False)

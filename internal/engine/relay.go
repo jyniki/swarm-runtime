@@ -223,6 +223,12 @@ func relayBody(raw []byte, expectedModel string) ([]byte, string, error) {
 }
 
 func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
+	if c.workerQuota != nil && c.workerQuota.peer != nil && c.workerQuota.peer.policy != "" {
+		if a.Kind != "worker" || c.workerQuota.peer.policy != r.ModelPolicy {
+			return nil, errWorkerChannel
+		}
+		return serveRelay(ctx, c, r, a)
+	}
 	policy, err := checkRoutes(ctx, c)
 	if err != nil {
 		return nil, err
@@ -233,6 +239,21 @@ func newRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error)
 	return serveRelay(ctx, c, r, a)
 }
 func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
+	p, err := relayHandler(ctx, c, r, a)
+	if err != nil {
+		return nil, err
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	p.addr = "http://" + l.Addr().String() + "/v1"
+	go p.srv.Serve(l)
+	return p, nil
+}
+
+func relayHandler(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, error) {
 	registry, err := c.registry()
 	if err != nil {
 		return nil, err
@@ -244,11 +265,7 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 	}
 	path, model := "/v1/"+binding.Protocol, binding.Model
 	assessment := assessAttempt(r, a, kind)
-	l, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		return nil, e
-	}
-	p := &Relay{addr: "http://" + l.Addr().String() + "/v1", token: uid() + uid(), quota: c.workerQuota}
+	p := &Relay{token: uid() + uid(), quota: c.workerQuota}
 
 	if kind == "worker" {
 		p.workerCtx, p.stopWorker = context.WithCancel(ctx)
@@ -274,6 +291,10 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		body, requested, e := relayBody(body, model)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
+			return
+		}
+		if p.quota != nil && p.quota.peer != nil && p.quota.peer.policy != "" {
+			p.quota.peer.generate(p, w, q, body)
 			return
 		}
 		row := Route{Evidence: modelkit.Observation{}.Evidence("unknown", "unknown", 0), Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: model, Agent: binding.Agent, Provider: binding.Provider, Protocol: binding.Protocol, Requested: requested, Sent: "unknown", Effective: "unknown", Target: assessment.Target, Reason: assessment.Reason, Served: "unknown", Routed: "unknown"}
@@ -322,6 +343,5 @@ func serveRelay(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, erro
 		publish()
 		relayResponse(w, res, &row, model, publish)
 	})}
-	go p.srv.Serve(l)
 	return p, nil
 }

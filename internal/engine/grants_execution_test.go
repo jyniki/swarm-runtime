@@ -43,6 +43,13 @@ func TestStudioExecutionScope(t *testing.T) {
 	cfg.Nodes["another"] = peer
 	check(false)
 	delete(cfg.Nodes, "another")
+	peer.ModelAccess = "coordinator"
+	cfg.Nodes["peer"] = peer
+	check(true)
+	peer.ModelAccess = "direct"
+	cfg.Nodes["peer"] = peer
+	check(false)
+	peer.ModelAccess = ""
 	peer.Host = "other"
 	cfg.Nodes["peer"] = peer
 	check(false)

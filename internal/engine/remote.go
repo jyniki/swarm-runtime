@@ -23,6 +23,8 @@ type dispatch struct {
 	ID, Run, Project, Base, Origin string
 	Revision                       int    `json:"revision,omitempty"`
 	ModelPolicy                    string `json:"model_policy,omitempty"`
+	ModelAccess                    string `json:"model_access,omitempty"`
+	WorkerModel                    string `json:"worker_model,omitempty"`
 	CommanderAdapter               string `json:"commander_adapter"`
 	WorkerAdapter                  string `json:"worker_adapter"`
 	ProviderProfile                string `json:"provider_profile"`
@@ -59,6 +61,12 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		}
 		action = ""
 		job.ModelPolicy = r.ModelPolicy
+		job.ModelAccess = n.modelAccess()
+		job.WorkerModel = r.WorkerModel
+		policy, err := checkRoutes(ctx, c)
+		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel {
+			return Result{}, errors.New("worker model policy changed")
+		}
 		job.Revision = r.Revision
 	}
 	if len(t.Write) > 0 {

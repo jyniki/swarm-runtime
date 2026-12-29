@@ -159,6 +159,8 @@ swarmctl route-check
 
 每个客户端可在同一实例按项目分别授权。用 `swarmctl project discover` 查看配置目录中的一级目录和软链；发现不授予权限。对应客户端重复执行 `grant` 可追加其他项目，同一项目不覆盖。启动或重启服务后生效。凭据和状态均在本机私有目录；不要把 `api.token` 交给渲染层。`serve` 独立于窗口，需要保持在线。`deploy/` 提供服务模板，关机续跑另验。
 
+远端 Jcode 默认通过 SSH 将模型请求交给总控，节点无需配置 Provider 或 API Key。需要节点独立调用供应商时，显式设置 `nodes.<节点名>.model_access` 为 `direct`。两种模式都需要总控在线。详见[双机配置](docs/dual-node.md#模型接入方式)。
+
 ## 交付、验证和证据
 
 `swarmctl evidence ID` 按请求列出 [ModelKit 推理证据](docs/model-chain.md#观测边界)。例如，`medium` 任务使用 `deepseek/` 模型时，总控和 Worker 都发送 `high`；使用 `openai/` 或其他兼容服务则发送 `medium`。`reasoning_tokens` 区分明确的零和未报告的 `null`。服务只回显请求或返回用量时，`effective_effort` 仍为 `unknown`。

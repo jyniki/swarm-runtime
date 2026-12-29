@@ -57,6 +57,7 @@ def main():
         run(*probe, ok=False)
         run(sys.executable, peer, 'node-receipt', data=raw, ok=False)
         assert not run('git', 'status', '--porcelain')
+        cfg['nodes']['peer']['model_access'] = 'direct'
         cfg['providers'] = dict(controller='https://api.deepseek.com/v1', controller_model='deepseek/demo',
                                 worker='https://api.deepseek.com/v1', worker_model='deepseek/worker')
         config.write_text(json.dumps(cfg))
@@ -72,7 +73,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
         with_sources = (binary, 'nodes', *flags, 'check', 'peer', 'sample', '--models')
         before = {p.relative_to(jobs) for p in jobs.rglob('*')}
         result = json.loads(run(*with_sources))
-        assert result['engine'] == 'go' and result['worker_channel'] == 'grant/1'
+        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/2' and result['model_access'] == 'direct'
         assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']
         env.pop('DEEPSEEK_API_KEY')
         env.update(SWARM_CONTROLLER_KEY='other', SWARM_WORKER_KEY='other')

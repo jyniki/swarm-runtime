@@ -555,8 +555,11 @@ esac
                                    key_sources={} if mode=='source-drift' else {'worker':'DEEPSEEK_API_KEY'},
                                    policy={'policy_fingerprint':'p','provider_version':'native/5','classifier':'swarm/task-v2'})
                     elif path.name == 'fixed.json':
+                        self.assertEqual(driver, 'dual')
                         self.assertIsNone(candidate)
-                        row = dict(passed=True, policy='p', baseline_sha='b'*40, remote_cleanup=True,
+                        row = dict(passed=True, policy='p', baseline_sha='b'*40, remote_cleanup=True, model_access='coordinator',
+                                   routing=dict(policy_fingerprint='p',provider_version='native/5',classifier='swarm/task-v2'),
+                                   peer_tools={'git':'g','jcode':'j'}, local_tools={'git':'g'},
                                    key_sources={'worker':'DEEPSEEK_API_KEY'},
                                    local_cleanup=mode != 'dirty-peer', local_sha256='native/5', remote_sha256='l', live=False)
                     else:
@@ -589,11 +592,11 @@ esac
                         with self.assertRaisesRegex(RuntimeError, 'fixed'):
                             gate.main()
                         evaluate_sample.assert_not_called()
-                        self.assertEqual(samples.call_count, 2)
+                        self.assertEqual(samples.call_count, 1)
                         continue
                     else:
                         gate.main()
-                    self.assertEqual(samples.call_count, 3 if mode == 'hybrid-once' else 2)
+                    self.assertEqual(samples.call_count, 2)
                     self.assertEqual(evaluate_sample.call_args.kwargs, dict(restart=mode=='restart-once',studio=mode=='hybrid-once'))
                 summary = json.loads((out/'summary.json').read_text())
                 self.assertEqual(summary['passed'], mode != 'changed')
@@ -934,7 +937,7 @@ esac
 
     def test_reject_drift_independent_of_price(self):
         tools = dict(jcode='j', git='g')
-        pin = dict(key_sources={}, policy='p', mac='native/5', linux='l', baseline='b'*40, tools=tools, local_tools=tools)
+        pin = dict(key_sources={}, policy='p', mac='native/5', linux='l', baseline='b'*40, tools=tools, local_tools=tools, model_access='coordinator')
         pin['routing'] = dict(policy_fingerprint='p', classifier='swarm/task-v2', provider_version='native/5',
                               controller=dict(agent='codex', provider='openai', protocol='responses', expected_model='openai/gpt-6.3-astra'),
                               worker=dict(agent='jcode', provider='deepseek', protocol='chat/completions', expected_model='deepseek/deepseek-flash'))
@@ -957,11 +960,11 @@ esac
                     evidence=dict(schema='swarm/6', run_id='x', revision=1, goal_revision=1, goal_id='g', base='b'*40,
                                   state='ready', delivery_hash='d'*64, configured_checks_passed=True, calls=calls))
         data = dict(passed=True, key_sources={}, local_tools=tools, peer_tools=tools, local_cleanup=True, remote_cleanup=True, local_sha256='native/5',
-                    remote_sha256='l', policy='p', baseline_sha='b'*40, entry='cli', receipts=1,
+                    remote_sha256='l', policy='p', baseline_sha='b'*40, entry='cli', receipts=1, model_access='coordinator',
                     remote_fixed_actions=0, delivery=dict(live=live))
         self.assertEqual(evaluate(data, 0, pin), ('x', 4))
         dual_node.verify_peer(pin, data, pin['routing'])
-        for change in (dict(baseline_sha='other'), dict(peer_tools=dict(tools, jcode='other')), dict(local_tools={})):
+        for change in (dict(baseline_sha='other'), dict(peer_tools=dict(tools, jcode='other')), dict(local_tools={}),dict(model_access='direct')):
             with self.assertRaises(RuntimeError):
                 dual_node.verify_peer(pin, dict(data, **change), pin['routing'])
         with self.assertRaises(AssertionError):

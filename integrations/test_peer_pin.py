@@ -27,8 +27,6 @@ def main():
 
         config = home / '.config/swarm/providers.json'
         config.parent.mkdir(parents=True)
-        config.write_text(json.dumps(endpoints('https://demo.invalid/v1')))
-        config.chmod(0o600)
 
         def invoke(op, **extra):
             return subprocess.run(
@@ -54,10 +52,11 @@ def main():
             result = invoke(op)
             assert result.returncode and b"unexpected peer binary" in result.stderr and not result.stdout
         sources = dict(controller='DEEPSEEK_API_KEY', worker='DEEPSEEK_API_KEY')
-        entry.write_text(peer_runner(release, digest, sources=sources) + NODE_WRAPPER)
+        entry.write_text(peer_runner(release, digest, sources=sources, access='direct') + NODE_WRAPPER)
         providers = dict.fromkeys(('controller', 'worker'), 'https://api.deepseek.com/v1')
         providers.update(controller_model='deepseek/plan', worker_model='deepseek/work')
         config.write_text(json.dumps(providers))
+        config.chmod(0o600)
         missing = invoke('node-worker')
         assert missing.returncode and b'Missing host provider environment' in missing.stderr
         changed = invoke('node-worker', DEEPSEEK_API_KEY='PEER_SENTINEL')
