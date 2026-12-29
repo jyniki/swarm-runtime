@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -94,6 +95,8 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 		reply, e = workerTransport(ctx, c, n, job, raw)
 		if e == nil {
 			result, e = readNodeReceipt(job, raw, reply)
+		} else if errors.Is(e, errMissingWorkerReceipt) && job.ModelAccess == "coordinator" && ctx.Err() == nil && !c.workerQuota.stopped() {
+			result, e = recoverWorkerStream(ctx, n, job, raw, reply)
 		}
 	} else {
 		result, e = sshCall(ctx, n, "node-exec", raw)
@@ -103,6 +106,37 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, 
 	}
 	return result, e
 }
+
+func recoverWorkerStream(ctx context.Context, n Node, job dispatch, raw, reply []byte) (Result, error) {
+	grants, err := loadWorkerGrants(filepath.Join(runDir(job.Run), job.ID), raw)
+	if err != nil || grants.Stop != "" || grants.Count == 0 {
+		return Result{}, fmt.Errorf("%w: no settled worker grants", recovery.ErrUnknown)
+	}
+	if len(reply) == 0 {
+		return lookupWorkerReceipt(ctx, n, raw, grants)
+	}
+	seen, err := readNodeReceipt(job, raw, reply)
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: unconfirmed worker response", recovery.ErrUnknown)
+	}
+	result, err := lookupWorkerReceipt(ctx, n, raw, grants)
+	if err != nil || !bytes.Equal(jsonBytes(seen), jsonBytes(result)) {
+		return Result{}, fmt.Errorf("%w: unconfirmed worker receipt after disconnect", recovery.ErrUnknown)
+	}
+	return result, nil
+}
+
+func lookupWorkerReceipt(ctx context.Context, n Node, raw []byte, grants workerGrants) (Result, error) {
+	result, err := sshCall(ctx, n, "node-receipt", raw)
+	if errors.Is(err, recovery.ErrUnknown) {
+		return Result{}, err
+	}
+	if !grants.matches(result, err != nil, true) {
+		return Result{}, fmt.Errorf("%w: worker receipt disagrees with grants", recovery.ErrUnknown)
+	}
+	return result, err
+}
+
 func sshCall(ctx context.Context, n Node, op string, raw []byte) (Result, error) {
 	var job dispatch
 	if decode(raw, &job) != nil || job.Protocol != Protocol || job.Version != Version || !validInstance(job.Instance) {
@@ -292,8 +326,28 @@ func confirmPublication(ctx context.Context, path, remote, id string, res Result
 		return false
 	}
 	row, err := g(ctx, path, "ls-remote", "--refs", remote, res.GitRef)
+	if err != nil && ctx.Err() == nil {
+		row, err = g(ctx, path, "ls-remote", "--refs", remote, res.GitRef)
+	}
 	return err == nil && row == res.Commit+"\t"+res.GitRef
 }
+
+func fetchCandidate(ctx context.Context, path, remote, id string, res Result) error {
+	for read := 0; read < 2; read++ {
+		if !confirmPublication(ctx, path, remote, id, res) {
+			return fmt.Errorf("%w: published candidate not confirmed", recovery.ErrUnknown)
+		}
+		_, err := g(ctx, path, "fetch", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return fmt.Errorf("%w: failed to fetch candidate", recovery.ErrUnknown)
+}
+
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
 	if one(t.Action, "", "jcode") {
@@ -317,17 +371,14 @@ func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Resu
 	if !safeID.MatchString(remote) || res.GitRef != candidateRef(r, a) || !hashRE.MatchString(res.Commit) {
 		return errors.New("invalid candidate reference")
 	}
-	if !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
-		return fmt.Errorf("%w: published candidate not confirmed", recovery.ErrUnknown)
-	}
 	// Fetch objects without updating any refs in the project. The receipt's
 	// exact commit, not a mutable local tracking reference, is the sole input.
-	if _, e := g(ctx, r.Path, "fetch", "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote, res.GitRef); e != nil {
-		return fmt.Errorf("%w: failed to fetch candidate", recovery.ErrUnknown)
+	if err := fetchCandidate(ctx, r.Path, remote, a.ID, *res); err != nil {
+		return err
 	}
 	head, e := verifyBase(ctx, r.Path, res.Commit)
 	if e != nil || head != res.Commit || !confirmPublication(ctx, r.Path, remote, a.ID, *res) {
-		return fmt.Errorf("%w: candidate changed during fetch", recovery.ErrUnknown)
+		return fmt.Errorf("%w: candidate not confirmed after fetch", recovery.ErrUnknown)
 	}
 	// Local refs/replace must not rewrite the parent or contents attested by the peer.
 	parents, e := g(ctx, r.Path, "--no-replace-objects", "show", "--no-patch", "--format=%P", head)

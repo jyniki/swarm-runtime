@@ -19,6 +19,7 @@ import (
 const workerChannelVersion = "worker/2"
 
 var errWorkerChannel = errors.New("worker grant unavailable")
+var errMissingWorkerReceipt = errors.New("worker channel ended before receipt")
 
 type workerChannel struct {
 	mu     sync.Mutex
@@ -132,7 +133,7 @@ func workerTransport(ctx context.Context, c Config, n Node, job dispatch, raw []
 	go func() {
 		err := guardedRun(ctx, cmd)
 		input.Close()
-		output.CloseWithError(err)
+		output.Close()
 		done <- err
 	}()
 	b, err := coordinateWorker(ctx, c, job, raw, reader, input)
@@ -141,8 +142,12 @@ func workerTransport(ctx context.Context, c Config, n Node, job dispatch, raw []
 	if err != nil {
 		cancel()
 	}
-	if exit := <-done; err != nil || exit != nil {
-		return nil, errors.Join(recovery.ErrUnknown, err, exit)
+	exit := <-done
+	if err == nil && exit != nil {
+		err = errMissingWorkerReceipt
+	}
+	if err != nil {
+		return b, errors.Join(recovery.ErrUnknown, err, exit)
 	}
 	return b, nil
 }
@@ -282,5 +287,8 @@ func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, i
 			return nil, err
 		}
 	}
-	return nil, errWorkerChannel
+	if scan.Err() != nil {
+		return nil, errWorkerChannel
+	}
+	return nil, errMissingWorkerReceipt
 }

@@ -275,17 +275,15 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		if err := decode(raw, &job); err != nil || job.ID != target.ID || job.Run != r.ID || job.Project != r.Request.Project || job.Base != r.Request.Base || job.Origin != r.Origin || job.Task.ID != target.Task {
 			return errors.New("saved dispatch does not match this attempt")
 		}
-		var grants workerGrants
-		modelJob := one(r.task(target.Task).Action, "", "jcode")
-		if modelJob {
-			grants, err = loadWorkerGrants(attemptDir(r, target), raw)
-			if err != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy || job.ModelAccess != n.modelAccess() || job.WorkerModel != r.WorkerModel {
+		var outcome Result
+		if one(r.task(target.Task).Action, "", "jcode") {
+			grants, grantErr := loadWorkerGrants(attemptDir(r, target), raw)
+			if grantErr != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy || job.ModelAccess != n.modelAccess() || job.WorkerModel != r.WorkerModel {
 				return recovery.ErrUnknown
 			}
-		}
-		outcome, err := sshCall(ctx, n, "node-receipt", raw)
-		if modelJob && !grants.matches(outcome, err != nil, true) {
-			return recovery.ErrUnknown
+			outcome, err = lookupWorkerReceipt(ctx, n, raw, grants)
+		} else {
+			outcome, err = sshCall(ctx, n, "node-receipt", raw)
 		}
 		if err == nil {
 			err = receiveCandidate(ctx, n, r, target, &outcome)
@@ -296,6 +294,7 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		target.Result = outcome
 		target.Ended = now()
 		target.Error = ""
+		target.FailureClass = ""
 		target.Status = "done"
 		r.State = "queued"
 		r.Reason = ""
