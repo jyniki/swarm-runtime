@@ -157,7 +157,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 				}
 			}
 		}
-	case "approve", "recover", "accept":
+	case "approve", "recover", "accept", "retry-review":
 		if prior, err := en.checkLocked(ctx, snap, cmd, key, fp); prior != nil || err != nil {
 			return prior, err
 		}
@@ -209,6 +209,10 @@ func (en *Engine) checkLocked(ctx context.Context, snap runSnapshot, cmd Command
 // No engine state is modified here. The store and live slots are off limits.
 func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error {
 	switch cmd.Op {
+	case "retry-review":
+		if err := en.retryReview(ctx, r, cmd); err != nil {
+			return err
+		}
 	case "message":
 		if r.Goal == nil || !r.Goal.Verified || r.Goal.Accepted || cmd.Task != r.Goal.DeliveryHash || !r.checksMatch(en.c) {
 			return errors.New("feedback bound to outdated delivery")

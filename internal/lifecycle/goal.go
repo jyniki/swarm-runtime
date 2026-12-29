@@ -172,6 +172,8 @@ func (r *GoalRepair) Decide(reason string, split bool) {
 		}
 	case "budget_exhausted":
 		r.Progress, r.Strategy = "blocked", "stop"
+	case "review_timeout":
+		r.Strategy = "retry_scope"
 	case "confirmed_inactive":
 		r.Strategy = "reconcile"
 	case "incomparable":
@@ -199,6 +201,9 @@ func (r GoalRepair) validDefect() bool {
 	if d.Owner != "" {
 		return false
 	}
+	if r.Kind == "review_timeout" {
+		return r.Task == "@review" && d.Expected == "review_decision" && r.Action == "retry_review" && len(d.Artifacts) == 1 && r.PassedChecks > 0
+	}
 	if r.Kind == "reconciled_inactive" {
 		return d.Expected == "confirmed_outcome" && r.Action == "explicit_retry"
 	}
@@ -221,7 +226,7 @@ func (r *GoalRepair) UnmarshalJSON(b []byte) error {
 	if item.Run == "" || item.GoalRevision < 1 || item.Revision < 1 || item.Attempt == "" || item.Task == "" || item.PassedChecks < 0 || !validDigest(item.Key) || !item.validDefect() {
 		return invalid
 	}
-	if (item.Action == "stop_budget") != (item.Reason == "budget_exhausted") || (item.Action == "explicit_retry") != (item.Reason == "confirmed_inactive") {
+	if (item.Action == "retry_review") != (item.Reason == "review_timeout") || (item.Action == "stop_budget") != (item.Reason == "budget_exhausted") || (item.Action == "explicit_retry") != (item.Reason == "confirmed_inactive") {
 		return invalid
 	}
 	if (item.Reason == "tests_added" || item.Reason == "tests_reduced") && item.Tests == nil {

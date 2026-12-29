@@ -67,6 +67,20 @@
 
 比较仅在同一 Run、同一目标修订内进行。Worker 重试还必须匹配计划修订和任务。`strategy` 指导下一轮总控或责任 Worker，不给无关任务追加上下文，也不改变原有授权。达标只看 `goal.verified` 和本轮交付证据，不追加虚构的成功修复。运行 `go test ./internal/engine -run 'TestGoal(WorkerRetryPreservesSiblingAndRejectsStaleEvidence|RepairDecisionsUseComparableEvidence|RepeatedWorkerFailureDiagnosesOnlyItsScope|RejectionCycleAndRevisedHistory)$'` 可复验本地故障注入和决策分支。该专项使用临时 Git 项目和本地动作，不代表真实模型或双机验收。
 
+## 总控评审超时后的恢复
+
+当 Codex 在评审时已收到 HTTP 200、但响应流中断（`response_truncated`）且单次执行上下文确已到期时，失败尝试标为 `review_timeout`，Run 进入 `blocked`。更早的运行总截止时间触发时标为 `run_deadline`。仅凭 HTTP 状态、耗时接近时限或服务商返回错误，不能认定单次超时。未收到完整评审结论不代表拒绝或通过，不自动补发。
+
+先在总控端用 `swarmctl inspect RUN_ID` 核对当前失败的 `@review` 尝试 ID、`@integration` 的 `result.sha256` 和实际模型请求记录。确认可以新增一次评审后，使用管理 CLI：
+
+```sh
+swarmctl retry-review RUN_ID REVIEW_ATTEMPT_ID INTEGRATION_SHA256 --key OPERATION_ID
+```
+
+连接中断后用同一操作键和相同参数查询或重放。命令只接受当前阻塞的评审，核验策略指纹、原项目、基线、检查回执、补丁和 Worktree；不能解除未知结果、额度耗尽、过期或人为设置的执行上限。仅重新评审原集成，不另起 Run 或重做 Worker。新评审若明确拒绝，仍按常规返工策略处理。通过后还要校验交付，人工验收仍单独完成。Studio 只展示状态和历史，此命令不属于工作台授权。
+
+恢复记录包含 `kind=review_timeout`、`action=retry_review`、`reason=review_timeout`、`progress=unknown`、`strategy=retry_scope`；`defect.expected=review_decision`，`artifacts` 仅有原集成摘要。每次成功入队消耗一次返工计数。可用 `python3 -B integrations/test_model_chain.py --review-timeout` 连接本机 Codex、Jcode 与回环模拟服务，核对评审超时、显式恢复、同键去重和交付。该验证不使用真实服务商。
+
 ## Runtime → 客户端交接
 
 |门槛|同一契约的交付内容|必须拒绝或保持不变的反例|

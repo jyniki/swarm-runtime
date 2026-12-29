@@ -21,6 +21,8 @@ func (r *Run) faultClass(a *Attempt) string {
 	switch {
 	case a.Status == "unknown":
 		return "unknown_outcome"
+	case a.Kind == "review" && one(a.FailureClass, "review_timeout", "run_deadline"):
+		return a.FailureClass
 	case a.Kind == "review" && a.Error == "review rejected":
 		return "review_rejected"
 	case r.goalRetryable(a):
