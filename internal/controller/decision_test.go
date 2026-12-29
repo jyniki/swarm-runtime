@@ -59,6 +59,8 @@ func TestDecisionRejectsAmbiguousInstructions(t *testing.T) {
 }
 
 func FuzzDecisionRoundTrip(f *testing.F) {
+	f.Add([]byte(`{"reason":"ok","accepted":true,"tasks":[],"selections":{},"preserve":[]}`))
+	f.Add([]byte(`{"reason":"ok","accepted":true,"tasks":[],"selections":{},"preserve":["a"]}`))
 	for _, seed := range []string{`{"reason":"ok","accepted":true,"tasks":[],"selections":{}}`, `{"reason":"缺少证据","accepted":false,"tasks":[],"selections":{}}`, `null`, `{"reason":"ok"} {}`} {
 		f.Add([]byte(seed))
 	}

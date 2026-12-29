@@ -12,6 +12,7 @@ import (
 )
 
 type Decision struct {
+	Preserve   []string          `json:"preserve,omitempty"`
 	Tasks      []plan.Task       `json:"tasks"`
 	Accepted   bool              `json:"accepted"`
 	Reason     string            `json:"reason"`
@@ -41,6 +42,9 @@ func Parse(raw []byte) (Decision, error) {
 		if task.Write == nil || task.Depends == nil {
 			return Decision{}, errors.New("commander output: explicit write and depends arrays required")
 		}
+	}
+	if len(d.Preserve) == 0 {
+		d.Preserve = nil
 	}
 	return d, nil
 }
