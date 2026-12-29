@@ -51,6 +51,55 @@ class OfflineTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     unit['demo_providers'](root, key_sources=params[-3])
 
+    def test_missing_tools_and_node_mismatch_do_not_return_raw_versions(self):
+        outputs = ['PRIVATE_VERSION', FileNotFoundError(), '', 'git version 2.34.1']
+        with patch.object(live.subprocess, 'check_output', side_effect=outputs):
+            tools, errors = live.inspect_tools('v26.15.0')
+        self.assertEqual(tools, {'git': 'git version 2.34.1'})
+        self.assertEqual(errors, {'node': 'version_mismatch', 'codex': 'missing', 'jcode': 'unavailable'})
+
+    def test_configuration_drift_between_preflight_and_start_never_dispatches(self):
+        exe = Path(live.__file__)
+        digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+        for cause in ('removed', 'replaced'):
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)/'service'
+                root.mkdir()
+                initial = dict(providers='valid', missing_keys=[], invalid_keys=[], policy_fingerprint='original')
+                def prepare(*args, **kwargs):
+                    if cause == 'removed':
+                        raise live.ProviderConfigError('PRIVATE_DETAILS')
+                    return None, None, {}, {'policy_fingerprint': 'different'}
+
+                def acknowledge(predicate, timeout):
+                    raw = (root/'blocked.json').read_text()
+                    self.assertNotIn('PRIVATE_DETAILS', raw)
+                    self.assertEqual(json.loads(raw)['providers'], 'changed')
+                    self.assertEqual(json.loads(raw)['generation_requests'], 0)
+                    (root/'stop').touch()
+                    self.assertTrue(predicate())
+
+                with patch.object(live, 'inspect_tools', return_value=({}, {})), \
+                     patch.object(live, 'provider_readiness', return_value=initial), \
+                     patch.object(live, 'wait_for', side_effect=acknowledge) as ack, \
+                     patch.object(live, 'coordinator') as coordinator:
+                    live.host_service(root, exe, digest, prepare, 90, False, {}, 'v26.15.0')
+                    ack.assert_called_once()
+                    coordinator.assert_not_called()
+                self.assertFalse(root.exists())
+
+    def test_blocked_preflight_returns_diagnostic_without_starting_a_run(self):
+        args = ['--host', 'demo', '--release', 'abc1234', '--node-version', 'v26.15.0', '--peer-sha256', 'a'*64]
+        blocked = dict(check='managed-preflight', ready=False, providers='missing', cleanup=True,
+                       generation_requests=0, runs=0, sha256='a'*64)
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(live.subprocess, 'check_output', return_value=json.dumps(blocked)) as ssh:
+            with self.assertRaises(SystemExit) as failure:
+                live.main(args)
+        self.assertEqual(failure.exception.code, 1)
+        self.assertEqual(json.loads(output.getvalue()), blocked)
+        self.assertEqual(ssh.call_count, 1)
+
     def test_provider_keys_stay_on_their_host(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -287,7 +336,7 @@ assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepa
                 self.assertEqual(cmd, "health")
                 return dict(protocol="swarm/6", instance="demo", coordinator={"generation": 1})
 
-            return health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {}
+            return health, None, {"SWARM_ADDR": "127.0.0.1:1"}, {"policy_fingerprint": "demo"}
 
         @contextmanager
         def coordinator(*args):
@@ -314,7 +363,10 @@ assert unit['VERIFY'] == VERIFY and all(callable(unit[name]) for name in ('prepa
             ), patch.object(live.time, "sleep", side_effect=tick), self.assertRaises(TimeoutError):
                 # A transient change that has reversed by the time the client reconnects.
                 harness["clock_offset"] = lambda: SECOND if now == 20 else 0
-                harness["host_service"](root, exe, digest, prepare, watchdog, False, {})
+                harness["inspect_tools"] = lambda *_: ({}, {})
+                harness["provider_readiness"] = lambda *_: dict(providers='valid', missing_keys=[], invalid_keys=[],
+                                                               policy_fingerprint='demo')
+                harness["host_service"](root, exe, digest, prepare, watchdog, False, {}, "v26.15.0")
             self.assertGreater(now, 300)
             self.assertLess(now, hard)
             self.assertFalse(root.exists())

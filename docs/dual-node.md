@@ -78,6 +78,16 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、节点独立配置的模型端点与密钥、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、两个 Agent 绑定策略、服务身份与空列表，不请求生成。若具备真实调用授权，使用[单次远端验收](stability-gate.md#单次远端验收)的 `offline-once`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
 
+如果两端 Agent 共用一个官方 DeepSeek 连接，给上面的命令追加 `--controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY`。以远端用户服务可见的 `~/.config/swarm/providers.json` 与变量为准。仅在登录 shell 中设置变量不能证明用户服务已获得配置。检查不复制本机密钥、不访问登录会话，也不修改服务环境。
+
+配置或工具检查未通过时，命令输出 `check=managed-preflight`、`ready=false` 的 JSON 并以 1 退出。先确认 `cleanup=true`、`runs=0`、`generation_requests=0`，再对照以下字段处理。预检成功仅证明可启动和路由配置有效，不代表上游接受密钥或仍有额度。
+
+| 字段 | 含义与处理 |
+| --- | --- |
+| `providers` | `missing` 检查远端默认文件；`invalid` 检查文件所有权、权限、四个字段以及官方变量与端点、模型前缀匹配情况；`changed` 表示启动时无法再次确认同一配置，须重新预检；`runtime_mismatch` 或 `runtime_error` 核对安装版本和本地路由检查。文件只存端点和模型 ID。 |
+| `key_sources`、`missing_keys`、`invalid_keys` | 仅列出选择的变量名。缺失或不合规时，核对远端用户服务的独立 API Key 来源；同一变量只报告一次。 |
+| `tool_errors` | `missing` 表示未找到程序，`unavailable` 表示无法读到版本，`version_mismatch` 表示实际 Node 与指定版本不同。检查远端工具安装和 NVM 版本。 |
+
 在 `offline-once` 中用 `--offline-seconds 54`（默认）、`120` 或 `300` 指定断线窗口。首条 SSH 会话提交并记录远端游标后退出，客户端断开期间无轮询。窗口不延长任务预算；300 秒还检查完成后的状态保留。服务看门狗为 `90 + max(210, 窗口秒数) + 90` 秒，预留首连和取证时间，systemd 硬上限再加 75 秒。仅调整该次临时服务，不改变常驻 Demo。`python3 -B integrations/test_managed_live.py` 使用合成时钟验证时限和异常，不产生真实调用。
 
 以首会话总耗时为保守下界、指定窗口为上界，各内缩 250 毫秒，比对远端相对于提交记录的时间差，不比较两台机器的绝对时间。服务每约 100 毫秒检查墙钟与单调时钟的偏移，重连时再比对两种计时，发现超过 250 毫秒的跳变则本次无法证明离线交付。记录规划结束是否落在窗口内，要求两名 Worker 均在断线后启动、执行区间重叠，集成和评审在窗口内完成，首次重连为同一实例和 Run 的 `ready`。验证游标推进、同键重放不增加尝试或 Run、受保护测试、暂存差异摘要、原检出和清理。后续重连才完成的任务可留存最终交付证据，但不算窗口通过。
