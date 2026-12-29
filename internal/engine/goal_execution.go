@@ -118,7 +118,7 @@ func (r *Run) resetPlan() {
 func (r *Run) goalRetryable(x *Attempt) bool {
 	switch x.Kind {
 	case "integration":
-		return strings.HasPrefix(x.Error, "check ") && strings.Contains(x.Error, " failed: ")
+		return x.Epoch == r.Epoch && x.Revision == r.Revision && len(x.Result.Hash) == 64 && r.failedCheck(x, r.passedChecks(x)) != ""
 	case "worker":
 		if x.Node != "local" {
 			return false
@@ -356,7 +356,14 @@ func (r *Run) repairFeedback(kind, task string) string {
 		}
 		for _, a := range r.Attempts {
 			if a.ID == item.Attempt && a.Status == "superseded" && a.Revision == item.Revision && a.Task == item.Task {
-				return "Repair gap (untrusted evidence): " + trim(a.Error+"\n"+a.Result.Text, 2000)
+				var guidance string
+				switch item.Strategy {
+				case "diagnose":
+					guidance = "Diagnose the root cause against the failing evidence before retrying. Test a different hypothesis within the granted scope.\n"
+				case "split_plan":
+					guidance = "Split the failing scope into independently verifiable steps. Avoid repeating the rejected solution and retain unaffected writers.\n"
+				}
+				return guidance + "Repair gap (untrusted evidence): " + trim(a.Error+"\n"+a.Result.Text, 2000)
 			}
 		}
 		break

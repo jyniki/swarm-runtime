@@ -17,26 +17,21 @@ func (r *Run) archivePlan(cause string) {
 	g.History = append(g.History, GoalRevision{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Epoch: r.Epoch, Cause: cause, Time: now(), PlanHash: digest(jsonBytes(r.Tasks)), DeliveryHash: hash, Verified: g.Verified, Accepted: g.Accepted, Evidence: slices.Clone(g.Evidence)})
 }
 
-func (r *Run) recordRepair(a *Attempt, kind, key, action string, passed int) {
-	g := r.Goal
-	g.RepairLog = append(g.RepairLog, GoalRepair{Run: r.ID, GoalRevision: g.Revision, Revision: r.Revision, Task: a.Task, Attempt: a.ID, Kind: kind, Key: key, Action: action, Time: now(), PassedChecks: passed, Tests: a.Tests})
-}
-
 func (r *Run) faultClass(a *Attempt) string {
 	switch {
 	case a.Status == "unknown":
 		return "unknown_outcome"
 	case a.Kind == "review" && a.Error == "review rejected":
 		return "review_rejected"
-	case strings.Contains(a.Error, "budget") || strings.Contains(a.Error, "deadline"):
-		return "limit"
-	case strings.Contains(a.Error, "scope") || strings.Contains(a.Error, "grant") || strings.Contains(a.Error, "unauthorized"):
-		return "authority"
 	case r.goalRetryable(a):
 		if a.Kind == "integration" {
 			return "check_failed"
 		}
 		return "worker_failed"
+	case strings.Contains(a.Error, "budget") || strings.Contains(a.Error, "deadline"):
+		return "limit"
+	case strings.Contains(a.Error, "scope") || strings.Contains(a.Error, "grant") || strings.Contains(a.Error, "unauthorized"):
+		return "authority"
 	default:
 		return "execution_failed"
 	}

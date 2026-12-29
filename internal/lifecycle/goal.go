@@ -1,6 +1,10 @@
 package lifecycle
 
 import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"math"
 	"time"
 )
@@ -95,7 +99,40 @@ type TestProgress struct {
 	Failed []int  `json:"failed"`
 }
 
+func (p *TestProgress) Valid() bool {
+	if p == nil || !validDigest(p.Suite) || len(p.Failed) == 0 {
+		return false
+	}
+	for i, index := range p.Failed {
+		if index < 0 || index >= p.Total || i > 0 && index <= p.Failed[i-1] {
+			return false
+		}
+	}
+	return true
+}
+
+func validDigest(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+type GoalDefect struct {
+	Expected  string   `json:"expected"`
+	Actual    string   `json:"actual"`
+	Evidence  string   `json:"evidence"`
+	Owner     string   `json:"owner,omitempty"`
+	Check     string   `json:"check,omitempty"`
+	Artifacts []string `json:"artifacts,omitempty"`
+}
+
 type GoalRepair struct {
+	Defect       GoalDefect    `json:"defect"`
+	Progress     string        `json:"progress"`
+	Reason       string        `json:"reason"`
+	Strategy     string        `json:"strategy"`
 	Tests        *TestProgress `json:"tests,omitempty"`
 	PassedChecks int           `json:"passed_checks"`
 	Run          string        `json:"run"`
@@ -107,6 +144,95 @@ type GoalRepair struct {
 	Key          string        `json:"gap"`
 	Action       string        `json:"action"`
 	Time         string        `json:"time"`
+}
+
+func (r *GoalRepair) Decide(reason string, split bool) {
+	r.Reason = reason
+	r.Progress, r.Strategy = "unknown", "diagnose"
+	switch reason {
+	case "first_observation", "checks_advanced", "tests_reduced":
+		r.Strategy = "replan"
+		if r.Action == "retry_worker" {
+			r.Strategy = "retry_scope"
+		}
+		if reason != "first_observation" {
+			r.Progress = "improved"
+		}
+	case "checks_lost", "tests_added":
+		r.Progress = "regressed"
+	case "same_gap":
+		r.Progress = "stalled"
+		if split && r.Action == "replan" {
+			r.Strategy = "split_plan"
+		}
+	case "cycle":
+		r.Progress = "oscillating"
+		if r.Action == "replan" {
+			r.Strategy = "split_plan"
+		}
+	case "budget_exhausted":
+		r.Progress, r.Strategy = "blocked", "stop"
+	case "confirmed_inactive":
+		r.Strategy = "reconcile"
+	case "incomparable":
+	default:
+		r.Reason = ""
+	}
+}
+
+func (r GoalRepair) validDefect() bool {
+	d := r.Defect
+	if d.Actual != r.Kind || !validDigest(d.Evidence) || (d.Check != "") != (r.Kind == "check_failed") {
+		return false
+	}
+	for _, hash := range d.Artifacts {
+		if !validDigest(hash) {
+			return false
+		}
+	}
+	if r.Tests != nil && (!r.Tests.Valid() || r.Kind != "check_failed") {
+		return false
+	}
+	if r.Kind == "worker_failed" {
+		return d.Expected == "worker_success" && d.Owner == r.Task && (r.Action == "retry_worker" || r.Action == "stop_budget")
+	}
+	if d.Owner != "" {
+		return false
+	}
+	if r.Kind == "reconciled_inactive" {
+		return d.Expected == "confirmed_outcome" && r.Action == "explicit_retry"
+	}
+	if r.Action != "replan" && r.Action != "stop_budget" {
+		return false
+	}
+	return r.Kind == "check_failed" && d.Expected == "check_passed" || r.Kind == "review_rejected" && d.Expected == "review_accepted"
+}
+
+func (r *GoalRepair) UnmarshalJSON(b []byte) error {
+	type record GoalRepair
+	var raw record
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	item := GoalRepair(raw)
+	invalid := errors.New("invalid goal repair evidence")
+	if item.Run == "" || item.GoalRevision < 1 || item.Revision < 1 || item.Attempt == "" || item.Task == "" || item.PassedChecks < 0 || !validDigest(item.Key) || !item.validDefect() {
+		return invalid
+	}
+	if (item.Action == "stop_budget") != (item.Reason == "budget_exhausted") || (item.Action == "explicit_retry") != (item.Reason == "confirmed_inactive") {
+		return invalid
+	}
+	if (item.Reason == "tests_added" || item.Reason == "tests_reduced") && item.Tests == nil {
+		return invalid
+	}
+	item.Decide(raw.Reason, raw.Strategy == "split_plan")
+	if item.Reason == "" || item.Progress != raw.Progress || item.Strategy != raw.Strategy {
+		return invalid
+	}
+	*r = item
+	return nil
 }
 
 func (g *GoalState) Expire(at time.Time) bool {

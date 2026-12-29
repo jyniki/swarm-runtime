@@ -325,6 +325,9 @@ func TestGoalFaultIsolationAfterRestart(t *testing.T) {
 	if len(r.Attempts) != 5 || r.Goal.AttemptsUsed != 5 || r.Goal.Repairs != 1 {
 		t.Fatal("duplicate dispatch after reconciliation")
 	}
+	if item := r.Goal.RepairLog[0]; item.Strategy != "reconcile" || item.Reason != "confirmed_inactive" || item.Defect.Actual != "reconciled_inactive" {
+		t.Fatal("reconciled outcome treated as an automatic repair", item)
+	}
 }
 
 func TestGoalCheckPolicyDrift(t *testing.T) {
@@ -345,7 +348,7 @@ func TestGoalCheckPolicyDrift(t *testing.T) {
 
 func TestGoalWorkerRetryPreservesSiblingAndRejectsStaleEvidence(t *testing.T) {
 	c, q := goalDemo(t)
-	c.Actions["flaky"] = []string{"sh", "-c", `if ! test -f "$1"; then touch "$1"; exit 3; fi; printf first > a`, "test", filepath.Join(home(), "worker-once")}
+	c.Actions["flaky"] = []string{"sh", "-c", `if ! test -f "$1"; then touch "$1"; printf broken > a; echo private-diagnostic; else printf first > a; fi; test "$(cat a)" = first`, "test", filepath.Join(home(), "worker-once")}
 	q.Tasks[0].Action = "flaky"
 	en := start(t, c)
 	r, err := en.create(context.Background(), q, uid())
@@ -357,6 +360,17 @@ func TestGoalWorkerRetryPreservesSiblingAndRejectsStaleEvidence(t *testing.T) {
 	}
 	if counts["b"] != 1 || counts["a"] != 2 || counts["@integration"] != 1 || r.Goal.Repairs != 1 || r.Revision != 1 {
 		t.Fatal("retry did not preserve independent work", counts)
+	}
+	item := r.Goal.RepairLog[0]
+	if item.Progress != "unknown" || item.Reason != "first_observation" || item.Strategy != "retry_scope" || item.Defect.Owner != "a" || item.Defect.Actual != "worker_failed" || item.Defect.Expected != "worker_success" || len(item.Defect.Evidence) != 64 || strings.Contains(string(jsonBytes(item)), "private-diagnostic") {
+		t.Fatal("incorrect failure attribution or unredacted log", item)
+	}
+	if !r.Goal.Verified || r.Goal.Evidence[0].Attempt != r.latest("@integration").ID || item.Attempt == r.latest("a").ID {
+		t.Fatal("fresh delivery missing")
+	}
+	must(t, r.validateAcceptance())
+	if dirty, err := gStatus(c.Projects["sample"]); err != nil || dirty != "" {
+		t.Fatal("source checkout changed", dirty, err)
 	}
 	r.Goal.Evidence[0].Hash = digest([]byte("stale"))
 	if err = r.validateAcceptance(); err == nil {
@@ -479,6 +493,10 @@ func TestGoalRejectionCycleAndRevisedHistory(t *testing.T) {
 	}
 	if r.State != "queued" || r.Goal.Repairs != 3 || len(r.Goal.History) != 3 || r.Goal.RepairLog[2].Action != "replan" {
 		t.Fatal("repeated review failure stopped without an explicit limit")
+	}
+	last := r.Goal.RepairLog[2]
+	if last.Progress != "oscillating" || last.Reason != "cycle" || last.Strategy != "split_plan" || last.Defect.Artifacts[0] != digest([]byte("first")) || last.Defect.Owner != "" || !strings.Contains(r.repairFeedback("plan", "@plan"), "Split") {
+		t.Fatal("oscillation did not change planning guidance", last)
 	}
 }
 
