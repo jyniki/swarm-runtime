@@ -1,6 +1,6 @@
 # Swarm · 双产品推进与验收总览
 
-2026-12-28（上海）｜Runtime 4.0.0-alpha.7 产品化与开源候选｜[当前候选与放行范围](docs/release-6.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
+2026-12-28（上海）｜Runtime 4.0.0-alpha.8 产品化与开源候选｜[当前候选与放行范围](docs/release-6.md)｜[Goal 自主交付契约](docs/goal-contract.md) · [Runtime 开发计划](docs/runtime-roadmap.md) · [Studio 开发计划](docs/studio-roadmap.md) · [Studio 产品设计](docs/studio.md)
 
 **结论：Runtime 负责从目标到验证交付，Studio 负责用户交互。当前发布基线是 `swarm/6` 与 ModelKit。** 旧版本验收结果仅供历史复核。运行时和客户端身份以 `pair.json`、校验清单及程序摘要共同核对。两个产品独立构建、编号、发版。Runtime 以无 GUI 的 CLI 独立交付为门槛；图形入口可任选 Orca Bot、T3 Code、Multica Agent、Studio 之一。结果回发起端。无需其他工作台在线，也不自动在其他端创建记录。
 
@@ -8,7 +8,7 @@
 
 |对象|当前范围|独立验收要求|
 |---|---|---|
-|Runtime|`native/7` 使用 `swarm/task-v2` 本地判档和 ModelKit 模型映射。|核对 CLI 交付、推理证据、旧状态拒绝及双平台原生构建。|
+|Runtime|`native/8` 使用 `swarm/task-v3` 本地判档和 ModelKit 模型映射。|核对 CLI 交付、推理证据、旧状态拒绝及双平台原生构建。|
 |工作台|Studio、T3 ACP、Orca 与 Multica 平级任选。|每端使用独立 Demo；适配器回放不能代替正式宿主和 Bot 身份验证。|
 |Studio|只接受当前版本，展示任务目标、映射、服务声明与推理用量。|按 `pair.json` 核对身份与嵌入程序，前台中文输入、VoiceOver、签名、公证及桌面安装分开验收。|
 |容量与节点|保留 Git 默认、LayerFS 可选。|按[远端步骤](docs/remote-acceptance.md)在同一提交复验节点、断线、接管、常驻和实际模型并发。|
@@ -36,14 +36,14 @@
 - **自主交付**：[Goal 契约](docs/goal-contract.md)统一目标与修订、权限、证据及停止规则。默认 L3 + Strict，每 Goal 默认一个活动 Run，每 Run 一个有效总控。Codex 调查规划 → Jcode 分工 → 集成验证 → Goal Judge 逐项核对 → 持续修复或重规划，直到目标达标或明确停止条件触发。重复缺口和无进展不设默认终止阈值。普通评审拒绝不直接停整条 Run。必要决策进入 Decision Inbox，独立工作继续；L4 不提权。未知副作用先核销，用户显式上限与服务商额度停止对应执行。
 - **交付终点**：默认交付通过验证的 Git Worktree。LayerFS 可选用于并行隔离，集成仍在 Git Worktree 完成。人工验收、合并、发布单独记录。关窗不取消，Mac 关机后继续需另验远端总控或受控接管。
 - **版本与数据**：只接受当前协议、配置、状态库和证据格式。先核对实例、契约和能力声明，缺失或不符只返回脱敏诊断，不开放任何业务读取、订阅、写入、派工或推理；不展示旧缓存。入口有只读权限的前提是契约匹配。只在空目录全新安装，同版本可重启恢复、幂等重投和断线续读。不迁移、不覆盖、不删除已有数据，不回落到其他版本。
-- **独立发版**：各自的产品版本号、提交和发布时间独立。当前 Studio 仅连接 `4.0.0-alpha.7` 且双方必须实现同一份当前协议；Runtime 在本机验证配置、状态库和证据格式。契约变更后，未跟进的客户端只能诊断。Studio 不直接访问数据库、模型、SSH 或 Worker，渲染层不持管理凭据。
+- **独立发版**：各自的产品版本号、提交和发布时间独立。当前 Studio 仅连接 `4.0.0-alpha.8` 且双方必须实现同一份当前协议；Runtime 在本机验证配置、状态库和证据格式。契约变更后，未跟进的客户端只能诊断。Studio 不直接访问数据库、模型、SSH 或 Worker，渲染层不持管理凭据。
 
 |Agent 与职责|生成协议|实例指定的模型|
 |---|---|---|
 |Codex 总控：规划、决策、验收|`responses`|`providers.controller_model`|
 |Jcode 并行：开发、测试、修复|`responses`、`chat/completions` 或 `messages`|`providers.worker_model`|
 
-模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/7` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。内置 ModelKit 将同一目标按模型前缀转换，适配总控 Responses 和 Worker 的 Responses、Chat Completions 或 DeepSeek Messages。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。推理 Token 用量与供应商声明分列，账户额度以服务商回复为准。显式校准只验证服务响应。自动调参留给稳定后的 SW-017。
+模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/8` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。内置 ModelKit 将同一目标按模型前缀转换，适配总控 Responses 和 Worker 的 Responses、Chat Completions 或 DeepSeek Messages。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、服务报告与推理用量分别记录；无观测记 `unknown`/`null`。推理 Token 用量与供应商声明分列，账户额度以服务商回复为准。显式校准只验证服务响应。自动调参留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 

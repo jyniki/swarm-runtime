@@ -10,7 +10,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-const CapabilityRevision = "modelkit/2"
+const CapabilityRevision = "modelkit/3"
 
 func CapabilityID(endpoint, model, protocol string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{CapabilityRevision, strings.TrimSuffix(endpoint, "/"), model, protocol}, "\x00")))

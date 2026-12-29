@@ -224,14 +224,11 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 	}
 }
 
-func (r *Route) observeEffort(header http.Header, observed modelkit.Observation) {
-	var confirmation []string
+func (r *Route) observeEffort(observed modelkit.Observation) {
 	if strings.TrimSpace(r.Response) == "" || !r.completedReceipt() {
 		observed = modelkit.Observation{}
-	} else {
-		confirmation = header.Values("Swarm-Effective-Effort")
 	}
-	r.Evidence, r.Effective = observed.Resolve(r.Mapped, r.Sent, r.Tokens, confirmation)
+	r.Evidence = observed.Resolve(r.Mapped, r.Sent, r.Tokens)
 }
 
 func eventLines() bufio.SplitFunc {
@@ -260,7 +257,7 @@ func relayResponse(w http.ResponseWriter, res *http.Response, row *Route, model 
 	observer := responseObserver{Route: row}
 	observe := func(data []byte, name string, stream bool) {
 		observer.observeResponse(data, model, name, stream)
-		row.observeEffort(res.Header, observer.observation)
+		row.observeEffort(observer.observation)
 	}
 	contentType := res.Header.Get("Content-Type")
 	media, _, _ := strings.Cut(contentType, ";")

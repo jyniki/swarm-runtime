@@ -65,18 +65,16 @@ type Evidence struct {
 	Mapped          string `json:"mapped_effort"`
 	Reported        string `json:"reported_effort"`
 	ReasoningTokens *int   `json:"reasoning_tokens"`
-	Source          string `json:"evidence_source"`
+	Verification    string `json:"verification"`
 	Issue           string `json:"effort_issue"`
 }
 
-func (e Evidence) source(sent, effective string) string {
+func (e Evidence) verification(sent string) string {
 	switch {
 	case e.Issue == "unsupported":
 		return "unsupported"
-	case e.Issue == "conflicting_reports" || ValidEffort(e.Reported) && e.Reported != sent || ValidEffort(effective) && effective != sent:
+	case e.Issue == "conflicting_reports" || ValidEffort(e.Reported) && e.Reported != sent:
 		return "conflict"
-	case ValidEffort(effective):
-		return "confirmed"
 	case ValidEffort(e.Reported):
 		return "reported"
 	case e.ReasoningTokens != nil && *e.ReasoningTokens > 0:
@@ -88,18 +86,12 @@ func (e Evidence) source(sent, effective string) string {
 	}
 }
 
-func (o Observation) Resolve(mapped, sent string, total int, confirmation []string) (Evidence, string) {
+func (o Observation) Resolve(mapped, sent string, total int) Evidence {
 	e := Evidence{Mapped: mapped, Reported: "unknown", Issue: "none"}
-	effective := "unknown"
 	if o.invalidUsage || total > 0 && o.tokens != nil && *o.tokens > total {
 		e.Issue = "invalid_usage"
 	} else {
 		e.ReasoningTokens = o.tokens
-	}
-	if len(confirmation) == 1 && ValidEffort(confirmation[0]) {
-		effective = confirmation[0]
-	} else if len(confirmation) > 0 {
-		e.Issue = "invalid_confirmation"
 	}
 	switch {
 	case o.conflictingReports:
@@ -109,12 +101,12 @@ func (o Observation) Resolve(mapped, sent string, total int, confirmation []stri
 	case o.reported != "":
 		e.Reported = o.reported
 	}
-	e.Source = e.source(sent, effective)
-	return e, effective
+	e.Verification = e.verification(sent)
+	return e
 }
 
-func (e Evidence) Valid(sent, effective string, total int, completed, unsupported bool) bool {
-	for _, s := range []string{e.Mapped, sent, effective, e.Reported} {
+func (e Evidence) Valid(sent string, total int, completed, unsupported bool) bool {
+	for _, s := range []string{e.Mapped, sent, e.Reported} {
 		if s != "unknown" && !ValidEffort(s) {
 			return false
 		}
@@ -122,10 +114,10 @@ func (e Evidence) Valid(sent, effective string, total int, completed, unsupporte
 	if total < 0 || sent != "unknown" && sent != e.Mapped || completed && sent == "unknown" || e.ReasoningTokens != nil && (*e.ReasoningTokens < 0 || total > 0 && *e.ReasoningTokens > total) {
 		return false
 	}
-	if !completed && (e.Reported != "unknown" || effective != "unknown" || e.ReasoningTokens != nil || e.Issue != "none" && e.Issue != "unsupported") {
+	if !completed && (e.Reported != "unknown" || e.ReasoningTokens != nil || e.Issue != "none" && e.Issue != "unsupported") {
 		return false
 	}
-	if (e.Issue == "unsupported") != unsupported || e.Source != e.source(sent, effective) {
+	if (e.Issue == "unsupported") != unsupported || e.Verification != e.verification(sent) {
 		return false
 	}
 	switch e.Issue {
@@ -137,8 +129,6 @@ func (e Evidence) Valid(sent, effective string, total int, completed, unsupporte
 		return e.Reported == "unknown"
 	case "invalid_usage":
 		return e.ReasoningTokens == nil
-	case "invalid_confirmation":
-		return effective == "unknown"
 	default:
 		return false
 	}

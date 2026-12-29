@@ -19,7 +19,7 @@ class LabModes(unittest.TestCase):
     def test_goal_requires_configured_models_and_current_policy(self):
         policy = dict(controller=dict(agent='codex', provider='vendor', model='vendor/owner/controller', protocol='responses'),
                       worker=dict(agent='jcode', provider='cloud', model='cloud/worker:2', protocol='chat/completions'),
-                      classifier='swarm/task-v2', policy_version='native/7', effort='auto')
+                      classifier='swarm/task-v3', policy_version='native/8', effort='auto')
         self.assertTrue(configured_policy(policy))
         self.assertTrue(configured_policy(dict(policy, worker=dict(policy['worker'], protocol='responses'))))
         self.assertTrue(configured_policy(dict(policy, worker=dict(policy['worker'], protocol='messages', provider='deepseek', model='deepseek/work'))))
@@ -39,15 +39,15 @@ class LabModes(unittest.TestCase):
                                               token='demo', address='127.0.0.1:1')))
             grant.chmod(0o600)
             coordinator = dict(owner='local', generation=1, boot_id='b'*24)
-            health = dict(version='4.0.0-alpha.7', coordinator=coordinator, client='multica', instance='a'*24, protocol='swarm/6', demo=False,
+            health = dict(version='4.0.0-alpha.8', coordinator=coordinator, client='multica', instance='a'*24, protocol='swarm/6', demo=False,
                           capabilities=['projects', 'runs', 'delivery', 'submit'],
                           adapters=dict(commander='codex', worker='jcode', provider='native'),
                           routing_policy=dict(controller=dict(agent='codex', provider='demo', model='demo/plan', protocol='responses'),
                                               worker=dict(agent='jcode', provider='demo', model='demo/task', protocol='chat/completions'),
-                                              classifier='swarm/task-v2', policy_version='native/7', effort='auto'))
+                                              classifier='swarm/task-v3', policy_version='native/8', effort='auto'))
             reply = connection.return_value.getresponse.return_value
             reply.status = 200
-            for change in [dict(version=None), dict(version='4.0.0-alpha.6'), dict(version='4.0.0-alpha.8'),
+            for change in [dict(version=None), dict(version='4.0.0-alpha.7'), dict(version='4.0.0-alpha.9'),
                            dict(routing_policy=dict(health['routing_policy'], policy_version='native/6')),
                            dict(running=True), dict(coordinator=None), dict(coordinator=dict(coordinator, extra=True)),
                            dict(coordinator=dict(coordinator, generation=2**64)), dict(coordinator=dict(coordinator, generation=True)), dict(coordinator=dict(coordinator, generation=0)),

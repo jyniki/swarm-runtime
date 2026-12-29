@@ -92,7 +92,7 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 
 结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/7`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/8`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 `route-check` 和 `doctor`都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
@@ -119,7 +119,7 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 
 ## 每轮推理强度
 
-运行时使用 [swarm/task-v2](internal-routing.md) 按任务范围、依赖、验收要求、修订和文本规模判档。任务内容不发送给额外分类服务，同轮工具续调沿用该决定。内置 ModelKit 按实例配置的模型前缀映射档位。Responses 使用 `reasoning.effort`，Chat Completions 使用 `reasoning_effort`，DeepSeek Messages 使用 `thinking.type=enabled` 和 `output_config.effort`。两者对同一模型和同一任务目标的映射一致。
+运行时使用 [swarm/task-v3](internal-routing.md) 按任务范围、依赖、验收要求、修订和文本规模判档。任务内容不发送给额外分类服务，同轮工具续调沿用该决定。内置 ModelKit 按实例配置的模型前缀映射档位。Responses 使用 `reasoning.effort`，Chat Completions 使用 `reasoning_effort`，DeepSeek Messages 使用 `thinking.type=enabled` 和 `output_config.effort`。两者对同一模型和同一任务目标的映射一致。
 
 | `target_effort` | `deepseek/` | `openai/` 和其他兼容服务 |
 | --- | --- | --- |
@@ -152,17 +152,12 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 | `mapped_effort`、`sent_effort` | 模型映射结果与实际发送值。收到 HTTP 响应时两值必须相同。映射完成但无法核实发送时保留 `mapped_effort`，`sent_effort` 为 `unknown`。 |
 | `reported_effort` | 来自 Responses 正文的 `reasoning.effort` 或 Chat 正文的 `reasoning_effort`，可能只是请求回显。未报告时为 `unknown`。 |
 | `reasoning_tokens` | 从 Responses `usage.output_tokens_details.reasoning_tokens` 、Chat `usage.completion_tokens_details.reasoning_tokens` 或 Messages `usage.output_tokens_details.thinking_tokens` 采集的推理用量。明确报告 `0` 保留为零，未报告为 `null`。不据此推断档位。 |
-| `effective_effort` | 仅采用下述有效响应头。正文、用量和模型映射均不能填充此字段。 |
-| `evidence_source` | 依次为 `unsupported`（明确参数拒绝）、`conflict`（声明矛盾）、`confirmed`（有效服务响应头）、`reported`（正文声明）、`observed`（正推理用量）、`sent`（确认发送）或 `unknown`。显式零单独保留。 |
-| `effort_issue` | `none`、`unsupported`、`conflicting_reports`、`invalid_report`、`invalid_usage` 或 `invalid_confirmation`。正文或响应头与发送值不同可直接由字段判断，此时来源为 `conflict`。 |
+| `verification` | 按优先级记录 `unsupported`（明确拒绝档位）、`conflict`（声明矛盾）、`reported`（服务声明）、`observed`（正推理用量）、`sent`（已请求）或 `unknown`（不能核实发送）。 |
+| `effort_issue` | `none`、`unsupported`、`conflicting_reports`、`invalid_report` 或 `invalid_usage`。正文报告与发送值不同也会标为 `conflict`，两值分别保留。 |
 
-同一流中声明矛盾时该字段为 `unknown`。不合法或互相矛盾的推理用量记为 `null`。失败请求不保留声明和用量。缺失声明或观测到冲突时，保留能核实的证据，不因此重派。伪造或内部不一致的证据结构拒绝读取。费用缺失为 `null`。
+仅在 HTTP 200、生成完成、响应 ID 非空、模型匹配时采信协议原生的报告和用量。JSON 和 SSE 遵循同一规则；流式生成必须收到成功结束事件，后续错误会使报告失效。不读取自定义响应头，不推断模型内部的实际档位。
 
-### 服务报告的生效档位
-
-`Swarm-Effective-Effort` 是供模型服务选择实现的 HTTP **响应头**，并非 OpenAI 或 DeepSeek 标准字段。它只表示所连服务的声明，不能独立证明供应商身份或内部执行。普通服务无需修改配置，不需要额外密钥。Runtime 不把响应正文的 `reasoning.effort`、`reasoning_effort`、用量或模型名当作生效证据。
-
-仅当 HTTP 200、生成完成、响应 ID 非空、响应模型与发送模型匹配且响应头唯一时，才记录以下小写值之一：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra`、`persistent`。缺失、重复、逗号列表、其他值或失败时，Runtime 写入 `unknown`。JSON 与 SSE 使用同一规则。流式生成必须收到成功结束事件，后续错误会使报告失效。
+例如，发送 `high` 后，服务报告 `high` 记作 `reported`；只有正推理用量记作 `observed`；用量为零或缺失且无声明记作 `sent`。同一流中多个报告不一致时，`reported_effort` 保留 `unknown` 并标为 `conflict`。不合法或互相矛盾的推理用量记为 `null`。失败请求不保留声明和用量。缺失声明或冲突不触发重派。摘要的 `verifications` 分别统计各类证据。费用缺失为 `null`。
 
 `swarm/6` 要求每条模型调用完整包含上表字段，见[公开 Schema](swarm-6-schema.json)。工具续调沿用同一目标与发送档位，服务声明逐请求记录，可以不同。缺字段或矛盾的回执不能作为交付证据，不做旧格式转换。
 
@@ -229,7 +224,7 @@ Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio
 | `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
 | `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
-| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/7`、`swarm/task-v2`，重新构建后复查。 |
+| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/8`、`swarm/task-v3`，重新构建后复查。 |
 | `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。 |
 | `invalid_keys` 非空 | 已提供但格式不符合上述要求。检查指定通道的服务商 API Key，不使用登录令牌或占位值。 |
 | `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |

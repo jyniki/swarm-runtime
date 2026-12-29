@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const ContractVersion = "swarm-adapter/4"
+const ContractVersion = "swarm-adapter/5"
 
 const (
 	Codex  = "codex"
@@ -36,8 +36,8 @@ func ValidateBindings(commander, worker, provider string) error {
 }
 
 const (
-	PolicyVersion = "native/7"
-	TaskPolicy    = "swarm/task-v2"
+	PolicyVersion = "native/8"
+	TaskPolicy    = "swarm/task-v3"
 )
 
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+$`)

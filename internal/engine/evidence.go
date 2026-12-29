@@ -21,7 +21,6 @@ type evidenceRow struct {
 	Turn           int      `json:"turn"`
 	Sequence       int      `json:"request_index"`
 	Retry          int      `json:"attempt_for_task"`
-	Effective      string   `json:"effective_effort"`
 	Routed         string   `json:"sent_model"`
 	Failure        string   `json:"failure,omitempty"`
 	Task           int      `json:"task_index"`
@@ -88,7 +87,7 @@ func evidenceFor(r *Run) evidenceReport {
 			duration = &d
 		}
 		for seq, route := range a.Result.Routes {
-			v := evidenceRow{Evidence: route.Evidence, Kind: known(route.Kind), Node: known(a.Node), Turn: route.Turn, Sequence: seq + 1, Retry: retries[a.Task], Routed: known(route.Routed), Effective: route.Effective, Failure: route.Failure, Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Agent: known(route.Agent), Provider: known(route.Provider), Protocol: known(route.Protocol), RequestedModel: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
+			v := evidenceRow{Evidence: route.Evidence, Kind: known(route.Kind), Node: known(a.Node), Turn: route.Turn, Sequence: seq + 1, Retry: retries[a.Task], Routed: known(route.Routed), Failure: route.Failure, Task: tasks[a.Task], Attempt: i + 1, Revision: a.Revision, Result: a.Status, Duration: duration, Policy: known(route.PolicyFingerprint), Agent: known(route.Agent), Provider: known(route.Provider), Protocol: known(route.Protocol), RequestedModel: known(route.Model), Model: known(route.Served), Requested: known(route.Requested), Target: known(route.Target), Sent: known(route.Sent), HTTP: route.Status}
 			if route.Tokens > 0 {
 				v.Tokens = &route.Tokens
 			}
@@ -114,8 +113,8 @@ func evidenceCLI(ctx context.Context, args []string) error {
 	}
 	for _, a := range r.Attempts {
 		for _, route := range a.Result.Routes {
-			if !route.validEffectiveEffort() {
-				return errors.New("invalid effective effort receipt")
+			if !route.validReasoningEvidence() {
+				return errors.New("invalid reasoning evidence")
 			}
 		}
 	}
@@ -139,12 +138,18 @@ func (r Route) completedReceipt() bool {
 	return r.Status == 200 && r.Failure == "" && adapter.ValidModel(r.Routed) && sameModel(r.Routed, r.Served)
 }
 
-func (r Route) validEffectiveEffort() bool {
+func (r Route) validReasoningEvidence() bool {
 	if !adapter.ValidModel(r.Model) || r.Provider != adapter.ModelProvider(r.Model) {
 		return false
 	}
 	agent, err := adapter.Executor(r.Agent)
 	if err != nil || !adapter.ValidBinding(agent.Name, r.Model, r.Protocol) || r.Kind != agent.Stage && !(agent.Name == adapter.Codex && r.Kind == "question") {
+		return false
+	}
+	if !routing.ValidAssessment(r.Target, r.Reason) {
+		return false
+	}
+	if r.Protocol == "messages" && (r.Reported != "unknown" || r.Issue == "invalid_report" || r.Issue == "conflicting_reports") {
 		return false
 	}
 	if r.Mapped != "unknown" {
@@ -153,7 +158,7 @@ func (r Route) validEffectiveEffort() bool {
 			return false
 		}
 		expected, err := profile.Effort(r.Target)
-		if err != nil || expected != r.Mapped || !routing.ValidAssessment(r.Target, r.Reason) {
+		if err != nil || expected != r.Mapped {
 			return false
 		}
 	}
@@ -168,7 +173,7 @@ func (r Route) validEffectiveEffort() bool {
 	if unsupported && r.Status != 400 && r.Status != 422 {
 		return false
 	}
-	return r.Evidence.Valid(r.Sent, r.Effective, r.Tokens, r.completedReceipt(), unsupported)
+	return r.Evidence.Valid(r.Sent, r.Tokens, r.completedReceipt(), unsupported)
 }
 
 func verifyRoutes(rows []Route, model, protocol string) error {
@@ -183,8 +188,8 @@ func verifyRoutes(rows []Route, model, protocol string) error {
 		if r.Protocol != protocol || !sameModel(model, r.Served) || r.Routed != model {
 			return errors.New("unverified upstream model")
 		}
-		if !r.validEffectiveEffort() {
-			return errors.New("invalid effective effort receipt")
+		if !r.validReasoningEvidence() {
+			return errors.New("invalid reasoning evidence")
 		}
 		if r.Turn != 1 || r.Kind != first.Kind || r.Model != first.Model || r.PolicyFingerprint != first.PolicyFingerprint || r.Reason != first.Reason {
 			return errors.New("inconsistent provider turn")
@@ -197,16 +202,16 @@ func verifyRoutes(rows []Route, model, protocol string) error {
 }
 
 type effortGroup struct {
-	Model        string         `json:"requested_model"`
-	Protocol     string         `json:"protocol"`
-	Target       string         `json:"target_effort"`
-	Sent         string         `json:"sent_effort"`
-	Calls        int            `json:"calls"`
-	Sources      map[string]int `json:"evidence_sources"`
-	Issues       map[string]int `json:"issues"`
-	Attempts     map[string]int `json:"attempt_statuses"`
-	UsageSamples int            `json:"reasoning_usage_samples"`
-	Zeros        int            `json:"zero_reasoning_samples"`
+	Model         string         `json:"requested_model"`
+	Protocol      string         `json:"protocol"`
+	Target        string         `json:"target_effort"`
+	Sent          string         `json:"sent_effort"`
+	Calls         int            `json:"calls"`
+	Verifications map[string]int `json:"verifications"`
+	Issues        map[string]int `json:"issues"`
+	Attempts      map[string]int `json:"attempt_statuses"`
+	UsageSamples  int            `json:"reasoning_usage_samples"`
+	Zeros         int            `json:"zero_reasoning_samples"`
 }
 
 type effortSummary struct {
@@ -228,12 +233,12 @@ func summarize(r *Run, report evidenceReport) effortSummary {
 		k := [4]string{row.RequestedModel, row.Protocol, row.Target, row.Sent}
 		g := groups[k]
 		if g == nil {
-			g = &effortGroup{Model: row.RequestedModel, Protocol: row.Protocol, Target: row.Target, Sent: row.Sent, Sources: map[string]int{}, Issues: map[string]int{}, Attempts: map[string]int{}}
+			g = &effortGroup{Model: row.RequestedModel, Protocol: row.Protocol, Target: row.Target, Sent: row.Sent, Verifications: map[string]int{}, Issues: map[string]int{}, Attempts: map[string]int{}}
 			groups[k] = g
 			out.Groups = append(out.Groups, g)
 		}
 		g.Calls++
-		g.Sources[row.Source]++
+		g.Verifications[row.Verification]++
 		if row.Issue != "none" {
 			g.Issues[row.Issue]++
 		}

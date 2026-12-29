@@ -122,13 +122,13 @@ def check_gateway(exe, out, summary, save, current):
     if control.get('status') == 'BLOCKED':
         summary['gateway']['failed'] = ['control']
         raise RuntimeError('gateway control failed: ' + control['failure'])
-    if (not control.get('run') or control.get('gateway') != 'native/7'
+    if (not control.get('run') or control.get('gateway') != 'native/8'
             or type(control.get('worker_overlap_ns')) is not int or control['worker_overlap_ns'] <= 0
             or control.get('entry') != 'CLI' or control.get('models') != 'synthetic' or control.get('status') != 'PASS'
             or not re.fullmatch('[0-9a-f]{64}', control.get('delivery_hash', ''))
             or [control.get(k) for k in ('runs', 'workers', 'integrations', 'turns', 'generation_requests', 'requests')] != [1, 2, 1, 4, 6, 6]):
         raise RuntimeError('gateway control failed')
-    version = 'native/7'
+    version = 'native/8'
     summary['active'] = 'replay.json'
     save()
     replay = route_fixture.replay(exe)
@@ -186,7 +186,7 @@ def verify_local_gateway(exe, out, receipt, policy):
     if set(receipt['files']) != {'summary.json', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl'}:
         raise RuntimeError('incomplete or unexpected gateway evidence')
     pin = receipt['candidate']
-    if (policy.get('provider_version') != 'native/7' or policy.get('classifier') != 'swarm/task-v2'
+    if (policy.get('provider_version') != 'native/8' or policy.get('classifier') != 'swarm/task-v3'
             or local_tools() != pin['local_tools'] or digest(exe) != pin['binary_sha256']):
         raise RuntimeError('gateway tools or candidate changed after synthetic checks')
     for name, expected in receipt['files'].items():
@@ -411,7 +411,7 @@ def run_series(args, out, release, pin, host, exe):
             if pre['key_sources'] != args.key_sources:
                 raise RuntimeError('remote provider source changed before submission')
             pin.update(key_sources=pre['key_sources'], policy=pre['policy']['policy_fingerprint'], routing=pre['policy'], tools=pre['tools'])
-        assert pin['routing']['provider_version'] == 'native/7' and pin['routing']['classifier'] == 'swarm/task-v2'
+        assert pin['routing']['provider_version'] == 'native/8' and pin['routing']['classifier'] == 'swarm/task-v3'
         for i, window in enumerate(windows, 1):
             check_inputs()
             name = f'{i:02d}.json'

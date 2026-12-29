@@ -247,7 +247,7 @@ class OfflineTests(unittest.TestCase):
                 live.verify_restart(ready, after)
 
     def test_incomplete_stream_is_not_offline_delivery(self):
-        policy = dict(policy_fingerprint="p", provider_version="native/7", classifier="swarm/task-v2",
+        policy = dict(policy_fingerprint="p", provider_version="native/8", classifier="swarm/task-v3",
                       controller=dict(agent="codex", provider="o", protocol="responses", expected_model="o/nested/c"),
                       worker=dict(agent="jcode", provider="deepseek", protocol="chat/completions", expected_model="deepseek/w"))
         kinds = ["plan", "worker", "worker", "integration", "review"]
@@ -257,8 +257,8 @@ class OfflineTests(unittest.TestCase):
             model = policy[role]["expected_model"]
             calls.append(dict(kind=role, attempt_index=i, http_status=200, policy_fingerprint="p", node="local",
                               turn=1, request_index=1, effort_reason="bounded", target_effort="low", sent_effort="low",
-                              mapped_effort="low", reported_effort="unknown", reasoning_tokens=None, effort_issue="none", evidence_source="sent",
-                              effective_effort="unknown", agent=policy[role]["agent"], provider=policy[role]["provider"],
+                              mapped_effort="low", reported_effort="unknown", reasoning_tokens=None, effort_issue="none", verification="sent",
+                              agent=policy[role]["agent"], provider=policy[role]["provider"],
                               protocol=policy[role]["protocol"], requested_model=model, sent_model=model, served_model=model.split("/", 1)[1]))
         report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k, node="local") for k in kinds],
                       evidence=dict(schema="swarm/6", run_id="r", calls=calls))
@@ -281,7 +281,7 @@ class OfflineTests(unittest.TestCase):
                 altered["evidence"]["calls"][0].update(change)
                 self.assertFalse(live.routes_verified(altered))
         calls[1].update(target_effort="medium", sent_effort="high", mapped_effort="high", effort_reason="acceptance")
-        calls.insert(2, dict(calls[1], request_index=2, effective_effort="low", evidence_source="conflict"))
+        calls.insert(2, dict(calls[1], request_index=2, reported_effort="low", verification="conflict"))
         self.assertTrue(live.routes_verified(report))
         calls[2].update(target_effort="high", effort_reason="cross_file")
         self.assertFalse(live.routes_verified(report))

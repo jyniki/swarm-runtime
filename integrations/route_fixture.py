@@ -43,8 +43,6 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def reply(self, data):
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
-        if self.server.effective is not None:
-            self.send_header('Swarm-Effective-Effort', self.server.effective)
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
@@ -99,7 +97,7 @@ class Loopback(http.server.ThreadingHTTPServer):
     def __init__(self, handler):
         super().__init__(('127.0.0.1', 0), handler)
         self.fault = None
-        self.effective = self.reported = self.tokens = None
+        self.reported = self.tokens = None
         self.models = MODELS
         self.records = []
         self.url = f'http://127.0.0.1:{self.server_port}/v1'
@@ -183,10 +181,10 @@ TASKS = {
     'complex_goal': ('界' * 512, ''),
     'wide_scope': ('界' * 4096, ''),
 }
-CONFIRMATIONS = {'acceptance': 'low', 'confirmed': 'high'}
+REPORTS = {'acceptance': 'low', 'complex_goal': 'high'}
 SOURCES = {'bounded': 'observed', 'acceptance': 'conflict', 'complex_goal': 'reported', 'wide_scope': 'sent',
-           'confirmed': 'confirmed', 'unsupported': 'unsupported'}
-REPLAY_CASES = [(role, case) for role in ROLES for case in (*TASKS, 'confirmed', 'unsupported', *LIMITS)
+           'no_report': 'sent', 'unsupported': 'unsupported'}
+REPLAY_CASES = [(role, case) for role in ROLES for case in (*TASKS, 'no_report', 'unsupported', *LIMITS)
                 if (role, case) != ('controller', 'bounded')]
 
 
@@ -196,8 +194,8 @@ def replay_passed(report):
             and [(r.get('role'), r.get('case')) for r in rows] == REPLAY_CASES
             and len({r.get('run') for r in rows}) == len(rows)
             and all(r.get('run') and r.get('passed') is True and type(r.get('calls')) is int
-                    and r.get('effective') == CONFIRMATIONS.get(r['case'], 'unknown')
-                    and r.get('evidence_source') == SOURCES.get(r['case'], 'sent')
+                    and r.get('reported_effort') == REPORTS.get(r['case'], 'unknown')
+                    and r.get('verification') == SOURCES.get(r['case'], 'sent')
                     and r.get('effort_issue') == ('unsupported' if r['case'] == 'unsupported' else 'none')
                     and r['calls'] == 1 and type(r.get('requests')) is int and r['requests'] == 1 for r in rows))
 
@@ -230,20 +228,19 @@ def replay(exe, *, models=MODELS):
                    checks={'verify': ['git', 'diff', '--exit-code', 'HEAD']})
         config.write_text(json.dumps(cfg))
         policy = json.loads(cmd(exe, 'route-check'))['routing']
-        if server.records or policy['provider_version'] != 'native/7' or policy['classifier'] != 'swarm/task-v2':
+        if server.records or policy['provider_version'] != 'native/8' or policy['classifier'] != 'swarm/task-v3':
             raise RuntimeError('unexpected route probe')
         with service([exe, 'serve'], env, root, env['SWARM_ADDR']):
             for role, case in REPLAY_CASES:
                 server.records.clear()
-                server.effective = CONFIRMATIONS.get(case)
-                server.reported = {'acceptance': 'medium', 'complex_goal': 'high'}.get(case)
+                server.reported = REPORTS.get(case)
                 server.tokens = {'bounded': 1, 'complex_goal': 7, 'wide_scope': 0}.get(case)
                 source = SOURCES.get(case, 'sent')
                 issue = 'unsupported' if case == 'unsupported' else 'none'
                 server.fault = case if case in LIMITS or case == 'unsupported' else None
                 status = root/'status'
                 status.unlink(missing_ok=True)
-                reason = 'complex_goal' if case == 'confirmed' else case if case in TASKS else 'acceptance'
+                reason = 'complex_goal' if case == 'no_report' else case if case in TASKS else 'acceptance'
                 goal, acceptance = TASKS[reason]
                 request = dict(project='demo', goal=goal, acceptance=acceptance, mode='local', commander='codex',
                                policy={'autonomy': 'L1'}, checks=['verify'])
@@ -288,8 +285,7 @@ def replay(exe, *, models=MODELS):
                       and call['reported_effort'] == route['reported_effort'] == (server.reported or 'unknown')
                       and call['reasoning_tokens'] == route['reasoning_tokens'] == server.tokens
                       and call['effort_issue'] == route['effort_issue'] == issue
-                      and call['evidence_source'] == route['evidence_source'] == source
-                      and call['effective_effort'] == route['effective_effort'] == (server.effective or 'unknown')
+                      and call['verification'] == route['verification'] == source
                       and 'PRIVATE_SENTINEL' not in json.dumps([run, evidence]))
                 if server.fault:
                     failure = 'effort_unsupported' if case == 'unsupported' else LIMITS[case]
@@ -303,8 +299,8 @@ def replay(exe, *, models=MODELS):
                           and call['served_model'] == route['served_model'] == model.split('/', 1)[1])
                 rows.append(dict(role=role, case=case, passed=ok, run=rid, status=code, calls=len(server.records),
                                  state=run['state'], requests=run['inference_requests'], reason=call['effort_reason'],
-                                 target=call['target_effort'], sent=call['sent_effort'], effective=call['effective_effort'],
-                                 effort_issue=call['effort_issue'], evidence_source=call['evidence_source']))
+                                 target=call['target_effort'], sent=call['sent_effort'], reported_effort=call['reported_effort'],
+                                 effort_issue=call['effort_issue'], verification=call['verification']))
                 if not ok:
                     failures.append(key)
     return dict(passed=not failures, failures=failures, offline_routing=rows)

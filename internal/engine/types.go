@@ -267,7 +267,6 @@ type Route struct {
 	Reason            string  `json:"effort_reason"`
 	Kind              string  `json:"kind"`
 	Turn              int     `json:"turn"`
-	Effective         string  `json:"effective_effort"`
 	Routed            string  `json:"sent_model"`
 	CostKnown         bool    `json:"cost_known,omitempty"`
 	Failure           string  `json:"failure,omitempty"`

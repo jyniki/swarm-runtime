@@ -7,22 +7,18 @@ import (
 
 func TestEffortResolution(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		frames             []string
-		header             []string
-		source, issue, eff string
+		name                string
+		frames              []string
+		verification, issue string
 	}{
-		{"none", nil, nil, "sent", "none", "unknown"},
-		{"zero", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":0}}}`}, nil, "sent", "none", "unknown"},
-		{"usage", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":4}}}`}, nil, "observed", "none", "unknown"},
-		{"impossible", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":11}}}`}, nil, "sent", "invalid_usage", "unknown"},
-		{"echo", []string{`{"reasoning_effort":"high"}`}, nil, "reported", "none", "unknown"},
-		{"declared downgrade", []string{`{"reasoning_effort":"low"}`}, nil, "conflict", "none", "unknown"},
-		{"stream drift", []string{`{"reasoning_effort":"high"}`, `{"reasoning_effort":"low"}`}, []string{"high"}, "conflict", "conflicting_reports", "high"},
-		{"invalid", []string{`{"reasoning_effort":42}`}, nil, "sent", "invalid_report", "unknown"},
-		{"repeated", nil, []string{"high", "high"}, "sent", "invalid_confirmation", "unknown"},
-		{"downgrade", nil, []string{"low"}, "conflict", "none", "low"},
-		{"confirmed", nil, []string{"high"}, "confirmed", "none", "high"},
+		{"none", nil, "sent", "none"},
+		{"zero", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":0}}}`}, "sent", "none"},
+		{"usage", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":4}}}`}, "observed", "none"},
+		{"impossible", []string{`{"usage":{"completion_tokens_details":{"reasoning_tokens":11}}}`}, "sent", "invalid_usage"},
+		{"echo", []string{`{"reasoning_effort":"high"}`}, "reported", "none"},
+		{"declared downgrade", []string{`{"reasoning_effort":"low"}`}, "conflict", "none"},
+		{"stream drift", []string{`{"reasoning_effort":"high"}`, `{"reasoning_effort":"low"}`}, "conflict", "conflicting_reports"},
+		{"invalid", []string{`{"reasoning_effort":42}`}, "sent", "invalid_report"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var o Observation
@@ -33,15 +29,15 @@ func TestEffortResolution(t *testing.T) {
 				}
 				o.Observe(m, true)
 			}
-			e, eff := o.Resolve("high", "high", 10, tc.header)
-			if e.Source != tc.source || e.Issue != tc.issue || eff != tc.eff || !e.Valid("high", eff, 10, true, false) {
-				t.Fatalf("%+v effective %s", e, eff)
+			e := o.Resolve("high", "high", 10)
+			if e.Verification != tc.verification || e.Issue != tc.issue || !e.Valid("high", 10, true, false) {
+				t.Fatalf("%+v", e)
 			}
 			if tc.name == "zero" && (e.ReasoningTokens == nil || *e.ReasoningTokens != 0) {
 				t.Fatal("explicit zero lost")
 			}
-			e.Source = "mapped"
-			if e.Valid("high", eff, 10, true, false) {
+			e.Verification = "mapped"
+			if e.Valid("high", 10, true, false) {
 				t.Fatal("accepted obsolete evidence")
 			}
 		})
