@@ -13,7 +13,7 @@ import (
 )
 
 func TestDurableReceiptRecovery(t *testing.T) {
-	for _, scenario := range []string{"verified", "stale-epoch", "node-mismatch", "corrupt-content", "missing-evidence", "scope-expansion"} {
+	for _, scenario := range []string{"verified", "missing-engine", "missing-checkpoint", "invalid-checkpoint", "stale-epoch", "node-mismatch", "corrupt-content", "missing-evidence", "scope-expansion"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, _ := fixture(t)
 			en, e := engine(c)
@@ -35,8 +35,15 @@ func TestDurableReceiptRecovery(t *testing.T) {
 			saved := *a
 			saved.Ended = now()
 			saved.Status = "done"
-			saved.Result = Result{Passed: true, Patch: file, Hash: digest(b), Files: []string{"a"}}
+			saved.Result = Result{Engine: "git", Passed: true, Patch: file, Hash: digest(b), Files: []string{"a"}}
 			switch scenario {
+			case "missing-engine":
+				saved.Result.Engine = ""
+			case "missing-checkpoint":
+				saved.Result.Engine = "layerfs"
+			case "invalid-checkpoint":
+				saved.Result.Engine = "layerfs"
+				saved.Result.Checkpoint = "not-an-id"
 			case "stale-epoch":
 				saved.Epoch++
 			case "node-mismatch":
@@ -100,6 +107,7 @@ func TestAccountingFailureRetriesReceiptOnly(t *testing.T) {
 	x := *a
 	x.Status = "done"
 	x.Ended = now()
+	x.Result.Engine = "git"
 	x.Result.Passed = true
 	must(t, atomicFile(filepath.Join(dir, "receipt.json"), jsonBytes(x)))
 	// A synthetic database fault simulates the interval between durable receipt and SQLite commit.

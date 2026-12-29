@@ -48,6 +48,12 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 			routes[i].Request, routes[i].Response = "", ""
 		}
 		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": routes}
+		if s.Client == "studio" && a.Kind == "worker" && a.ReusedFrom == "" && one(a.Result.Engine, "git", "layerfs") {
+			result["engine"] = a.Result.Engine
+			if a.Result.Engine == "layerfs" && (len(a.Result.Files) > 0 || a.Revision == r.Revision && len(r.task(a.Task).Write) > 0 && a.Status == "failed") {
+				result["checkpoint_recorded"] = layerCommitID.MatchString(a.Result.Checkpoint)
+			}
+		}
 		if s.Client == "studio" && one(a.Kind, "worker", "reuse") && a.Status == "done" && a.Result.Passed && len(a.Result.Files) > 0 && len(a.Result.Hash) == 64 && hashRE.MatchString(a.Result.Hash) {
 			result["sha256"] = a.Result.Hash
 		}

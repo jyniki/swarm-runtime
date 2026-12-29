@@ -72,7 +72,7 @@ exit 1
 		t.Fatal("retried remote failure")
 	}
 	replay.Error = ""
-	replay.Result = Result{Passed: true, JcodeWriteCalls: 1}
+	replay.Result = Result{Engine: "git", Passed: true, JcodeWriteCalls: 1}
 	mock(replay)
 	if _, err = sshCall(ctx, Node{}, "node-receipt", raw); !errors.Is(err, recovery.ErrUnknown) {
 		t.Fatal("read-only task reported a write")

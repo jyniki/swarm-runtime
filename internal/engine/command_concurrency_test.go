@@ -69,7 +69,7 @@ func TestSlowCheckDoesNotBlockOtherRuns(t *testing.T) {
 				must(t, os.MkdirAll(attemptDir(r, a), 0700))
 				raw := jsonBytes(dispatch{Protocol: Protocol, Version: Version, Instance: uid(), CommanderAdapter: "codex", WorkerAdapter: "jcode", ProviderProfile: "native", ID: a.ID, Run: r.ID, Task: r.Tasks[0], Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin})
 				must(t, atomicFile(filepath.Join(attemptDir(r, a), "dispatch.json"), raw))
-				wait, open = slowProbe(t, "ssh", jsonBytes(receipt{Protocol: Protocol, ID: a.ID, Fingerprint: digest(raw), Result: Result{Passed: true}}))
+				wait, open = slowProbe(t, "ssh", jsonBytes(receipt{Protocol: Protocol, ID: a.ID, Fingerprint: digest(raw), Result: Result{Engine: "git", Passed: true}}))
 			} else {
 				r.State = "awaiting_review"
 				r.Delivery = r.Path
