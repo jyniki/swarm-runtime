@@ -70,6 +70,16 @@ func TestRepairReusesVerifiedDependencyGraph(t *testing.T) {
 			en.executors.controller = controller
 			r, err = en.store.get(r.ID)
 			must(t, err)
+			var drift Run
+			must(t, json.Unmarshal(jsonBytes(r), &drift))
+			for _, x := range drift.Attempts {
+				if x.Task == "a" && x.Kind == "worker" {
+					x.ContextHash = digest([]byte("changed"))
+				}
+			}
+			if drift.verifyReusedInputs(artifacts(&drift)) == nil {
+				t.Error("accepted changed source context after restart")
+			}
 		}
 		if r.State == "ready" {
 			break
@@ -110,6 +120,20 @@ func TestRepairReusesVerifiedDependencyGraph(t *testing.T) {
 	}
 	if dirty, err := gStatus(r.Path); err != nil || dirty != "" {
 		t.Fatal("dirty original", dirty, err)
+	}
+	var damaged Run
+	must(t, json.Unmarshal(jsonBytes(r), &damaged))
+	for _, x := range damaged.Attempts {
+		if x.Task == "a" && x.Kind == "worker" {
+			x.ContextHash = digest([]byte("changed"))
+		}
+	}
+	note := damaged.latest("note")
+	note.Status = "running"
+	note.Result = Result{}
+	receipt, err := recoverAttempt(&damaged, note, c)
+	if err != nil || receipt.Status != "done" {
+		t.Errorf("unrelated input blocked note recovery: %v", err)
 	}
 	must(t, r.validateAcceptance())
 	changed, err := en.command(r.ID, Command{Op: "message", Epoch: r.Epoch, Revision: r.Revision, Value: "new note request"}, uid())

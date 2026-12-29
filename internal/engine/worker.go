@@ -13,16 +13,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-func localWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (ret Result, err error) {
-	var evidence []string
-	for _, id := range t.Depends {
-		if dep := r.latest(id); dep != nil {
-			evidence = append(evidence, trim(dep.Result.Text, 2000))
-		}
-	}
-	return runLocalWorker(ctx, c, r, t, a, evidence)
-}
-func runLocalWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence []string) (ret Result, err error) {
+func localWorker(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence []string) (ret Result, err error) {
 	if e := checkProject(ctx, c, r); e != nil {
 		return ret, e
 	}

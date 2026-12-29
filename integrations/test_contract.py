@@ -90,6 +90,7 @@ def check_install(exe):
             "evidence",
             "unversioned",
             "pre_artifact",
+            "pre_context",
             "previous",
             "missing",
             "schema",
@@ -140,6 +141,8 @@ def check_install(exe):
                             db.execute("UPDATE installation SET evidence='swarm/5'")
                         if case == "unversioned":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/5'")
+                        if case == "pre_context":
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7:artifacts/1'")
                         if case == "pre_artifact":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7'")
                         if case == "previous":

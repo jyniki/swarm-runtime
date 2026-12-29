@@ -95,6 +95,7 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 			r.Goal.Reset(time.Now())
 		}
 		r.Instructions = append(r.Instructions, cmd.Value)
+		r.RevisionPending = true
 		r.State = "revising"
 		r.Pending = ""
 		r.Epoch++
@@ -165,7 +166,10 @@ func (en *Engine) commandLocked(ctx context.Context, id string, cmd Command, key
 		return nil, bad
 	}
 	if one(cmd.Op, "reconcile", "recover") && !r.CancelRequested && !r.hasUnknown() {
-		if quota := r.currentQuotaFailure(); quota != nil {
+		if r.RevisionPending {
+			r.State = "revising"
+			r.Reason = ""
+		} else if quota := r.currentQuotaFailure(); quota != nil {
 			r.State = "blocked"
 			r.Reason = quota.Task + ": " + quota.Error
 		}
@@ -274,6 +278,9 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		var job dispatch
 		if err := decode(raw, &job); err != nil || job.ID != target.ID || job.Run != r.ID || job.Project != r.Request.Project || job.Base != r.Request.Base || job.Origin != r.Origin || job.Task.ID != target.Task {
 			return errors.New("saved dispatch does not match this attempt")
+		}
+		if err := r.verifyWorkerInput(target, &job); err != nil {
+			return err
 		}
 		var outcome Result
 		if one(r.task(target.Task).Action, "", "jcode") {

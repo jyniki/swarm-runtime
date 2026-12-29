@@ -377,7 +377,7 @@ func TestQuestionDuringModelRejection(t *testing.T) {
 				<-release
 				return Result{Routes: p.snapshot()}, errors.New("provider rejected")
 			}
-			en.executors.local = func(ctx context.Context, c Config, r *Run, _ Task, a *Attempt) (Result, error) {
+			en.executors.local = func(ctx context.Context, c Config, r *Run, _ Task, a *Attempt, _ []string) (Result, error) {
 				return en.executors.controller(ctx, c, r, a)
 			}
 			work, endpoint, modelID := r.Tasks[0], "/chat/completions", en.c.Providers.WorkerModel

@@ -42,19 +42,12 @@ type receipt struct {
 	Error       string
 }
 
-func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
+func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence []string) (Result, error) {
 	n := c.Nodes[a.Node]
 	if !one(r.Request.Project, n.Projects...) || r.Origin == "" || len(t.Write) > 0 && !safeID.MatchString(n.Fetch[r.Request.Project]) {
 		return Result{}, errors.New("missing project authorization, origin or read-only scope")
 	}
-	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Task: t, Timeout: c.Timeout, Instructions: r.Instructions}
-	for _, d := range t.Depends {
-		prev := r.latest(d)
-		if prev == nil || prev.Result.Patch != "" {
-			return Result{}, errors.New("remote task requires published dependency baseline")
-		}
-		job.Previous = append(job.Previous, trim(prev.Result.Text, 2000))
-	}
+	job := dispatch{Protocol: Protocol, ID: a.ID, Run: r.ID, Project: r.Request.Project, Base: r.Request.Base, Origin: r.Origin, CommanderAdapter: c.CommanderAdapter, WorkerAdapter: c.WorkerAdapter, ProviderProfile: c.ProviderProfile, Task: t, Timeout: c.Timeout, Instructions: r.Instructions, Previous: evidence}
 	action := t.Action
 	if one(action, "", "jcode") {
 		if !hashRE.MatchString(r.ModelPolicy) || len(r.ModelPolicy) != 64 {
@@ -249,7 +242,7 @@ func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, err
 		}
 		jobCtx, cancel := context.WithTimeout(ctx, time.Duration(min(c.Timeout, j.Timeout))*time.Second)
 		defer cancel()
-		v, err := runLocalWorker(jobCtx, c, r, t, a, j.Previous)
+		v, err := localWorker(jobCtx, c, r, t, a, j.Previous)
 		if err == nil && len(t.Write) > 0 {
 			err = publishCandidate(jobCtx, c, r, a, &v, destination)
 		}

@@ -8,7 +8,7 @@ import (
 func TestDispatchBoundaries(t *testing.T) {
 	calls := ""
 	worker := func(name string) workerExecutor {
-		return func(_ context.Context, _ Config, _ *Run, _ Task, _ *Attempt) (Result, error) {
+		return func(_ context.Context, _ Config, _ *Run, _ Task, _ *Attempt, _ []string) (Result, error) {
 			calls += name
 			return Result{}, nil
 		}
@@ -30,7 +30,7 @@ func TestDispatchBoundaries(t *testing.T) {
 		{"worker", "unregistered", ""},
 	} {
 		calls = ""
-		_, err := exec.execute(t.Context(), Config{Nodes: map[string]Node{"peer": {}}}, &Run{Request: Request{Commander: "codex"}}, Task{}, &Attempt{Kind: tc.kind, Node: tc.node})
+		_, err := exec.execute(t.Context(), Config{Nodes: map[string]Node{"peer": {}}}, &Run{Request: Request{Commander: "codex"}}, Task{}, &Attempt{Kind: tc.kind, Node: tc.node}, nil)
 		if calls != tc.want || (err != nil) != (tc.want == "") {
 			t.Fatalf("%+v: calls=%s err=%v", tc, calls, err)
 		}

@@ -54,7 +54,7 @@ func TestWorkerQuotaStopsSiblingGeneration(t *testing.T) {
 			ready := make(chan *Relay, 4)
 			release := make(chan struct{})
 			defer func() { close(release); en.wg.Wait(); en.store.close() }()
-			en.executors.local = func(ctx context.Context, config Config, r *Run, _ Task, a *Attempt) (Result, error) {
+			en.executors.local = func(ctx context.Context, config Config, r *Run, _ Task, a *Attempt, _ []string) (Result, error) {
 				proxy, err := newRelay(ctx, config, r, a)
 				if err != nil {
 					return Result{}, err
@@ -141,6 +141,9 @@ func TestWorkerQuotaSurvivesParallelReceipts(t *testing.T) {
 			r.State = "running"
 			for _, task := range r.Tasks {
 				a := &Attempt{ID: uid(), Kind: "worker", Task: task.ID, Node: "local", Epoch: r.Epoch, Revision: r.Revision, Started: now(), Status: "running"}
+				input, err := r.workerInput(task, a)
+				must(t, err)
+				a.ContextHash = input.hash
 				r.Attempts = append(r.Attempts, a)
 				dir := attemptDir(r, a)
 				must(t, os.MkdirAll(dir, 0700))
