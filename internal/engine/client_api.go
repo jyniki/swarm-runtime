@@ -48,6 +48,9 @@ func scopedSnapshot(s *Grant, snap runSnapshot) object {
 			routes[i].Request, routes[i].Response = "", ""
 		}
 		result := object{"passed": a.Result.Passed, "files": a.Result.Files, "routes": routes}
+		if s.Client == "studio" && one(a.Kind, "worker", "reuse") && a.Status == "done" && a.Result.Passed && len(a.Result.Files) > 0 && len(a.Result.Hash) == 64 && hashRE.MatchString(a.Result.Hash) {
+			result["sha256"] = a.Result.Hash
+		}
 		// Only expose the checked candidate, never a pending publication or a local path.
 		if a.Kind == "worker" && a.Node != "local" && a.Status == "done" && a.Result.Passed &&
 			a.Result.GitRef == candidateRef(r, a) && hashRE.MatchString(a.Result.Commit) {

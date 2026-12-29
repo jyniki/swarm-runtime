@@ -38,7 +38,11 @@ func runCommander(ctx context.Context, c Config, r *Run, a *Attempt) (Result, er
 		return ret, e
 	}
 	rules, _ := g(ctx, r.Path, "show", r.Request.Base+":AGENTS.md")
-	snapshot := map[string]any{"run": commanderSnapshot(r), "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
+	view := commanderSnapshot(r)
+	if r.Goal != nil && a.Kind == "review" && len(r.Request.Policy.Criteria) > 1 {
+		view.Instructions = append(slices.Clone(view.Instructions), `If accepting, the reason string MUST encode a JSON array [{"check":"check-key","finding":"specific evidence"}, ...] in policy.criteria order, one row per criterion. Use keys from its criterion_checks. Keep reason within 3900 UTF-8 bytes.`)
+	}
+	snapshot := map[string]any{"run": view, "tree": trim(files, 30000), "guidance": trim(rules, 10000)}
 	if c.MaxRequests > 0 {
 		snapshot["remaining_worker_requests"] = max(0, c.MaxRequests-countRequests(r.ID))
 	}

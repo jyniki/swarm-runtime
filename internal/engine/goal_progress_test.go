@@ -17,6 +17,10 @@ func TestGoalRepairDecisionsUseComparableEvidence(t *testing.T) {
 		t.Helper()
 		a := &Attempt{ID: uid(), Task: "@integration", Kind: "integration", Epoch: r.Epoch, Revision: r.Revision, Status: "failed", Error: "check " + check + " failed: exit status 2", Result: Result{Hash: digest([]byte(patch)), Text: "private detail"}}
 		if check == "suite" {
+			r.Tasks = q.Tasks
+			for _, task := range r.Tasks {
+				r.Attempts = append(r.Attempts, &Attempt{ID: uid(), Task: task.ID, Kind: "worker", Node: "local", Epoch: r.Epoch, Revision: r.Revision, Status: "done", Result: Result{Passed: true}})
+			}
 			a.Outputs = map[string]string{"pair": digest([]byte("ok"))}
 			a.Checks = map[string]string{"pair": r.checkReceipt(a, a.Result.Hash, "pair")}
 			a.Tests = &TestProgress{Suite: digest([]byte(suite)), Total: 4, Failed: failed}

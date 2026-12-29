@@ -49,6 +49,17 @@ func TestReviewHistoryBindingAndAnchors(t *testing.T) {
 	next := *a
 	next.Epoch, next.Revision = r.Epoch, r.Revision
 	next.Checks = map[string]string{}
+	if r.checkReceipt(&next, a.Result.Hash, "pair") != "" {
+		t.Fatal("missing current workers admitted")
+	}
+	for _, source := range r.Attempts {
+		if source.Kind != "worker" {
+			continue
+		}
+		worker := *source
+		worker.ID, worker.Epoch, worker.Revision = uid(), r.Epoch, r.Revision
+		r.Attempts = append(r.Attempts, &worker)
+	}
 	for _, check := range r.Request.Checks {
 		next.Checks[check] = r.checkReceipt(&next, a.Result.Hash, check)
 	}

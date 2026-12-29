@@ -99,7 +99,7 @@ func (r *Run) passedChecks(a *Attempt) int {
 		return 0
 	}
 	for i, key := range r.Request.Checks {
-		if len(a.Outputs[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
+		if len(a.Outputs[key]) != 64 || len(a.Checks[key]) != 64 || a.Checks[key] != r.checkReceipt(a, a.Result.Hash, key) {
 			return i
 		}
 	}
@@ -285,7 +285,11 @@ func (r *Run) checksMatch(c Config) bool {
 }
 
 func (r *Run) checkReceipt(a *Attempt, hash, key string) string {
-	return digest(jsonBytes([]any{r.Goal.ID, r.Goal.Revision, r.ID, a.Revision, a.Epoch, a.ID, r.Request.Base, hash, key, r.Goal.CheckManifest[key], a.Outputs[key]}))
+	inputs := r.artifactDigest()
+	if inputs == "" {
+		return ""
+	}
+	return digest(jsonBytes([]any{r.Goal.ID, r.Goal.Revision, r.ID, a.Revision, a.Epoch, a.ID, r.Request.Base, inputs, hash, key, r.Goal.CheckManifest[key], a.Outputs[key]}))
 }
 
 func (r *Run) canIsolateUnknown(a *Attempt) bool {

@@ -71,7 +71,7 @@ func evidenceFor(r *Run) evidenceReport {
 		}
 	}
 	if i := r.latest("@integration"); i != nil {
-		out.ChecksPassed = len(r.Request.Checks) > 0 && i.Status == "done" && i.Result.Passed
+		out.ChecksPassed = len(r.Request.Checks) > 0 && i.Status == "done" && i.Result.Passed && (r.Goal == nil || r.checkIntegration(i) == nil)
 	}
 	tasks := map[string]int{}
 	retries := map[string]int{}
