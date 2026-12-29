@@ -56,6 +56,10 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 本地和远端使用[同一份任务输入](goal-contract.md#worker-上下文与恢复)。远端 `Previous` 只带直接依赖的带来源文本，不传递整条历史。依赖尚未发布的写入时，自动调度只允许本地重放已核验补丁，强制远端则拒绝派工。`recover` 查询前先核对保存的任务、指令、依赖与当前尝试的输入摘要；不一致时不发送远端查询，不启动新任务。
 
+L3/L4 用户修订时，`preserve` 可保留同一 Run 已核验的远端写入。原 Worker 的 Git 引用与提交纳入检查回执；总控按原尝试路径和摘要重放 `candidate.patch`，不再联系节点、读取远端引用或发布新提交。连续修订逐跳核对节点、任务、代次、上下文、报告、文件和补丁。补丁在规划时缺失或损坏会使该任务及依赖失效；选定后再损坏则停止回放。新集成重新检查和评审。评审拒绝后的自动重规划仍只复用本地写入。
+
+`go test ./internal/engine -run TestRevisionReplaysReceivedCandidateAcrossRestarts` 用临时本地 bare Git 仓库、Go 节点和固定动作，撤下原候选引用后连续修订并重启总控，再修改上游验证多级失效。不覆盖真实 SSH 或模型。
+
 `python3 -B integrations/candidate_channel.py bin/swarmctl` 使用独立仓库和 Go 节点，以本地进程替换 SSH，覆盖跨节点只读依赖、丢失回执、派发文件变化和按原尝试恢复。真实 SSH 另行验证。
 
 ### 远端模型逐次许可

@@ -90,6 +90,7 @@ def check_install(exe):
             "evidence",
             "unversioned",
             "pre_artifact",
+            "pre_remote_lineage",
             "pre_context",
             "previous",
             "prior_policy",
@@ -148,6 +149,8 @@ def check_install(exe):
                             db.execute("UPDATE installation SET evidence='swarm/5'")
                         if case == "unversioned":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/7'")
+                        if case == "pre_remote_lineage":
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.7:artifacts/2'")
                         if case == "pre_context":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.7:artifacts/1'")
                         if case == "pre_artifact":
@@ -155,7 +158,7 @@ def check_install(exe):
                         if case == "previous":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.6'")
                         if case == "prior_policy":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7:artifacts/2'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7:artifacts/3'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()
