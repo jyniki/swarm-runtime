@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -136,7 +137,7 @@ func (r *Run) reusableSources(checkPatch bool) map[string]*Attempt {
 			return false
 		}
 		a := old.latest(t.ID)
-		if a == nil || !one(a.Kind, "worker", "reuse") || a.Node != "local" || a.Epoch != old.Epoch || a.Status != "done" || !a.Result.Passed ||
+		if a == nil || !one(a.Kind, "worker", "reuse") || a.Node != "local" && preserve == nil || a.Epoch != old.Epoch || a.Status != "done" || !a.Result.Passed ||
 			len(a.ContextHash) != 64 || !hashRE.MatchString(a.ContextHash) || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Patch == "" {
 			return false
 		}
@@ -153,6 +154,13 @@ func (r *Run) reusableSources(checkPatch bool) map[string]*Attempt {
 	return sources
 }
 
+func (a *Attempt) replays(source *Attempt) bool {
+	return a.Kind == "reuse" && source != nil && a.ReusedFrom == source.ID && a.Revision == source.Revision+1 && a.Epoch == source.Epoch+1 &&
+		a.Node == source.Node && a.Task == source.Task && a.ContextHash == source.ContextHash &&
+		a.Result.GitRef == "" && a.Result.Commit == "" && a.Result.JcodeWriteCalls == 0 && len(a.Result.Routes) == 0 &&
+		a.Result.Hash == source.Result.Hash && a.Result.Text == source.Result.Text && a.Result.Patch == source.Result.Patch && slices.Equal(a.Result.Files, source.Result.Files)
+}
+
 func (r *Run) verifyReusedInputs(inputs []*Attempt) error {
 	var sources map[string]*Attempt
 	for _, a := range inputs {
@@ -162,11 +170,13 @@ func (r *Run) verifyReusedInputs(inputs []*Attempt) error {
 		if sources == nil {
 			sources = r.reusableSources(false)
 		}
-		source := sources[a.Task]
-		if source == nil || source.ID != a.ReusedFrom || len(source.ContextHash) != 64 || source.ContextHash != a.ContextHash ||
-			a.Node != source.Node || a.Epoch != r.Epoch || a.Status != "done" || !a.Result.Passed ||
-			a.Result.Hash != source.Result.Hash || a.Result.Text != source.Result.Text || a.Result.Patch != source.Result.Patch || !slices.Equal(a.Result.Files, source.Result.Files) {
+		if !a.replays(sources[a.Task]) || a.Epoch != r.Epoch || a.Status != "done" || !a.Result.Passed {
 			return errors.New("reused worker context changed")
+		}
+		for _, id := range r.task(a.Task).Depends {
+			if dep := r.latest(id); dep == nil || !dep.replays(sources[id]) {
+				return errors.New("reused worker dependency changed")
+			}
 		}
 	}
 	return nil
@@ -182,11 +192,7 @@ func (r *Run) reuseIndependent() {
 		// A reuse record references the immutable candidate, not its model calls.
 		// applyInputs verifies the original hash before every replay. All checks
 		// and controller review run again on the new combined tree.
-		res := a.Result
-		res.Routes = nil
-		res.JcodeWriteCalls = 0
-		res.SharedTrace = nil
-		res.Session = ""
+		res := Result{Passed: true, Text: a.Result.Text, Hash: a.Result.Hash, Patch: a.Result.Patch, Files: slices.Clone(a.Result.Files)}
 		stamp := now()
 		r.Attempts = append(r.Attempts, &Attempt{ID: uid(), Kind: "reuse", ReusedFrom: a.ID, ContextHash: a.ContextHash, Node: a.Node, Task: t.ID, Epoch: r.Epoch, Revision: r.Revision, Status: "done", Started: stamp, Ended: stamp, Result: res})
 	}
@@ -279,6 +285,21 @@ func (r *Run) archivedPlan(h GoalRevision) *Run {
 	return &old
 }
 
+func (r *Run) receivedCandidate(t Task, a *Attempt) bool {
+	v := a.Result
+	if !one(r.Request.Mode, "auto", "hybrid", "remote") || r.Origin == "" || !safeID.MatchString(a.Node) || !one(t.Node, "", "auto", a.Node) ||
+		!safeID.MatchString(a.ID) || v.GitRef != candidateRef(r, a) || !hashRE.MatchString(v.Commit) || len(v.Commit) != len(r.Request.Base) ||
+		v.Patch != filepath.Join(attemptDir(r, a), "candidate.patch") || len(v.Hash) != 64 || !hashRE.MatchString(v.Hash) || len(v.Files) == 0 {
+		return false
+	}
+	for _, file := range v.Files {
+		if !plan.ValidPath(file) || !plan.Within(file, t.Write) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Run) artifactDigest() string {
 	if len(r.Tasks) == 0 {
 		return ""
@@ -287,6 +308,7 @@ func (r *Run) artifactDigest() string {
 		ID, Source, Node, Task, Kind, Hash, Report, Context string
 		Epoch, Revision, Writes                             int
 		Files                                               []string
+		GitRef, Commit                                      string `json:",omitempty"`
 	}
 	var inputs []version
 	byID := make(map[string]*Attempt, len(r.Attempts))
@@ -307,12 +329,15 @@ func (r *Run) artifactDigest() string {
 				return ""
 			}
 			v := a.Result
-			inputs = append(inputs, version{a.ID, a.ReusedFrom, a.Node, a.Task, a.Kind, v.Hash, digest([]byte(v.Text)), a.ContextHash, a.Epoch, a.Revision, v.JcodeWriteCalls, v.Files})
+			inputs = append(inputs, version{a.ID, a.ReusedFrom, a.Node, a.Task, a.Kind, v.Hash, digest([]byte(v.Text)), a.ContextHash, a.Epoch, a.Revision, v.JcodeWriteCalls, v.Files, v.GitRef, v.Commit})
 			if a.Kind == "worker" && a.ReusedFrom == "" {
+				if a.Node != "local" && len(t.Write) > 0 && !r.receivedCandidate(t, a) {
+					return ""
+				}
 				break
 			}
 			source := byID[a.ReusedFrom]
-			if a.Kind != "reuse" || source == nil || source.Revision != a.Revision-1 || source.Epoch >= a.Epoch || source.Node != "local" || a.Node != "local" || source.Result.Hash != v.Hash || source.Result.Text != v.Text || !slices.Equal(source.Result.Files, v.Files) {
+			if !a.replays(source) {
 				return ""
 			}
 			a = source
