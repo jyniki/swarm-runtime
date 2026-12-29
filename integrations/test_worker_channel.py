@@ -4,6 +4,7 @@ import contextlib
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from route_fixture import KEYS, command, endpoints, env_for, service
 from test_model_chain import Upstream, VERIFY, WORK
 
 
-def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False, direct=False):
+def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False, direct=False, lookup='offline', git_fault=None):
     with (tempfile.TemporaryDirectory(prefix='swarm-channel-') as tmp,
           http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream) as server):
         root = Path(tmp).resolve()
@@ -64,14 +65,50 @@ def exercise(binary, nodes, quota, *, lost=False, budget=None, drop_signal=False
                 cfg['candidate_push_remote'] = {'demo': 'hub'}
             file.write_text(json.dumps(cfg))
         local = peers.pop('local')
+        git_blocked = git_fault in ('changed-ref', 'unavailable')
+        if git_fault:
+            git = root / 'git'
+            git.write_text(f'''#!{sys.executable}
+import os, sys
+from pathlib import Path
+target = {shutil.which('git', path=local['PATH'])!r}
+if {'fetch' if git_fault == 'fetch' else 'ls-remote'!r} in sys.argv and sys.argv[-1].startswith('refs/swarm/candidates/'):
+    log = Path(__file__).parent/'reads'
+    index = len(log.read_text().splitlines()) if log.exists() else 0
+    with log.open('a') as stream:
+        print(sys.argv[-1], file=stream)
+    if index == {1 if git_fault in ('post-fetch', 'changed-ref', 'unavailable') else 0} or ({git_fault!r} == 'unavailable' and index > 1):
+        if {git_fault!r} == 'changed-ref':
+            print('f'*40 + '\\t' + sys.argv[-1])
+            raise SystemExit(0)
+        raise SystemExit(128)
+os.execv(target, [target, *sys.argv[1:]])
+''')
+            git.chmod(0o700)
         local['PATH'] = str(root) + os.pathsep + local['PATH']
         shim = root / 'ssh'
         shim.write_text(f'''#!{sys.executable}
-import os, subprocess, sys
+import json, os, subprocess, sys
+from pathlib import Path
 host, target, op = sys.argv[-3:]
 assert target == '/test/swarmctl' and op in ('node-probe','node-exec','node-receipt','node-worker')
 exe = {str(binary)!r}
 env = {peers!r}[host]
+base = Path(__file__).parent
+if host == 'peer' and op in ('node-worker', 'node-receipt'):
+    with (base/'operations').open('a') as log:
+        print(op, file=log)
+if op == 'node-receipt' and {lost!r} and host == 'peer' and not (base/'manual').exists():
+    if {lookup!r} == 'offline':
+        raise SystemExit(255)
+    if {lookup!r} in ('tampered', 'conflict'):
+        receipt = json.loads(subprocess.check_output([exe, op], env=env, input=sys.stdin.buffer.read()))
+        if {lookup!r} == 'conflict':
+            receipt['Result']['text'] = 'conflicting result'
+        else:
+            receipt['Result']['routes'][-1]['effective_effort'] = 'high'
+        print(json.dumps(receipt))
+        raise SystemExit(0)
 if {lost!r} and host == 'peer' and op == 'node-worker':
     with subprocess.Popen([exe, op], env=env, stdout=subprocess.PIPE) as child:
         for line in child.stdout:
@@ -79,6 +116,12 @@ if {lost!r} and host == 'peer' and op == 'node-worker':
                 continue
             if line.startswith(b'{{'):
                 assert child.wait(timeout=5) == 0
+                (base/'lost-id').write_text(json.loads(line)['ID'])
+                if {lookup!r} in ('lost_exit', 'conflict', 'oversized'):
+                    sys.stdout.buffer.write(line)
+                    if {lookup!r} == 'oversized':
+                        sys.stdout.buffer.write(b'x' * (24 << 20))
+                    sys.stdout.buffer.flush()
                 raise SystemExit(255)
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
@@ -107,7 +150,7 @@ os.execve(exe, [exe, op], env)
                     time.sleep(.2)
                 else:
                     raise TimeoutError('workers did not settle')
-                if not lost and any(a['status'] == 'unknown' for a in run['attempts']):
+                if not lost and not git_blocked and any(a['status'] == 'unknown' for a in run['attempts']):
                     for a in run['attempts']:
                         error = a.get('error', '')
                         receipt = root / a['node'] / 'state/node-jobs' / a['id'] / 'receipt.json'
@@ -115,11 +158,23 @@ os.execve(exe, [exe, op], env)
                               [s for s in ['deadline', 'grant', 'quota', 'exit status', 'signal', 'canceled', 'unknown', 'EOF'] if s in error],
                               'receipt:', receipt.is_file(), flush=True)
                 if lost:
+                    operations = (root/'operations').read_text().splitlines()
+                    assert operations == (['node-worker'] if quota or direct or lookup == 'oversized' else ['node-worker', 'node-receipt']), operations
+                    if lookup in ('available', 'lost_exit'):
+                        assert run['state'] == 'awaiting_review'
+                        recovered, = [a for a in run['attempts'] if a['node'] == 'peer']
+                        assert recovered['id'] == (root/'lost-id').read_text() and recovered['status'] == 'done'
+                if lost and lookup not in ('available', 'lost_exit'):
+                    (root/'manual').touch()
                     coordinator.close()
                     coordinator.enter_context(service([binary, 'serve'], local, root, local['SWARM_ADDR']))
                     assert run['state'] == 'blocked'
                     unknown, = [a for a in run['attempts'] if a['status'] == 'unknown']
-                    assert unknown['node'] == 'peer'
+                    assert unknown['node'] == 'peer' and not run.get('delivery')
+                    assert len(run['attempts']) == 2
+                    assert not (root/'local/state/runs'/rid/unknown['id']/'candidate.patch').exists()
+                    if not quota:
+                        assert run['inference_requests'] == len(server.records) == 4
                     assert ctl('submit', '-', '--key', 'channel', data=json.dumps(plan))['id'] == rid
                     receipt = root / 'peer/state/node-jobs' / unknown['id'] / 'receipt.json'
                     original = receipt.read_bytes()
@@ -144,11 +199,23 @@ os.execve(exe, [exe, op], env)
                     assert any(a['id'] == unknown['id'] and a['status'] == expected for a in run['attempts'])
                 calls = sorted((r['task'], r['done']) for r in server.records)
                 workers = [a for a in run['attempts'] if a['kind'] == 'worker']
-                print(json.dumps(dict(nodes=nodes, quota=quota, lost=lost, drop_signal=drop_signal, budget=budget, run=rid, state=run['state'], calls=calls,
+                if git_fault:
+                    peer, = [a for a in workers if a['node'] == 'peer']
+                    assert (root/'operations').read_text().splitlines() == ['node-worker']
+                    if git_blocked:
+                        assert run['state'] == 'blocked' and peer['status'] == 'unknown' and not run.get('delivery')
+                        assert len(run['attempts']) == 2 and len(calls) == 4
+                    else:
+                        assert run['state'] == 'awaiting_review' and peer['status'] == 'done', peer.get('error')
+                    reads = 3 if git_fault in ('ls-remote', 'post-fetch', 'unavailable') else 2
+                    assert (root/'reads').read_text().splitlines() == ['refs/swarm/candidates/'+peer['id']] * reads
+                print(json.dumps(dict(nodes=nodes, quota=quota, lost=lost, lookup=lookup if lost else None, git_fault=git_fault, drop_signal=drop_signal, budget=budget, run=rid, state=run['state'], calls=calls,
                                       workers=[(a['node'], a['status']) for a in workers], failure=run.get('model_failure'))), flush=True)
                 assert sorted(a['node'] for a in workers) == sorted(nodes)
                 assert run['inference_requests'] == len(calls)
-                if budget == 2:
+                if git_blocked:
+                    assert not (root/'local/state/runs'/rid/peer['id']/'candidate.patch').exists()
+                elif budget == 2:
                     assert calls == [('intervals', False), ('serialize', False)]
                     assert run['state'] == 'blocked' and not run.get('model_failure')
                     assert all(a['status'] == 'failed' and a['error'] == 'model request budget exhausted' for a in workers)
@@ -191,5 +258,10 @@ if __name__ == '__main__':
     exercise(binary, ('peer', 'local'), True, lost=True, drop_signal=True, direct=True)
     exercise(binary, ('local', 'peer'), False, direct=True)
     exercise(binary, ('local', 'peer'), False, lost=True)
+    exercise(binary, ('local', 'peer'), False, lost=True, direct=True)
+    for lookup in ['available', 'lost_exit', 'tampered', 'conflict', 'oversized']:
+        exercise(binary, ('local', 'peer'), False, lost=True, lookup=lookup)
+    for fault in ['ls-remote', 'fetch', 'post-fetch', 'changed-ref', 'unavailable']:
+        exercise(binary, ('local', 'peer'), False, git_fault=fault)
     exercise(binary, ('peer', 'second'), False, budget=2)
     exercise(binary, ('peer', 'second'), False)

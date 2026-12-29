@@ -250,3 +250,30 @@ func TestDefaultWorkerChannelBeyond128(t *testing.T) {
 		t.Fatal("corrupt counter reset")
 	}
 }
+
+func TestWorkerReceiptFrameBoundary(t *testing.T) {
+	c, _ := fixture(t)
+	job := dispatch{ID: uid(), Run: uid(), ModelAccess: "direct"}
+	must(t, os.MkdirAll(filepath.Join(runDir(job.Run), job.ID), 0700))
+	raw := jsonBytes(job)
+	line := string(jsonBytes(receipt{ID: job.ID, Fingerprint: digest(raw), Result: Result{Passed: true}})) + "\n"
+	long := strings.Repeat("x", 24<<20)
+	for _, test := range []struct {
+		name, prefix, tail string
+		want               error
+	}{
+		{"missing", "", "", errMissingWorkerReceipt},
+		{"complete", line, "", nil},
+		{"duplicate", line, line, errWorkerChannel},
+		{"oversized", "", long, errWorkerChannel},
+		{"oversized-tail", line, long, errWorkerChannel},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			in := io.MultiReader(strings.NewReader(test.prefix), strings.NewReader(test.tail))
+			reply, err := coordinateWorker(t.Context(), c, job, raw, in, io.Discard)
+			if !errors.Is(err, test.want) || (err != nil && len(reply) != 0) {
+				t.Fatalf("reply length %d, error %v, want %v", len(reply), err, test.want)
+			}
+		})
+	}
+}
