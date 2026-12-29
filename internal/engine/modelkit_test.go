@@ -78,10 +78,10 @@ func TestModelKitEvidenceAcrossFrames(t *testing.T) {
 	}{
 		{"json", "controller", ctrl, "reported", "high", 4},
 		{"sse", "controller", frame(`{"type":"response.completed","response":` + ctrl + `}`), "reported", "high", 4},
-		{"missing", "worker", frame(chat), "mapped", "unknown", -1},
-		{"zero", "worker", frame(chat) + frame(usage) + frame("[DONE]"), "usage", "unknown", 0},
-		{"negative", "worker", frame(chat) + frame(strings.Replace(usage, ":0", ":-1", 1)), "mapped", "unknown", -1},
-		{"error", "worker", frame(chat) + frame(usage) + frame(`{"error":{"code":"rate_limit_exceeded"}}`), "mapped", "unknown", -1},
+		{"missing", "worker", frame(chat), "sent", "unknown", -1},
+		{"zero", "worker", frame(chat) + frame(usage) + frame("[DONE]"), "sent", "unknown", 0},
+		{"negative", "worker", frame(chat) + frame(strings.Replace(usage, ":0", ":-1", 1)), "sent", "unknown", -1},
+		{"error", "worker", frame(chat) + frame(usage) + frame(`{"error":{"code":"rate_limit_exceeded"}}`), "sent", "unknown", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const model = "deepseek/deepseek-v4-pro"
@@ -104,14 +104,15 @@ func TestModelKitEvidenceAcrossFrames(t *testing.T) {
 
 func TestRouteRequiresExplicitNullableUsage(t *testing.T) {
 	row := Route{Kind: "worker", Model: testWorkerModel, Agent: "jcode", Provider: "deepseek", Protocol: "chat/completions", Target: "medium", Reason: "acceptance", Sent: "high", Effective: "unknown", Routed: testWorkerModel, Served: "deepseek-flash", Status: 200, Turn: 1}
-	row.Mapped, row.Reported, row.Source = "high", "unknown", "mapped"
+	row.Issue = "none"
+	row.Mapped, row.Reported, row.Source = "high", "unknown", "sent"
 	var decoded Route
 	data := jsonBytes(row)
 	must(t, decode(data, &decoded))
 	must(t, verifyRoutes([]Route{decoded}, testWorkerModel, "chat/completions"))
 	var fields object
 	must(t, json.Unmarshal(data, &fields))
-	for _, key := range []string{"agent", "provider", "protocol", "reasoning_tokens", "mapped_effort", "reported_effort", "evidence_source", "effective_effort"} {
+	for _, key := range []string{"agent", "provider", "protocol", "reasoning_tokens", "effort_issue", "mapped_effort", "reported_effort", "evidence_source", "effective_effort"} {
 		old := fields[key]
 		delete(fields, key)
 		var candidate Route
@@ -135,11 +136,29 @@ func TestMappingSurvivesUnconfirmedTransport(t *testing.T) {
 	}
 	row := Route{Kind: "worker", Agent: adapter.Jcode, Provider: "deepseek", Model: ep.WorkerModel, Protocol: "chat/completions", Requested: "low"}
 	row.recordDecision(d, res, err)
-	if !row.validEffectiveEffort() || row.Mapped != "high" || row.Sent != "unknown" || row.Effective != "unknown" || row.Routed != "unknown" || row.Source != "mapped" {
+	if !row.validEffectiveEffort() || row.Mapped != "high" || row.Sent != "unknown" || row.Effective != "unknown" || row.Routed != "unknown" || row.Source != "unknown" {
 		t.Fatal(row)
 	}
 	row.Sent = "high"
 	if row.validEffectiveEffort() {
 		t.Fatal("unconfirmed transport marked sent")
+	}
+}
+
+func TestOnlyExplicitEffortRejectionMarksUnsupported(t *testing.T) {
+	for _, wire := range []string{"responses", "chat/completions", "messages"} {
+		field := map[string]string{"responses": "reasoning.effort", "chat/completions": "reasoning_effort", "messages": "output_config.effort"}[wire]
+		for _, tc := range []struct {
+			status      int
+			param, code string
+			unsupported bool
+		}{{400, field, "unsupported_parameter", true}, {422, field, "unsupported_parameter", true}, {400, "tools", "unsupported_parameter", false}, {429, field, "unsupported_parameter", false}, {400, field, "invalid_request_error", false}} {
+			raw := jsonBytes(object{"error": object{"code": tc.code, "param": tc.param}})
+			row := Route{Protocol: wire}
+			row.recordDecision(adapter.Decision{Mapped: "high", Sent: "high", Model: testWorkerModel}, &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil)
+			if (row.Source == "unsupported") != tc.unsupported || (row.Failure == "effort_unsupported") != tc.unsupported || row.Effective != "unknown" {
+				t.Fatal(wire, tc, row)
+			}
+		}
 	}
 }

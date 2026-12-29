@@ -1,12 +1,33 @@
 package modelkit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
 
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
+
+const CapabilityRevision = "modelkit/2"
+
+func CapabilityID(endpoint, model, protocol string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{CapabilityRevision, strings.TrimSuffix(endpoint, "/"), model, protocol}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func EffortParameter(protocol string) string {
+	switch protocol {
+	case "responses":
+		return "reasoning.effort"
+	case "chat/completions":
+		return "reasoning_effort"
+	case "messages":
+		return "output_config.effort"
+	}
+	return ""
+}
 
 type Profile struct {
 	Provider string
@@ -40,8 +61,10 @@ func Levels(model string) []string {
 	return slices.Compact(profile.levels[:])
 }
 
+func Targets() []string { return []string{"low", "medium", "high", "max"} }
+
 func (p Profile) Effort(target string) (string, error) {
-	i := slices.Index([]string{"low", "medium", "high", "max"}, target)
+	i := slices.Index(Targets(), target)
 	if i < 0 || p.levels[i] == "" {
 		return "", errors.New("unsupported reasoning target")
 	}

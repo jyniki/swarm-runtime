@@ -64,11 +64,16 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         self.server.records.append((model, effort))
-        if self.server.fault in LIMITS:
-            self.send_response(429)
+        if self.server.fault in LIMITS or self.server.fault == 'unsupported':
+            error = dict(code=self.server.fault, message='PRIVATE_SENTINEL')
+            status = 429
+            if self.server.fault == 'unsupported':
+                status = 400 if role == 'controller' else 422
+                error.update(code='unsupported_parameter', param='reasoning.effort' if role == 'controller' else 'reasoning_effort')
+            self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
-            self.wfile.write(json.dumps({'error': {'code': self.server.fault, 'message': 'PRIVATE_SENTINEL'}}).encode())
+            self.wfile.write(json.dumps({'error': error}).encode())
             return
         answer = 'ok'
         fields = dict(id='local-'+uuid.uuid4().hex, model=model)
@@ -178,7 +183,10 @@ TASKS = {
     'complex_goal': ('界' * 512, ''),
     'wide_scope': ('界' * 4096, ''),
 }
-REPLAY_CASES = [(role, case) for role in ROLES for case in (*TASKS, *LIMITS)
+CONFIRMATIONS = {'acceptance': 'low', 'confirmed': 'high'}
+SOURCES = {'bounded': 'observed', 'acceptance': 'conflict', 'complex_goal': 'reported', 'wide_scope': 'sent',
+           'confirmed': 'confirmed', 'unsupported': 'unsupported'}
+REPLAY_CASES = [(role, case) for role in ROLES for case in (*TASKS, 'confirmed', 'unsupported', *LIMITS)
                 if (role, case) != ('controller', 'bounded')]
 
 
@@ -188,7 +196,9 @@ def replay_passed(report):
             and [(r.get('role'), r.get('case')) for r in rows] == REPLAY_CASES
             and len({r.get('run') for r in rows}) == len(rows)
             and all(r.get('run') and r.get('passed') is True and type(r.get('calls')) is int
-                    and r.get('effective') == ('low' if r['case'] == 'acceptance' else 'unknown')
+                    and r.get('effective') == CONFIRMATIONS.get(r['case'], 'unknown')
+                    and r.get('evidence_source') == SOURCES.get(r['case'], 'sent')
+                    and r.get('effort_issue') == ('unsupported' if r['case'] == 'unsupported' else 'none')
                     and r['calls'] == 1 and type(r.get('requests')) is int and r['requests'] == 1 for r in rows))
 
 
@@ -220,19 +230,20 @@ def replay(exe, *, models=MODELS):
                    checks={'verify': ['git', 'diff', '--exit-code', 'HEAD']})
         config.write_text(json.dumps(cfg))
         policy = json.loads(cmd(exe, 'route-check'))['routing']
-        if server.records or policy['provider_version'] != 'native/6' or policy['classifier'] != 'swarm/task-v2':
+        if server.records or policy['provider_version'] != 'native/7' or policy['classifier'] != 'swarm/task-v2':
             raise RuntimeError('unexpected route probe')
         with service([exe, 'serve'], env, root, env['SWARM_ADDR']):
             for role, case in REPLAY_CASES:
                 server.records.clear()
-                server.effective = 'low' if case == 'acceptance' else None
-                server.reported = 'medium' if case in ('acceptance', 'complex_goal') else None
-                server.tokens = {'complex_goal': 7, 'wide_scope': 0}.get(case)
-                source = {'acceptance': 'confirmed', 'complex_goal': 'reported', 'wide_scope': 'usage'}.get(case, 'mapped')
-                server.fault = case if case in LIMITS else None
+                server.effective = CONFIRMATIONS.get(case)
+                server.reported = {'acceptance': 'medium', 'complex_goal': 'high'}.get(case)
+                server.tokens = {'bounded': 1, 'complex_goal': 7, 'wide_scope': 0}.get(case)
+                source = SOURCES.get(case, 'sent')
+                issue = 'unsupported' if case == 'unsupported' else 'none'
+                server.fault = case if case in LIMITS or case == 'unsupported' else None
                 status = root/'status'
                 status.unlink(missing_ok=True)
-                reason = case if case in TASKS else 'acceptance'
+                reason = 'complex_goal' if case == 'confirmed' else case if case in TASKS else 'acceptance'
                 goal, acceptance = TASKS[reason]
                 request = dict(project='demo', goal=goal, acceptance=acceptance, mode='local', commander='codex',
                                policy={'autonomy': 'L1'}, checks=['verify'])
@@ -257,7 +268,9 @@ def replay(exe, *, models=MODELS):
                 level = list(TASKS).index(reason)
                 target = TARGETS[level]
                 sent = (DEEPSEEK if model.startswith('deepseek/') else COMPATIBLE)[level]
-                expected_status = 429 if server.fault else 200
+                expected_status = 429 if case in LIMITS else 200
+                if case == 'unsupported':
+                    expected_status = 400 if role == 'controller' else 422
                 code = int(status.read_text()) if status.is_file() else 0
                 ok = (server.records == [(model.split('/', 1)[1], sent)] and run['inference_requests'] == 1
                       and evidence['run_id'] == run['id'] == rid and evidence['state'] == run['state']
@@ -274,13 +287,15 @@ def replay(exe, *, models=MODELS):
                       and call['mapped_effort'] == route['mapped_effort'] == sent
                       and call['reported_effort'] == route['reported_effort'] == (server.reported or 'unknown')
                       and call['reasoning_tokens'] == route['reasoning_tokens'] == server.tokens
+                      and call['effort_issue'] == route['effort_issue'] == issue
                       and call['evidence_source'] == route['evidence_source'] == source
                       and call['effective_effort'] == route['effective_effort'] == (server.effective or 'unknown')
                       and 'PRIVATE_SENTINEL' not in json.dumps([run, evidence]))
                 if server.fault:
+                    failure = 'effort_unsupported' if case == 'unsupported' else LIMITS[case]
                     attempt, = run['attempts']
                     ok = (ok and run['state'] == 'blocked' and run['blocking_attempt'] == attempt['id']
-                          and run['model_failure'] == call['failure'] == route['failure'] == LIMITS[case]
+                          and run['model_failure'] == call['failure'] == route['failure'] == failure
                           and call['served_model'] == route['served_model'] == 'unknown')
                 else:
                     ok = (ok and run['state'] == ('waiting' if role == 'controller' else 'awaiting_review')
@@ -288,7 +303,8 @@ def replay(exe, *, models=MODELS):
                           and call['served_model'] == route['served_model'] == model.split('/', 1)[1])
                 rows.append(dict(role=role, case=case, passed=ok, run=rid, status=code, calls=len(server.records),
                                  state=run['state'], requests=run['inference_requests'], reason=call['effort_reason'],
-                                 target=call['target_effort'], sent=call['sent_effort'], effective=call['effective_effort']))
+                                 target=call['target_effort'], sent=call['sent_effort'], effective=call['effective_effort'],
+                                 effort_issue=call['effort_issue'], evidence_source=call['evidence_source']))
                 if not ok:
                     failures.append(key)
     return dict(passed=not failures, failures=failures, offline_routing=rows)

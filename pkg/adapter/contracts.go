@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const ContractVersion = "swarm-adapter/3"
+const ContractVersion = "swarm-adapter/4"
 
 const (
 	Codex  = "codex"
@@ -36,7 +36,7 @@ func ValidateBindings(commander, worker, provider string) error {
 }
 
 const (
-	PolicyVersion = "native/6"
+	PolicyVersion = "native/7"
 	TaskPolicy    = "swarm/task-v2"
 )
 

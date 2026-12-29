@@ -76,8 +76,8 @@ func (m nativeProviderAdapter) postGeneration(ctx context.Context, stage, accept
 func (r *Route) recordDecision(d adapter.Decision, res *http.Response, err error) {
 	r.Reason = d.Reason
 	r.Target, r.Sent, r.Routed = known(d.Target), known(d.Sent), known(d.Model)
-	r.Served, r.Effective = "unknown", "unknown"
-	r.Evidence = modelkit.Observation{}.Evidence(known(d.Mapped), r.Effective, 0)
+	r.Served = "unknown"
+	r.Evidence, r.Effective = modelkit.Observation{}.Resolve(known(d.Mapped), r.Sent, 0, nil)
 	if err != nil {
 		r.Failure = "gateway unavailable"
 		return
@@ -86,5 +86,9 @@ func (r *Route) recordDecision(d adapter.Decision, res *http.Response, err error
 	r.Request = res.Header.Get("X-Request-Id")
 	if res.StatusCode != http.StatusOK {
 		r.Failure = rejectedFailure(res.StatusCode, res.Body, r.Protocol, d.Model)
+		if r.Failure == "effort_unsupported" {
+			r.Issue = "unsupported"
+			r.Source = "unsupported"
+		}
 	}
 }

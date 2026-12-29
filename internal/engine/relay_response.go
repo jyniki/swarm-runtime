@@ -22,6 +22,7 @@ func rejectedFailure(status int, body io.Reader, protocol, expected string) stri
 	var rejected struct {
 		Error *struct {
 			gatewayError
+			Param   string
 			Message json.RawMessage
 		}
 	}
@@ -30,6 +31,9 @@ func rejectedFailure(status int, body io.Reader, protocol, expected string) stri
 	if err == nil && len(data) <= limit && json.Unmarshal(data, &rejected) == nil && rejected.Error != nil {
 		if failure := rejected.Error.failure(); failure != "response_failed" {
 			return failure
+		}
+		if (status == 400 || status == 422) && rejected.Error.Code == "unsupported_parameter" && rejected.Error.Param != "" && rejected.Error.Param == modelkit.EffortParameter(protocol) {
+			return "effort_unsupported"
 		}
 		if status == http.StatusBadRequest && protocol == "responses" && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
 			var message string
@@ -221,13 +225,13 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 }
 
 func (r *Route) observeEffort(header http.Header, observed modelkit.Observation) {
-	r.Effective = "unknown"
+	var confirmation []string
 	if strings.TrimSpace(r.Response) == "" || !r.completedReceipt() {
 		observed = modelkit.Observation{}
-	} else if values := header.Values("Swarm-Effective-Effort"); len(values) == 1 && modelkit.ValidEffort(values[0]) {
-		r.Effective = values[0]
+	} else {
+		confirmation = header.Values("Swarm-Effective-Effort")
 	}
-	r.Evidence = observed.Evidence(r.Mapped, r.Effective, r.Tokens)
+	r.Evidence, r.Effective = observed.Resolve(r.Mapped, r.Sent, r.Tokens, confirmation)
 }
 
 func eventLines() bufio.SplitFunc {

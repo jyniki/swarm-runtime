@@ -415,7 +415,7 @@ def offline_route(exe, providers, sources):
             return 'invalid', None
         policy = status['routing']
         fingerprint = policy['policy_fingerprint']
-        if (policy['provider_version'] != 'native/6' or policy['classifier'] != 'swarm/task-v2'
+        if (policy['provider_version'] != 'native/7' or policy['classifier'] != 'swarm/task-v2'
                 or not re.fullmatch('[0-9a-f]{64}', fingerprint)):
             return 'runtime_mismatch', None
         return 'valid', fingerprint

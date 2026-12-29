@@ -343,8 +343,9 @@ def verify(ctl, cmd, root, rid, check, entry, calls):
         assert row["http_status"] == 200 and row["sent_effort"] != "unknown"
         assert row["effective_effort"] == "unknown" and row["reported_usd"] is None
         assert row["reported_tokens"] == 80 and row["mapped_effort"] == row["sent_effort"]
+        assert row["effort_issue"] == "none"
         assert (row["reported_effort"], row["reasoning_tokens"], row["evidence_source"]) == (
-            ("low", 7, "reported") if row["kind"] == "controller" else ("unknown", 0, "usage"))
+            ("low", 7, "reported" if row["sent_effort"] == "low" else "conflict") if row["kind"] == "controller" else ("unknown", 0, "sent"))
     assert len(calls) == len(report['calls']) == run['inference_requests'] == 6
     verify_routes(run['attempts'], report['calls'], check['routing'])
     controller = [r for r in calls if r["model"] == "gpt-6.3-astra"]
@@ -406,6 +407,17 @@ def verify_repair(ctl, cmd, root, rid, calls):
                           workers=3, reused=1, integrations=2, repairs=1, delivery_hash=goal["delivery_hash"])))
 
 
+def gateway_failure_effort_valid(call):
+    if (call.get('effort_issue') != 'none' or call.get('reported_effort') != 'unknown'
+            or call.get('effective_effort') != 'unknown' or 'reasoning_tokens' not in call
+            or call['reasoning_tokens'] is not None):
+        return False
+    if call['http_status'] == 0:
+        return call.get('sent_effort') == call.get('evidence_source') == 'unknown'
+    return (call.get('evidence_source') == 'sent' and call.get('sent_effort') == call.get('mapped_effort')
+            and call.get('sent_effort') in ('low', 'medium', 'high', 'xhigh', 'max'))
+
+
 def limit_result(code, row):
     calls = row['calls']
     stopped = (row['fault'] == code and row['models'] == 'synthetic' and row['state'] == 'blocked'
@@ -415,7 +427,7 @@ def limit_result(code, row):
                and row['upstream'] == ['gpt-6.3-astra'] and row['injected'] == [code]
                and row['failed'] == ['controller'] and len(calls) == 1
                and calls[0]['kind'] == 'controller' and calls[0]['http_status'] == 429)
-    return stopped, stopped and calls[0].get('failure') == LIMIT_FAILURES[code]
+    return stopped, stopped and calls[0].get('failure') == LIMIT_FAILURES[code] and gateway_failure_effort_valid(calls[0])
 
 
 def fault_passed(fault, row):
@@ -439,6 +451,7 @@ def fault_passed(fault, row):
     elif fault == 'gateway_down':
         expected = [('controller', 0, 'gateway unavailable')]
     return ([(c['kind'], c['http_status'], c.get('failure')) for c in row['calls']] == expected
+            and all(gateway_failure_effort_valid(c) for c in row['calls'] if c.get('failure'))
             and row['failed'] == [role for role, _, failure in expected if failure]
             and [tuple(a) for a in row['attempts']] == attempts
             and sorted(row.get('injected', [])) == injected
@@ -508,9 +521,9 @@ def observe_fault(ctl, cmd, rid, check, server):
                requests=run['inference_requests'], upstream=[r['model'] for r in server.records],
                injected=[r['injected'] for r in server.records if 'injected' in r],
                failed=[c['kind'] for c in evidence['calls'] if c.get('failure') or c['http_status'] != 200],
-               calls=[{k: c.get(k) for k in ('kind', 'agent', 'provider', 'protocol', 'requested_model',
+               calls=[{k: c.get(k) if k == 'failure' else c[k] for k in ('kind', 'agent', 'provider', 'protocol', 'requested_model',
                                              'requested_effort', 'sent_effort', 'target_effort',
-                                             'mapped_effort', 'reported_effort', 'reasoning_tokens', 'evidence_source',
+                                             'mapped_effort', 'reported_effort', 'reasoning_tokens', 'effort_issue', 'evidence_source',
                                              'effort_reason', 'effective_effort', 'sent_model', 'served_model', 'http_status', 'failure')} for c in evidence['calls']])
     return row
 
@@ -590,7 +603,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         try:
             check = ctl("route-check")
             assert check["route_available"] and not server.records
-            assert check['routing']['provider_version'] == 'native/6' and check['routing']['classifier'] == 'swarm/task-v2'
+            assert check['routing']['provider_version'] == 'native/7' and check['routing']['classifier'] == 'swarm/task-v2'
             with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
                 if multica:
                     entry = "Multica Profile"

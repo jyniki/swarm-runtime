@@ -126,6 +126,10 @@ def native_sources(exe):
             return json.loads(proc.stdout) if proc.stdout else {}
 
         assert not invoke('route-check', [])['route_available']
+        plan = invoke('calibrate', flags + ['worker'], True)
+        assert plan['source'] == 'local' and [c['mapped_effort'] for c in plan['checks']] == ['low', 'high', 'max']
+        assert all(c['status'] == 'untested' for c in plan['checks'])
+        invoke('calibrate', ['worker', '--yes'])
         first = invoke('route-check', flags, True)
         assert first['route_available'] and invoke('doctor', flags)['route_available']
         env.update(SWARM_CONTROLLER_KEY='unused-selector', SWARM_WORKER_KEY='unused-selector')
@@ -237,7 +241,7 @@ def managed_restart(exe):
                 assert service.poll() is None and 'PRIVATE_' not in marker.read_text()
                 ready = json.loads(marker.read_text())
                 assert ready['key_sources'] == dict.fromkeys(('controller', 'worker'), 'DEEPSEEK_API_KEY')
-                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/6'
+                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/7'
                 assert managed_live.client(root, exe, ready)[0]('list') in (None, [])
                 _, restored = managed_live.restart_coordinator(root, exe, ready)
                 assert restored('list') in (None, [])
@@ -273,7 +277,7 @@ def check(exe):
         assert all(empty[role]['protocol'] == 'unknown' for role in fixture.ROLES)
         cfg['providers'] = fixture.endpoints(upstream.url)
         route = probe({})
-        assert route['provider_version'] == 'native/6' and route['policy_fingerprint']
+        assert route['provider_version'] == 'native/7' and route['policy_fingerprint']
         assert route['classifier'] == 'swarm/task-v2' and 'classifier_configured' not in route
         assert fixture.ROLES == ('controller', 'worker')
         for model, levels in [('deepseek/deepseek-v4-pro', ['low', 'high', 'max']),
@@ -310,7 +314,13 @@ def check(exe):
     for models in (fixture.MODELS, {'controller': 'deepseek/deepseek-v4-pro', 'worker': 'openai/gpt-6.3-astra'}):
         report = fixture.replay(exe, models=models)
         assert fixture.replay_passed(report), report
-    print('PASS: native/6 diagnostics, policy drift, task routing and 429 handling; one request per generation')
+        for role, status in [('controller', 400), ('worker', 422)]:
+            rows = {row['case']: row for row in report['offline_routing'] if row['role'] == role}
+            assert rows['unsupported']['status'] == status and rows['unsupported']['effort_issue'] == 'unsupported'
+            assert rows['confirmed']['effective'] == rows['confirmed']['sent'] == 'high'
+            assert rows['acceptance']['evidence_source'] == 'conflict'
+            assert rows['wide_scope']['evidence_source'] == 'sent'
+    print('PASS: native/7 diagnostics, policy drift, task routing, effort evidence and 400/422/429 handling; one request per generation')
 
 
 if __name__ == '__main__':

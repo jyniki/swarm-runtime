@@ -92,7 +92,7 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 
 结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/6`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/7`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 `route-check` 和 `doctor`都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
@@ -130,6 +130,16 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 
 例如，两个通道都使用 `deepseek/` 模型时，`medium` 目标均发送 `high`。若配置为 `custom/deepseek-flash`，则按 `custom/` 的兼容规则发送 `medium`，不能根据 ID 片段猜测厂商。模型目录可见、`doctor` 的 `reasoning_levels` 和映射表仅说明候选与本地策略，不保证上游支持。模型拒绝请求时不换模、不降低档位重试。
 
+## 校准和复核
+
+`swarmctl calibrate controller` 或 `swarmctl calibrate worker` 默认只显示本地映射与有效缓存，不请求模型。显式追加 `--confirm` 才会消耗供应商额度。官方变量选择参数放在角色之前，例如 `swarmctl calibrate --worker-key-env DEEPSEEK_API_KEY worker --confirm`。
+
+校准对每个不同的原生参数发一次非流式短文本请求（固定要求回复 OK，输出上限 64 Token，每次 12 秒）。相同映射合并，首个失败即停，其余为 `untested`。`generated` 只说明这次按指定参数完成了文本生成；不保证流式、工具调用或内部档位。`effort_unsupported` 仅用于 HTTP 400/422 明确返回 `unsupported_parameter` 且指向本协议推理参数。超时、无有效输出或其他拒绝不能推出档位不支持。
+
+`$SWARM_HOME/calibration-{角色}.json` 保存 24 小时内的状态，核对实例、程序和能力版本、地址、模型、协议、映射与密钥来源，不存密钥或正文。同名变量换值后请显式重测。校准不调整路由，不后台重试。`source` 为 `local`、`probe` 或 `cache`。
+
+`swarmctl evidence RUN_ID --summary` 按请求模型、协议、目标和发送档位统计调用、证据、异常、用量样本及其中的零值。组内按独立尝试计状态，工具续调不增加尝试，复用副本不重复统计。跨组不能相加推算任务总数。配置检查与交付摘要属于整个 Run，不能从请求成功或单个档位推导交付质量。
+
 ## 观测边界
 
 用 `swarmctl evidence RUN_ID` 逐次查看 `calls`。`effort_reason` 是判档命中的规则。本机与远端每次生成前各计一次许可，判档不发请求。断线时计数可能高于到达服务商的请求数。
@@ -141,11 +151,12 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 | `requested_effort`、`target_effort` | 客户端请求和任务目标。客户端传入档位不覆盖任务策略。 |
 | `mapped_effort`、`sent_effort` | 模型映射结果与实际发送值。收到 HTTP 响应时两值必须相同。映射完成但无法核实发送时保留 `mapped_effort`，`sent_effort` 为 `unknown`。 |
 | `reported_effort` | 来自 Responses 正文的 `reasoning.effort` 或 Chat 正文的 `reasoning_effort`，可能只是请求回显。未报告时为 `unknown`。 |
-| `reasoning_tokens` | 从 Responses `usage.output_tokens_details.reasoning_tokens` 或 Chat `usage.completion_tokens_details.reasoning_tokens` 采集的推理用量。明确报告 `0` 保留为零，未报告为 `null`。不据此推断档位。 |
+| `reasoning_tokens` | 从 Responses `usage.output_tokens_details.reasoning_tokens` 、Chat `usage.completion_tokens_details.reasoning_tokens` 或 Messages `usage.output_tokens_details.thinking_tokens` 采集的推理用量。明确报告 `0` 保留为零，未报告为 `null`。不据此推断档位。 |
 | `effective_effort` | 仅采用下述有效响应头。正文、用量和模型映射均不能填充此字段。 |
-| `evidence_source` | 按优先级取 `confirmed`（有效响应头）、`reported`（正文）、`usage`（含明确的零）、`mapped`（只有本地映射）或 `unknown`。这是可用信息的来源，不是生成成功或厂商身份的独立证明。 |
+| `evidence_source` | 依次为 `unsupported`（明确参数拒绝）、`conflict`（声明矛盾）、`confirmed`（有效服务响应头）、`reported`（正文声明）、`observed`（正推理用量）、`sent`（确认发送）或 `unknown`。显式零单独保留。 |
+| `effort_issue` | `none`、`unsupported`、`conflicting_reports`、`invalid_report`、`invalid_usage` 或 `invalid_confirmation`。正文或响应头与发送值不同可直接由字段判断，此时来源为 `conflict`。 |
 
-同一流出现互相矛盾的正文档位或推理用量时，冲突字段分别记为 `unknown` 或 `null`。推理用量高于已知总用量时也记为 `null`。失败请求不保留正文档位、推理用量或生效声明。已知的本地映射仍可用于排查。即使只有 `mapped`，只要其他交付条件满足，也不因缺少服务商回执而重新派工。费用无报告时为 `null`。
+同一流中声明矛盾时该字段为 `unknown`。不合法或互相矛盾的推理用量记为 `null`。失败请求不保留声明和用量。缺失声明或观测到冲突时，保留能核实的证据，不因此重派。伪造或内部不一致的证据结构拒绝读取。费用缺失为 `null`。
 
 ### 服务报告的生效档位
 
@@ -157,7 +168,7 @@ swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 
 ## 正式模型验收前的故障检查
 
-从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，对常规绑定和两个模型互换通道各跑 13 例，覆盖任务判档、模型映射和三类 429。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。
+从源码根目录执行。第一组在临时 Git 仓库中使用模拟客户端和回环服务，对常规绑定和两个模型互换通道各跑 17 例，覆盖任务判档、模型映射和三类 429。第二组使用已安装的 Codex 和 Jcode 客户端，模型仍由回环服务模拟。
 
 ```sh
 make build
@@ -218,7 +229,7 @@ Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio
 | `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
 | `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
-| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/6`、`swarm/task-v2`，重新构建后复查。 |
+| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/7`、`swarm/task-v2`，重新构建后复查。 |
 | `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。 |
 | `invalid_keys` 非空 | 已提供但格式不符合上述要求。检查指定通道的服务商 API Key，不使用登录令牌或占位值。 |
 | `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |

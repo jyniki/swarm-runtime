@@ -17,11 +17,11 @@ func TestSeparateProtocolEvidence(t *testing.T) {
 		}
 		obs.Observe(metadata, true)
 	}
-	e := obs.Evidence("high", "unknown", 11)
-	if e.Reported != "medium" || e.Source != "reported" || e.ReasoningTokens != nil {
+	e, _ := obs.Resolve("high", "high", 11, nil)
+	if e.Reported != "medium" || e.Source != "conflict" || e.Issue != "invalid_usage" || e.ReasoningTokens != nil {
 		t.Fatalf("conflicting token counts must not be merged: %+v", e)
 	}
-	if e.Valid("high", "unknown", 11, false) {
+	if e.Valid("high", "unknown", 11, false, false) {
 		t.Fatal("accepted report on failed stream")
 	}
 }

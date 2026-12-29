@@ -62,7 +62,7 @@ def check(exe):
                 reject('invalid coordinator identity', dict(record, coordinator=dict(record['coordinator'], **fields)))
             reject('invalid instance', dict(record, instance='a'*24+'\n'))
         offline = client['routing_policy']
-        assert offline['classifier'] == 'swarm/task-v2' and offline['policy_version'] == 'native/6'
+        assert offline['classifier'] == 'swarm/task-v2' and offline['policy_version'] == 'native/7'
         assert all(offline[role][field] == 'unknown' for role in ('controller', 'worker') for field in ('provider', 'model', 'protocol'))
         configured = dict(offline, controller=dict(offline['controller'], provider='acme', model='acme/org/reason:3', protocol='responses'),
                           worker=dict(offline['worker'], provider='acme', model='acme/worker_2', protocol='chat/completions'))
@@ -76,7 +76,7 @@ def check(exe):
             validator.validate(dict(client, routing_policy=dict(configured, worker=binding)))
         validator.validate(dict(client, routing_policy=dict(configured, worker=dict(configured['worker'], provider='a', model='a/' + 'b'*126))))
         reject('missing policy version', dict(client, routing_policy={k:v for k,v in configured.items() if k != 'policy_version'}))
-        for key, bad in [('policy_version', 'native/5'), ('effort', 'high'), ('controller', offline['controller']),
+        for key, bad in [('policy_version', 'native/6'), ('effort', 'high'), ('controller', offline['controller']),
                          ('classifier', 'vendor/rank'), ('classifier', 'unknown'), ('worker', 'acme/worker')]:
             reject(key, dict(client, routing_policy=dict(configured, **{key:bad})))
         for bad in ['a/' + 'b'*127, 'unknown/a', 'group/x', 'UnKnOwN/x', 'GrOUP/x', 'provider/unknown', 'vendor/.agent', 'vendor//model', 'vendor/model\n', '供应商/model']:
@@ -99,7 +99,7 @@ def check(exe):
                     agent='jcode', provider='deepseek', protocol='chat/completions',
                     sent_model='deepseek/deepseek-flash', served_model='deepseek-flash',
                     requested_effort='auto', target_effort='medium', sent_effort='high', effort_reason='acceptance',
-                    mapped_effort='high', reported_effort='unknown', reasoning_tokens=None, evidence_source='mapped',
+                    mapped_effort='high', reported_effort='unknown', reasoning_tokens=None, effort_issue='none', evidence_source='sent',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
         for protocol in ('responses', 'messages'):
@@ -108,21 +108,41 @@ def check(exe):
             reject('invalid wire protocol', dict(evidence, calls=[dict(call, protocol=protocol)]))
         reject('wrong messages provider', dict(evidence, calls=[dict(call, protocol='messages', provider='vendor',
                requested_model='vendor/test', sent_model='vendor/test', mapped_effort='medium', sent_effort='medium')]))
-        for field in ('agent', 'provider', 'protocol', 'requested_model', 'mapped_effort', 'reported_effort', 'reasoning_tokens', 'evidence_source'):
+        for field in ('agent', 'provider', 'protocol', 'requested_model', 'mapped_effort', 'reported_effort', 'reasoning_tokens', 'effort_issue', 'evidence_source'):
             reject('missing ' + field, dict(evidence, calls=[{k:v for k,v in call.items() if k != field}]))
-        for change in (dict(reasoning_tokens=0, evidence_source='usage'),
-                       dict(reported_effort='medium', reasoning_tokens=20, evidence_source='reported'),
-                       dict(reported_effort='medium', effective_effort='low', reasoning_tokens=20, evidence_source='confirmed')):
-            validator.validate(dict(evidence, calls=[dict(call, **change)]))
-            reject('source precedence', dict(evidence, calls=[dict(call, **(change | {'evidence_source':'mapped'}))]))
-        for change in (dict(mapped_effort='low'), dict(evidence_source='reported'), dict(reasoning_tokens=-1, evidence_source='usage'),
-                       dict(reasoning_tokens=True, evidence_source='usage'), dict(reported_effort='auto', evidence_source='reported'),
+        unsupported = dict(http_status=400, served_model='unknown', failure='effort_unsupported',
+                           effort_issue='unsupported', evidence_source='unsupported')
+        for change in (dict(reasoning_tokens=0), dict(reasoning_tokens=20, evidence_source='observed'),
+                       dict(reported_effort='high', reasoning_tokens=20, evidence_source='reported'),
+                       dict(reported_effort='high', effective_effort='high', reasoning_tokens=20, evidence_source='confirmed'),
+                       dict(reported_effort='medium', effective_effort='high', reasoning_tokens=20, evidence_source='conflict'),
+                       dict(effective_effort='low', evidence_source='conflict'),
+                       dict(effort_issue='conflicting_reports', effective_effort='high', evidence_source='conflict'),
+                       dict(effort_issue='invalid_report', reasoning_tokens=2, evidence_source='observed'),
+                       dict(effort_issue='invalid_usage'), dict(effort_issue='invalid_confirmation'),
+                       dict(http_status=429, failure='rate_limited', served_model='unknown'),
+                       unsupported, dict(unsupported, http_status=422)):
+            valid = dict(call, **change)
+            validator.validate(dict(evidence, calls=[valid]))
+            for source in ('confirmed', 'reported', 'observed', 'sent', 'unsupported', 'conflict', 'unknown', 'mapped', 'usage'):
+                if source != valid['evidence_source']:
+                    reject(f'wrong source {source} for {change}', dict(evidence, calls=[dict(valid, evidence_source=source)]))
+        for change in (dict(mapped_effort='low'), dict(evidence_source='reported'), dict(reasoning_tokens=-1),
+                       dict(reasoning_tokens=True, evidence_source='observed'), dict(reported_effort='auto', evidence_source='reported'),
                        dict(reported_effort='high', evidence_source='reported', failure='response_empty'),
-                       dict(reasoning_tokens=1, evidence_source='usage', http_status=429)):
-            reject('inconsistent reasoning evidence', dict(evidence, calls=[dict(call, **change)]))
+                       dict(reasoning_tokens=1, evidence_source='observed', http_status=429),
+                       dict(effort_issue=None), dict(effort_issue='unknown'), dict(effort_issue='invalid_usage', reasoning_tokens=0),
+                       dict(effort_issue='invalid_report', reported_effort='high', evidence_source='reported'),
+                       dict(effort_issue='conflicting_reports', reported_effort='low', evidence_source='conflict'),
+                       dict(effort_issue='invalid_confirmation', effective_effort='high', evidence_source='confirmed'),
+                       dict(effort_issue='invalid_usage', failure='response_empty'),
+                       dict(effort_issue='invalid_report', http_status=429), dict(unsupported, http_status=429),
+                       dict(unsupported, failure='rate_limited'), dict(unsupported, effort_issue='none', evidence_source='sent'),
+                       dict(unsupported, reasoning_tokens=0), {k:v for k,v in unsupported.items() if k != 'failure'}):
+            reject(f'inconsistent reasoning evidence {change}', dict(evidence, calls=[dict(call, **change)]))
         for change in (dict(effective_effort='private'), dict(effective_effort='auto'),
-                       dict(effective_effort='low', evidence_source='confirmed', http_status=429), dict(effective_effort='low', evidence_source='confirmed', failure='response_empty'),
-                       dict(effective_effort='low', evidence_source='confirmed', sent_model='unknown'), dict(effective_effort='low', evidence_source='confirmed', served_model='unknown')):
+                       dict(effective_effort='high', evidence_source='confirmed', http_status=429), dict(effective_effort='high', evidence_source='confirmed', failure='response_empty'),
+                       dict(effective_effort='high', evidence_source='confirmed', sent_model='unknown'), dict(effective_effort='high', evidence_source='confirmed', served_model='unknown')):
             reject('invalid service effort receipt', dict(evidence, calls=[dict(call, **change)]))
         reject('missing effort reason', dict(evidence, calls=[{k:v for k,v in call.items() if k != 'effort_reason'}]))
         for reason, target, deepseek, compatible in [('bounded', 'low', 'low', 'low'), ('acceptance', 'medium', 'high', 'medium'),
@@ -137,14 +157,18 @@ def check(exe):
                                  served_model=model.split('/', 1)[1], target_effort=target, sent_effort=sent,
                                  mapped_effort=sent, effort_reason=reason)
                     validator.validate(dict(evidence, calls=[valid]))
+                    validator.validate(dict(evidence, calls=[dict(valid, reported_effort=sent, evidence_source='reported')]))
                     wrong = 'medium' if sent != 'medium' else 'high'
+                    validator.validate(dict(evidence, calls=[dict(valid, reported_effort=wrong, evidence_source='conflict')]))
+                    reject('conflicting report', dict(evidence, calls=[dict(valid, reported_effort=wrong, evidence_source='reported')]))
                     reject('mismatched mapped effort', dict(evidence, calls=[dict(valid, sent_effort=wrong, mapped_effort=wrong)]))
                     reject('mismatched reason', dict(evidence, calls=[dict(valid, target_effort='medium' if target != 'medium' else 'high')]))
         unavailable = dict(call, http_status=0, sent_model='unknown', sent_effort='unknown', served_model='unknown',
                            mapped_effort='unknown', evidence_source='unknown', failure='gateway unavailable')
         validator.validate(dict(evidence, calls=[unavailable]))
-        validator.validate(dict(evidence, calls=[dict(unavailable, mapped_effort='high', evidence_source='mapped')]))
-        reject('wrong pre-send mapping', dict(evidence, calls=[dict(unavailable, mapped_effort='medium', evidence_source='mapped')]))
+        validator.validate(dict(evidence, calls=[dict(unavailable, mapped_effort='high')]))
+        reject('mapped but unsent', dict(evidence, calls=[dict(unavailable, mapped_effort='high', evidence_source='sent')]))
+        reject('wrong pre-send mapping', dict(evidence, calls=[dict(unavailable, mapped_effort='medium')]))
         reject('missing sent effort after response', dict(evidence, calls=[dict(call, sent_effort='unknown')]))
         for key, bad in [('sent_effort', 'high'), ('effective_effort', 'high'), ('reported_tokens', 1), ('reported_usd', 1)]:
             reject('unobserved response reported ' + key, dict(evidence, calls=[dict(unavailable, **{key: bad})]))
@@ -170,7 +194,7 @@ def check(exe):
         custom = dict(route, controller=dict(route['controller'], provider='vendor', expected_model='vendor/team/model:2'))
         validator.validate(dict(report, routing=custom))
         reject('ready without model', dict(report, routing=dict(route, worker=dict(route['worker'], expected_model='unknown'))))
-        for key, value in [('classifier_configured', True), ('provider_version', 'native/5'),
+        for key, value in [('classifier_configured', True), ('provider_version', 'native/6'),
                            ('effort', 'high'), ('classifier', 'other')]:
             reject(key, dict(report, routing=dict(route, **{key: value})))
         for role in ('controller', 'worker'):

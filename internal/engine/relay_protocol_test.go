@@ -12,7 +12,7 @@ import (
 func observeWorkerProtocol(t *testing.T, protocol, body string) (Route, string) {
 	t.Helper()
 	row := Route{Kind: "worker", Protocol: protocol, Status: 200, Routed: testWorkerModel, Failure: "response_truncated"}
-	row.Mapped = "high"
+	row.Mapped, row.Sent = "high", "high"
 	res := &http.Response{Header: http.Header{}, Body: io.NopCloser(iotest.OneByteReader(strings.NewReader(body)))}
 	if strings.HasPrefix(body, "event:") || strings.HasPrefix(body, "data:") {
 		res.Header.Set("Content-Type", "text/event-stream")
@@ -26,7 +26,7 @@ func TestResponsesWorkerEvidence(t *testing.T) {
 	const response = `{"id":"resp","model":"deepseek-flash","status":"completed","reasoning":{"effort":"low"},"usage":{"total_tokens":17,"output_tokens_details":{"reasoning_tokens":4}},"output":[{"type":"function_call","call_id":"call_1","name":"search","arguments":"{}"}]}`
 	for _, body := range []string{response, `data: {"type":"response.completed","response":` + response + "}\n\n", strings.Replace(response, `"type":"function_call"`, `"type":"message","content":[{"type":"output_text","text":"OK"}]`, 1)} {
 		row, sent := observeWorkerProtocol(t, "responses", body)
-		if sent != body || row.Failure != "" || row.Reported != "low" || row.Effective != "unknown" || row.ReasoningTokens == nil || *row.ReasoningTokens != 4 || row.Tokens != 17 {
+		if sent != body || row.Failure != "" || row.Source != "conflict" || row.Reported != "low" || row.Effective != "unknown" || row.ReasoningTokens == nil || *row.ReasoningTokens != 4 || row.Tokens != 17 {
 			t.Fatalf("incorrect response %+v", row)
 		}
 	}
@@ -79,11 +79,11 @@ func TestMessagesStream(t *testing.T) {
 func TestMessagesThinkingUsage(t *testing.T) {
 	const data = `{"id":"msg","model":"deepseek-flash","type":"message","role":"assistant","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":7,"output_tokens_details":{"thinking_tokens":4}}}`
 	row, _ := observeWorkerProtocol(t, "messages", data)
-	if row.Source != "usage" || row.Effective != "unknown" || row.ReasoningTokens == nil || *row.ReasoningTokens != 4 || row.Tokens != 17 {
+	if row.Source != "observed" || row.Effective != "unknown" || row.ReasoningTokens == nil || *row.ReasoningTokens != 4 || row.Tokens != 17 {
 		t.Fatalf("lost native usage: %+v", row)
 	}
 	row, _ = observeWorkerProtocol(t, "messages", strings.Replace(data, `"thinking_tokens":4`, `"thinking_tokens":8`, 1))
-	if row.Source != "mapped" || row.ReasoningTokens != nil {
+	if row.Issue != "invalid_usage" || row.Source != "sent" || row.ReasoningTokens != nil {
 		t.Fatalf("invalid usage accepted: %+v", row)
 	}
 }

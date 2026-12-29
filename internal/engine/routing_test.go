@@ -45,7 +45,7 @@ func TestPreflightAndDrift(t *testing.T) {
 	ctx := t.Context()
 	status, checks, err := probeRoutes(ctx, c)
 	must(t, err)
-	if status.Fingerprint == "" || status.Version != "native/6" || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 2 {
+	if status.Fingerprint == "" || status.Version != "native/7" || status.Worker.Status != "configured" || status.Controller.Status != "configured" || status.Classifier != testClassifierModel || status.Worker.Model != testWorkerModel || status.Controller.Model != testControllerModel || len(checks) != 2 {
 		t.Fatal(status, checks)
 	}
 	for i, stage := range []string{"controller", "worker"} {

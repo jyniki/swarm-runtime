@@ -22,11 +22,11 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 
 在「节点与模型」单击「检查节点」才会发起 `GET /v1/projects/{project}/nodes/{node}?base={完整提交}`。仅限该项目具备控制权的 Studio 授权，校验来源、基线和节点策略；不能传主机或路径。总控检查本地模型配置和已配置的取回通道，经 SSH 发起挑战，核对远端仓库、执行器、模型接入方式和候选通道。检查不创建 Run、不请求生成、不推送，不能证明供应商有额度或 Git 实际可写。
 
-响应绑定 `project`、`base`、`node`、`model_access`、`checked_at` 和配置并发 `slots`。`status=ready` 时 `worker_channel=worker/3`、`worker_adapter=jcode`，`candidate_push` 独立表示是否通过候选推送配置检查；为假时不能把写任务交给该节点。`model_unavailable`、`git_unavailable`、`unavailable` 分别提示检查模型配置、仓库与候选通道、节点连接及执行器，均不返回可用能力。检查结果不替代派工时的再次核验。
+响应绑定 `project`、`base`、`node`、`model_access`、`checked_at` 和配置并发 `slots`。`status=ready` 时 `worker_channel=worker/4`、`worker_adapter=jcode`，`candidate_push` 独立表示是否通过候选推送配置检查；为假时不能把写任务交给该节点。`model_unavailable`、`git_unavailable`、`unavailable` 分别提示检查模型配置、仓库与候选通道、节点连接及执行器，均不返回可用能力。检查结果不替代派工时的再次核验。
 
 ### 模型接入方式
 
-协调器的 `nodes.<节点名>.model_access` 决定谁连接供应商。它与 `hybrid`、`remote` 这样的执行位置无关。切换方式需重新授权 Studio 混合或远端执行。两种方式都要求同版 `worker/3`，不自动回退。
+协调器的 `nodes.<节点名>.model_access` 决定谁连接供应商。它与 `hybrid`、`remote` 这样的执行位置无关。切换方式需重新授权 Studio 混合或远端执行。两种方式都要求同版 `worker/4`，不自动回退。
 
 | 配置 | 协调器 | Worker 节点 |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 ### 远端模型逐次许可
 
-Go 节点的模型预检必须确认 `worker_channel: worker/3` 和 `model_access`。模型任务使用双向 `node-worker`，固定动作使用 `node-exec`，核销仍用 `node-receipt`。自定义 SSH 包装程序必须直接转发标准输入输出，不能先读到 EOF 或暂存整个输出。
+Go 节点的模型预检必须确认 `worker_channel: worker/4` 和 `model_access`。模型任务使用双向 `node-worker`，固定动作使用 `node-exec`，核销仍用 `node-receipt`。自定义 SSH 包装程序必须直接转发标准输入输出，不能先读到 EOF 或暂存整个输出。
 
 每次生成和工具续调都在原 SSH 连接上按派发摘要和递增序号申请一次许可。协调器核对当前 Run 的停止状态和显式限制，持久记录一次后才允许发送。没有固定 4 次预留。已发放的许可不因丢包而退款。断线、超时或错序不能继续申请；缺失最终回执时优先取回原尝试，禁止以新尝试代替核销。远端额度信号到达协调器之前已获准的请求可能继续完成。
 

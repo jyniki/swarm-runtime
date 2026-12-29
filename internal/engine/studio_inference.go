@@ -66,25 +66,32 @@ func (provider nativeProviderAdapter) checkInference(ctx context.Context, role, 
 	return provider.inferOnce(ctx, role, requestID), nil
 }
 
-func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, requestID string) modelCheckRow {
-	_, model, _ := provider.binding(role)
-	const prompt = "Reply with exactly OK."
+const inferencePrompt = "Reply with exactly OK."
 
+func inferencePayload(wire string) map[string]json.RawMessage {
 	payload := map[string]json.RawMessage{"stream": jsonBytes(false)}
+	if wire == "responses" {
+		payload["input"], payload["store"], payload["max_output_tokens"] = jsonBytes(inferencePrompt), jsonBytes(false), jsonBytes(64)
+	} else {
+		payload["messages"] = jsonBytes([]object{{"role": "user", "content": inferencePrompt}})
+		payload["max_tokens"] = jsonBytes(64)
+	}
+	return payload
+}
+
+func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, requestID string) modelCheckRow {
+	assessment := routing.Assess(routing.Work{Goal: inferencePrompt})
+	return provider.inferTarget(ctx, role, requestID, adapter.Decision{Target: assessment.Target, Reason: assessment.Reason})
+}
+
+func (provider nativeProviderAdapter) inferTarget(ctx context.Context, role, requestID string, decision adapter.Decision) modelCheckRow {
+	_, model, _ := provider.binding(role)
 	wire := provider.endpoints.ControllerProtocol
 	if role == "worker" {
 		wire = provider.endpoints.WorkerProtocol
 	}
-	if wire == "responses" {
-		payload["input"], payload["store"], payload["max_output_tokens"] = jsonBytes(prompt), jsonBytes(false), jsonBytes(64)
-	} else {
-		payload["messages"] = jsonBytes([]object{{"role": "user", "content": prompt}})
-		payload["max_tokens"] = jsonBytes(64)
-	}
-	assessment := routing.Assess(routing.Work{Goal: prompt})
 	row := modelCheckRow{role, model, "unknown"}
-	decision := adapter.Decision{Target: assessment.Target, Reason: assessment.Reason}
-	resp, _, err := provider.postGeneration(ctx, role, "application/json", payload, decision, requestID)
+	resp, _, err := provider.postGeneration(ctx, role, "application/json", inferencePayload(wire), decision, requestID)
 	if err == nil {
 		defer resp.Body.Close()
 		row.Status = inferenceStatus(resp, wire, model)
@@ -98,7 +105,8 @@ func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, reque
 func inferenceStatus(resp *http.Response, wire, model string) string {
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusUnprocessableEntity:
-		if failure := rejectedFailure(resp.StatusCode, resp.Body, "", ""); inferenceLimit(failure) {
+		failure := rejectedFailure(resp.StatusCode, resp.Body, wire, model)
+		if failure == "effort_unsupported" || inferenceLimit(failure) {
 			return failure
 		}
 		if resp.StatusCode == http.StatusPaymentRequired {
