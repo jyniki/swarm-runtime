@@ -421,6 +421,29 @@ def offline_route(exe, providers, sources):
         return 'valid', fingerprint
 
 
+def provider_readiness(exe, key_sources, provider_file=None):
+    report = {'providers': 'unchecked'}
+    sources = {role: f'SWARM_{role.upper()}_KEY' for role in ('controller', 'worker')}
+    sources.update(key_sources or {})
+    report['key_sources'] = sources
+    keys = demo_keys(sources)
+    report['missing_keys'] = sorted({name for name in sources.values() if not os.getenv(name)})
+    report['invalid_keys'] = sorted(name for name, value in keys.items() if os.getenv(name) and not value)
+    try:
+        providers, _ = demo_providers(Path.home(), check_keys=False, provider_file=provider_file, key_sources=sources)
+    except FileNotFoundError:
+        report['providers'] = 'missing'
+    except (OSError, ValueError, RecursionError):
+        report['providers'] = 'invalid'
+    else:
+        if exe is not None:
+            try:
+                report['providers'], report['policy_fingerprint'] = offline_route(exe, providers, sources)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+                report['providers'] = 'runtime_error'
+    return report
+
+
 def preflight(exe, entry, studio, question, *, provider_file=None, expected_policy=None, key_sources=None):
     tools = ['git', 'codex', 'jcode']
     if entry == 't3':
@@ -441,26 +464,10 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
     if entry == 'studio':
         found = studio and (studio/'Package.swift').is_file() and (studio/'Tests/StudioCoreTests/BridgeTests.swift').is_file()
         report['studio'] = 'present' if found else 'missing'
-    sources = {role: f'SWARM_{role.upper()}_KEY' for role in ('controller', 'worker')}
-    sources.update(key_sources or {})
-    report['key_sources'] = sources
-    keys = demo_keys(sources)
-    report['missing_keys'] = sorted({name for name in sources.values() if not os.getenv(name)})
-    report['invalid_keys'] = sorted(name for name, value in keys.items() if os.getenv(name) and not value)
+    report.update(provider_readiness(exe, key_sources, provider_file))
+    sources = report['key_sources']
     if exe is not None:
         report['binary_sha256'] = stability_gate.digest(exe)
-    try:
-        providers, _ = demo_providers(Path.home(), check_keys=False, provider_file=provider_file, key_sources=sources)
-    except FileNotFoundError:
-        report['providers'] = 'missing'
-    except (OSError, ValueError, RecursionError):
-        report['providers'] = 'invalid'
-    else:
-        if exe is not None:
-            try:
-                report['providers'], report['policy_fingerprint'] = offline_route(exe, providers, sources)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-                report['providers'] = 'runtime_error'
     help_text = {}
     if report['providers'] in ('missing', 'invalid'):
         help_text['connection'] = (
@@ -478,7 +485,8 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
         report['setup_help'] = help_text
     if expected_policy is not None:
         report['policy_matches'] = report.get('policy_fingerprint') == expected_policy
-    report['ready'] = (report.get('policy_matches', True) and not missing and all(keys.values()) and report['providers'] == 'valid'
+    report['ready'] = (report.get('policy_matches', True) and not missing and not report['missing_keys']
+                       and not report['invalid_keys'] and report['providers'] == 'valid'
                        and report.get('studio') != 'missing')
     return report
 

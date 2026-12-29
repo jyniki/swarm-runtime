@@ -16,8 +16,8 @@ import time
 
 if "DRILL" not in globals():
     from interval_demo import GOAL, VERIFY, verify_demo_writes, verify_evidence, verify_routes
-    from live import ProviderConfigError, coordinator, demo_limits, prepare
-    from fixture import provider_arguments
+    from live import ProviderConfigError, coordinator, demo_limits, offline_route, prepare, provider_readiness
+    from fixture import provider_arguments, without_provider_keys
 
 
 WINDOWS = (54, 120, 300)
@@ -51,19 +51,48 @@ def publish(path, record):
     staging.replace(path)
 
 
-def host_service(root, exe, expected, prepare, watchdog, restart, key_sources):
+def inspect_tools(node):
+    tools, errors = {}, {}
+    for name in ("node", "codex", "jcode", "git"):
+        try:
+            version = subprocess.check_output(
+                [name, "--version"], env=without_provider_keys(), text=True, timeout=5, stderr=subprocess.DEVNULL
+            ).strip().splitlines()[0][:96]
+        except FileNotFoundError:
+            errors[name] = "missing"
+        except (OSError, subprocess.SubprocessError, UnicodeError, IndexError):
+            errors[name] = "unavailable"
+        else:
+            if name == "node" and version != node:
+                errors[name] = "version_mismatch"
+            else:
+                tools[name] = version
+    return tools, errors
+
+
+def host_service(root, exe, expected, prepare, watchdog, restart, key_sources, node):
     # Executed inside the user manager, without a login shell, SSH env or operator CLI settings.
     try:
         if hashlib.sha256(exe.read_bytes()).hexdigest() != expected:
             raise ValueError("wrong release")
-        tools = {}
-        for name in ("codex", "node", "jcode", "git"):
-            tools[name] = (
-                subprocess.check_output([name, "--version"], env=without_provider_keys(), text=True, timeout=8)
-                .strip()
-                .splitlines()[0][:96]
-            )
-        ctl, _, env, policy = prepare(exe, root, None, key_sources=key_sources)
+        tools, errors = inspect_tools(node)
+        report = provider_readiness(exe, key_sources)
+
+        def blocked():
+            report.update(check='managed-preflight', ready=False, tool_errors=errors, runs=0, generation_requests=0)
+            publish(root / "blocked.json", dict(report, sha256=expected))
+            wait_for(lambda: (root / "stop").exists(), 40)
+
+        if errors or report['missing_keys'] or report['invalid_keys'] or report['providers'] != 'valid':
+            return blocked()
+        try:
+            ctl, _, env, policy = prepare(exe, root, None, key_sources=key_sources)
+        except ProviderConfigError:
+            report['providers'] = 'changed'
+            return blocked()
+        if policy['policy_fingerprint'] != report['policy_fingerprint']:
+            report['providers'] = 'changed'
+            return blocked()
         offset = clock_offset()
         deadline = time.monotonic() + watchdog
         for cycle in range(2):
@@ -340,7 +369,7 @@ def service_program(home, node, script, watchdog, restart, key_sources):
         + f"for key in {selected_names!r}:\n"
         + "    if key in os.environ: service_env[key] = os.environ[key]\n"
         + "os.environ.clear()\nos.environ.update(service_env)\n"
-        + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r},{key_sources!r})\n"
+        + f"host_service(Path.cwd(), Path(sys.argv[1]),sys.argv[2],prepare,{watchdog},{restart!r},{key_sources!r},{node!r})\n"
     )
 
 
@@ -399,7 +428,12 @@ def remote(phase, tag, release, expected, node, restart, policy_pin, key_sources
             raise
     assert not root.is_symlink() and root.stat().st_uid == os.getuid()
     try:
-        wait_for(lambda: (root / "ready.json").exists() or not root.exists(), 35)
+        blocked = root / "blocked.json"
+        wait_for(lambda: (root / "ready.json").exists() or blocked.exists() or not root.exists(), 65)
+        if blocked.exists():
+            report = json.loads(blocked.read_text())
+            assert report["sha256"] == expected and report["ready"] is False
+            return dict(report, cleanup=True)
         if not root.exists():
             raise RuntimeError("user unit failed before readiness")
         ready = json.loads((root / "ready.json").read_text())
@@ -564,13 +598,13 @@ def main(argv=None, *, candidate=None):
     if candidate is not None and (args.release != candidate['head'][:7] or args.peer_sha256 != candidate['linux']):
         raise RuntimeError('remote candidate changed before SSH')
     tag = secrets.token_hex(16)
-    host_code = "import hashlib, json, os, shutil, socket, subprocess, sys, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
+    host_code = "import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time\nfrom pathlib import Path\nfrom contextlib import contextmanager\n"
     host_code += f"VERIFY={VERIFY!r}\nCLOCK_TOLERANCE_NS={CLOCK_TOLERANCE_NS}\n"
     host_code += "\n".join(
         inspect.getsource(fn)
         for fn in [
             ProviderConfigError, fixture.without_provider_keys, fixture.git_env, fixture.fixture_env, fixture.demo_keys, fixture.demo_providers, demo_limits, provider_arguments, prepare, coordinator,
-            wait_for, publish, clock_offset, host_service
+            offline_route, provider_readiness, inspect_tools, wait_for, publish, clock_offset, host_service
         ]
     )
     validators = (verify_demo_writes, verify_evidence, verify_routes)
@@ -589,7 +623,11 @@ def main(argv=None, *, candidate=None):
             args.offline_seconds,
         )
         code = f"DRILL={params!r}\nGOAL={GOAL!r}\nVERIFY={VERIFY!r}\n" + source
-        return json.loads(subprocess.check_output(ssh(args.host), env=fixture.without_provider_keys(), input=code, text=True, timeout=90))
+        result = json.loads(subprocess.check_output(ssh(args.host), env=fixture.without_provider_keys(), input=code, text=True, timeout=90))
+        if result.get("ready") is False:
+            print(json.dumps(result, indent=2), flush=True)
+            raise SystemExit(1)
+        return result
 
     if candidate is None:
         print(json.dumps(visit("preflight"), indent=2))

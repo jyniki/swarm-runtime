@@ -150,6 +150,52 @@ def managed_restart(exe):
     with redirect_stdout(io.StringIO()), patch.object(subprocess, 'check_output', return_value='{}') as ssh:
         managed_live.main(args)
     params = ast.literal_eval(ssh.call_args.kwargs['input'].splitlines()[0].split('=', 1)[1])
+    with tempfile.TemporaryDirectory(prefix='managed-diagnostics-') as folder:
+        home = Path(folder).resolve()
+        tools = home/'.local/bin'
+        tools.mkdir(parents=True)
+        for name in ('node', 'jcode', 'codex'):
+            stub = tools/name
+            stub.write_text('#!/bin/sh\necho PRIVATE_TOOL >&2\nexit 1\n')
+            stub.chmod(0o700)
+        config = home/'.config/swarm/providers.json'
+        config.parent.mkdir(parents=True)
+        for scenario, key in [('missing', ''), ('invalid', 'placeholder'), ('valid', 'PRIVATE_VALID'),
+                              ('changed', 'PRIVATE_VALID')]:
+            expected = 'missing' if scenario == 'changed' else scenario
+            if scenario == 'changed':
+                for name in ('node', 'jcode', 'codex'):
+                    (tools/name).write_text('#!/bin/sh\necho v26.15.0\n')
+                (tools/'jcode').write_text('#!/bin/sh\nmv "$HOME/.config/swarm/providers.json" "$HOME/saved"\necho demo\n')
+            if expected == 'invalid':
+                config.write_text('{"url":"PRIVATE_URL"}')
+            if expected == 'valid':
+                config.write_text(json.dumps(dict(controller='https://api.deepseek.com/v1', worker='https://api.deepseek.com/v1',
+                                                   controller_model='deepseek/code', worker_model='deepseek/work')))
+                config.chmod(0o600)
+            root = home/'service'
+            root.mkdir(mode=0o700)
+            harness = root/'harness.py'
+            harness.write_text(managed_live.service_program(home, params[4], params[-2], 35, params[5], params[-3]))
+            with subprocess.Popen([sys.executable, '-I', '-B', harness, exe, digest], cwd=root,
+                                  env=dict(DEEPSEEK_API_KEY=key), stdout=subprocess.PIPE, stderr=subprocess.PIPE) as service:
+                try:
+                    marker = root/'blocked.json'
+                    managed_live.wait_for(lambda: marker.exists() or service.poll() is not None, 10)
+                    assert marker.exists() and not (root/'ready.json').exists() and not (root/'state').exists()
+                    report = json.loads(marker.read_text())
+                    assert report['providers'] == expected and report['ready'] is False
+                    assert report['missing_keys'] == ([] if key else ['DEEPSEEK_API_KEY'])
+                    assert report['invalid_keys'] == (['DEEPSEEK_API_KEY'] if key == 'placeholder' else [])
+                    errors = {} if scenario == 'changed' else dict.fromkeys(('node','jcode','codex'), 'unavailable')
+                    assert report['tool_errors'] == errors
+                    assert report['runs'] == report['generation_requests'] == 0
+                    assert 'PRIVATE_' not in marker.read_text() and str(home) not in marker.read_text()
+                finally:
+                    if root.exists():
+                        (root/'stop').touch()
+                    stdout, stderr = service.communicate(timeout=10)
+                assert not stdout and not stderr and service.returncode == 0 and not root.exists()
     with tempfile.TemporaryDirectory(prefix='native-managed-') as folder:
         home = Path(folder).resolve()
         root = home/'service'
@@ -163,7 +209,7 @@ def managed_restart(exe):
         tools.mkdir(parents=True)
         for tool in ['node', 'codex', 'jcode']:
             stub = tools/tool
-            stub.write_text('#!/bin/sh\n[ "$1" = --version ] && [ -z "$DEEPSEEK_API_KEY$OPENAI_API_KEY" ] || exit 1\necho demo\n')
+            stub.write_text('#!/bin/sh\n[ "$1" = --version ] && [ -z "$DEEPSEEK_API_KEY$OPENAI_API_KEY" ] || exit 1\necho v26.15.0\n')
             stub.chmod(0o700)
         harness = root/'harness.py'
         harness.write_text(managed_live.service_program(home, params[4], params[-2], 35, params[5], params[-3]))
