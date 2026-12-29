@@ -102,6 +102,9 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return en.state(r, "blocked", admissionPrefix+err.Error())
 	}
 	a := &Attempt{ID: uid(), Task: t.ID, Kind: kind, Node: node, Epoch: r.Epoch, Revision: r.Revision, Status: "running", Started: now()}
+	if kind == "plan" && r.Goal != nil {
+		a.ContextHash = r.planContext()
+	}
 	var input workerInput
 	if kind == "worker" {
 		var err error

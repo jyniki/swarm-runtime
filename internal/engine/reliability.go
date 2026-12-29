@@ -34,10 +34,10 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 	if saved.ID != a.ID || saved.Epoch != a.Epoch || saved.Revision != a.Revision || saved.Task != a.Task || saved.Kind != a.Kind || saved.Node != a.Node || saved.Started != a.Started || !one(saved.Status, "done", "failed", "unknown") {
 		return saved, errors.New("receipt does not match dispatch")
 	}
+	if saved.ContextHash != a.ContextHash {
+		return saved, errors.New("receipt context mismatch")
+	}
 	if a.Kind == "worker" {
-		if saved.ContextHash != a.ContextHash {
-			return saved, errors.New("receipt context mismatch")
-		}
 		if err := r.verifyWorkerInput(a, nil); err != nil {
 			return saved, err
 		}

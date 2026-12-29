@@ -304,6 +304,7 @@ func (r *Route) UnmarshalJSON(data []byte) error {
 }
 
 type Result struct {
+	Preserve        []string                 `json:"preserve,omitempty"`
 	JcodeDiagnostic *workers.JcodeDiagnostic `json:"jcode_diagnostic,omitempty"`
 	JcodeWriteCalls int                      `json:"jcode_write_calls,omitempty"`
 

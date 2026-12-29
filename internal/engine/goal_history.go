@@ -59,14 +59,42 @@ func (r *Run) gapKey(a *Attempt) string {
 	return digest(jsonBytes([]string{r.faultClass(a), detail, content}))
 }
 
-// Reuse only a plan's independent verified writers after a rejected review.
-// A changed goal or an unchanged plan must not silently reuse the failed work.
-func (r *Run) reusableSources() map[string]*Attempt {
+func (r *Run) planContext() string {
+	return digest(jsonBytes([]any{
+		r.ID, r.Goal.ID, r.Goal.Revision, r.Epoch, r.Revision, r.Request, r.Origin,
+		r.ModelPolicy, r.WorkerModel, r.WorkerProtocol, r.Goal.CheckManifest,
+		append([]string(nil), r.Instructions...),
+	}))
+}
+
+func (r *Run) previousVerifiedPlan() *Run {
 	g := r.Goal
-	if g == nil || len(g.History) == 0 || g.Autonomy == "L1" || g.Autonomy == "L2" {
+	if g == nil || !one(g.Autonomy, "L3", "L4") || g.Endpoint != "worktree" || r.Request.Commander != "codex" || r.Request.Policy == nil || len(g.History) == 0 || len(r.Instructions) == 0 {
 		return nil
 	}
 	h := g.History[len(g.History)-1]
+	if h.Cause != "user_revision" || h.Run != r.ID || !h.Verified || h.Accepted || h.GoalRevision+1 != g.Revision || h.Revision+1 != r.Revision || h.Epoch+1 != r.Epoch {
+		return nil
+	}
+	old := r.archivedPlan(h)
+	if old == nil || old.latest("@plan").ContextHash != old.planContext() {
+		return nil
+	}
+	integration := old.latest("@integration")
+	if integration == nil {
+		return nil
+	}
+	old.Delivery = integration.Result.Path
+	if old.validateAcceptance() != nil {
+		return nil
+	}
+	return old
+}
+
+// Reuse only a plan's independent verified writers after a rejected review.
+// A changed goal or an unchanged plan must not silently reuse the failed work.
+func (r *Run) rejectedPlan(h GoalRevision) *Run {
+	g := r.Goal
 	if h.Run != r.ID || h.Revision+1 != r.Revision || h.GoalRevision != g.Revision || h.Cause != "review_rejected" {
 		return nil
 	}
@@ -78,9 +106,45 @@ func (r *Run) reusableSources() map[string]*Attempt {
 	if integration == nil || integration.Result.Hash != h.DeliveryHash || old.checkIntegration(integration) != nil {
 		return nil
 	}
+	return old
+}
+
+func (r *Run) reusableSources(checkPatch bool) map[string]*Attempt {
+	g := r.Goal
+	if g == nil || len(g.History) == 0 || g.Autonomy == "L1" || g.Autonomy == "L2" {
+		return nil
+	}
+	h := g.History[len(g.History)-1]
+	var old *Run
+	var preserve []string
+	if h.Cause == "user_revision" {
+		current := r.latest("@plan")
+		if current == nil || current.Kind != "plan" || current.Status != "done" || !current.Result.Passed || current.Epoch != r.Epoch ||
+			len(current.Result.Preserve) == 0 || current.ContextHash != r.planContext() || !bytes.Equal(jsonBytes(r.Tasks), jsonBytes(current.Result.Plan)) {
+			return nil
+		}
+		preserve = current.Result.Preserve
+		old = r.previousVerifiedPlan()
+	} else {
+		old = r.rejectedPlan(h)
+	}
+	if old == nil {
+		return nil
+	}
 	writers := reusableWriters(old.Tasks, r.Tasks, func(t Task) bool {
+		if preserve != nil && !slices.Contains(preserve, t.ID) {
+			return false
+		}
 		a := old.latest(t.ID)
-		return a != nil && one(a.Kind, "worker", "reuse") && a.Node == "local" && a.Epoch == old.Epoch && a.Status == "done" && a.Result.Passed && len(a.Result.Hash) == 64 && len(a.Result.Files) > 0 && a.Result.Patch != ""
+		if a == nil || !one(a.Kind, "worker", "reuse") || a.Node != "local" || a.Epoch != old.Epoch || a.Status != "done" || !a.Result.Passed ||
+			len(a.ContextHash) != 64 || !hashRE.MatchString(a.ContextHash) || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Patch == "" {
+			return false
+		}
+		if checkPatch {
+			_, err := loadPatch(a.Result.Patch, a.Result.Hash)
+			return err == nil
+		}
+		return true
 	})
 	sources := make(map[string]*Attempt, len(writers))
 	for _, t := range writers {
@@ -96,7 +160,7 @@ func (r *Run) verifyReusedInputs(inputs []*Attempt) error {
 			continue
 		}
 		if sources == nil {
-			sources = r.reusableSources()
+			sources = r.reusableSources(false)
 		}
 		source := sources[a.Task]
 		if source == nil || source.ID != a.ReusedFrom || len(source.ContextHash) != 64 || source.ContextHash != a.ContextHash ||
@@ -109,7 +173,7 @@ func (r *Run) verifyReusedInputs(inputs []*Attempt) error {
 }
 
 func (r *Run) reuseIndependent() {
-	sources := r.reusableSources()
+	sources := r.reusableSources(true)
 	for _, t := range r.Tasks {
 		a := sources[t.ID]
 		if a == nil {
@@ -254,5 +318,9 @@ func (r *Run) artifactDigest() string {
 			a = source
 		}
 	}
-	return digest(jsonBytes([]any{r.Origin, r.Request.Project, r.ModelPolicy, r.WorkerModel, r.WorkerProtocol, append([]string(nil), r.Instructions...), r.Tasks, r.Selections, inputs}))
+	binding := []any{r.Origin, r.Request.Project, r.ModelPolicy, r.WorkerModel, r.WorkerProtocol, append([]string(nil), r.Instructions...), r.Tasks, r.Selections, inputs}
+	if planner := r.latest("@plan"); planner != nil && planner.ContextHash != "" {
+		binding = append(binding, planner.ID, planner.ContextHash, planner.Result.Preserve)
+	}
+	return digest(jsonBytes(binding))
 }
