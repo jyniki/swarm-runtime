@@ -31,7 +31,7 @@ func artifacts(r *Run) []*Attempt {
 }
 
 // Replay each selected ancestor once, in dependency order, not completion order.
-func patches(r *Run, t Task, all bool) ([]*Attempt, error) {
+func (r *Run) inputAttempts(t Task, all bool) ([]*Attempt, error) {
 	seen := map[string]bool{}
 	var list []*Attempt
 	var visit func(string) error
@@ -49,9 +49,7 @@ func patches(r *Run, t Task, all bool) ([]*Attempt, error) {
 				return e
 			}
 		}
-		if a.Result.Patch != "" {
-			list = append(list, a)
-		}
+		list = append(list, a)
 		return nil
 	}
 	if all {
@@ -68,6 +66,10 @@ func patches(r *Run, t Task, all bool) ([]*Attempt, error) {
 		}
 	}
 	return list, nil
+}
+func patches(r *Run, t Task, all bool) ([]*Attempt, error) {
+	inputs, err := r.inputAttempts(t, all)
+	return slices.DeleteFunc(inputs, func(a *Attempt) bool { return a.Result.Patch == "" }), err
 }
 func applyInputs(ctx context.Context, r *Run, t Task, dir string, all bool) error {
 	ps, e := patches(r, t, all)

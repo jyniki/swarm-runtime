@@ -37,7 +37,7 @@ func TestRemoteReservationIsAtomic(t *testing.T) {
 	r := &Run{ID: uid(), Origin: "test", Request: Request{Project: "sample"}}
 	a := &Attempt{ID: uid(), Node: "test"}
 	must(t, os.MkdirAll(attemptDir(r, a), 0700))
-	if _, err := remote(ctx, c, r, Task{Action: "jcode"}, a); err == nil || countRequests(r.ID) != 0 {
+	if _, err := remote(ctx, c, r, Task{Action: "jcode"}, a, nil); err == nil || countRequests(r.ID) != 0 {
 		t.Fatal("unsubmitted job consumed budget", countRequests(r.ID))
 	}
 	// Seven units can cover only one four-unit reservation. A loser must

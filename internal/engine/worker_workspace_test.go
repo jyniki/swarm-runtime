@@ -16,7 +16,7 @@ func TestLockedWorktreeCannotReportSuccess(t *testing.T) {
 	must(t, os.MkdirAll(attemptDir(r, a), 0700))
 	c.Actions["lock"] = []string{"sh", "-ec", `printf first > a
         git worktree lock .`}
-	result, err := localWorker(ctx, c, r, task("edit", "lock", "a"), a)
+	result, err := localWorker(ctx, c, r, task("edit", "lock", "a"), a, nil)
 	if err == nil || result.Passed || result.Hash == "" {
 		t.Fatalf("expected cleanup failure after candidate creation: %+v, %v", result, err)
 	}

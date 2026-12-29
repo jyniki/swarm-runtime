@@ -30,7 +30,7 @@ def main():
             git(src,'init','-q');git(src,'remote','add','origin','https://example.invalid/demo');git(src,'remote','add','hub',str(hub))
             (src/'seed').write_text('baseline\n');git(src,'add','seed');git(src,'commit','-qm','base')
             cli('init','--project',str(src));cf=root/'state/config.json';cfg=json.loads(cf.read_text())
-            cfg.update(workspace='git',worktrees=str(root/'trees'),roots=[],actions={'write':['sh','-c','printf demo > result']})
+            cfg.update(workspace='git',worktrees=str(root/'trees'),roots=[],actions={'write':['sh','-c','printf demo > result'],'inspect':['cat','seed'],'other':['echo','unrelated']})
             if root==remote:cfg['candidate_push_remote']={'demo':'hub'}
             else:
                 cfg['nodes']={'peer':dict(host='isolated-peer',binary='/local/swarmctl',projects=['demo'],slots=1,candidate_fetch_remote={'demo':'hub'})}
@@ -41,12 +41,15 @@ def main():
         shim=d/'ssh';shim.write_text('#!'+sys.executable+'\n'+'''import sys,os,subprocess,json,pathlib
 if sys.argv[-3:-1]!=['isolated-peer','/local/swarmctl'] or sys.argv[-1] not in ('node-probe','node-exec','node-receipt'):raise SystemExit(1)
 os.environ['SWARM_HOME']='''+repr(str(remote/'state'))+'''\nexe='''+repr(str(binary))+'''
+if sys.argv[-1]=='node-receipt':
+    with (pathlib.Path(__file__).parent/'lookups').open('a') as stream:stream.write('1')
 if sys.argv[-1]=='node-exec':
     raw=sys.stdin.buffer.read()
     result=subprocess.check_output([exe,'node-exec'],input=raw)
     outcome=json.loads(result)
     assert outcome['Result']['commit'] and outcome['Result']['passed']
-    (pathlib.Path(__file__).parent/'lost').touch(exist_ok=False)
+    name='lost' if json.loads(raw)['Task']['id']=='part' else 'lost-context'
+    (pathlib.Path(__file__).parent/name).touch(exist_ok=False)
     raise SystemExit(255)
 os.execv(exe,['swarmctl',sys.argv[-1]])\n''');shim.chmod(0o700)
         check=cli('nodes','check','peer','demo','--write')
@@ -72,6 +75,33 @@ os.execv(exe,['swarmctl',sys.argv[-1]])\n''');shim.chmod(0o700)
             for root in [local,remote]:assert not git(root/'demo','status','--porcelain')
             assert len(git(hub,'for-each-ref','--format=%(refname)').splitlines())==1
             print('PASS: local transport, separate repos/states, one candidate ref, lost receipt recovered without redispatch, verified delivery, both source trees clean')
+            plan.update(mode='hybrid', tasks=[
+                dict(id='read',action='inspect',node='local',depends=['other'],goal='inspect seed'),
+                dict(id='other',action='other',node='local',goal='unrelated task'),
+                dict(id='consumer',action='write',node='peer',depends=['read'],write=['result'],goal='consume seed')])
+            rid=cli('submit','-','--key','context-channel',data=json.dumps(plan))['id']
+            r=cli('wait',rid,'25',ok=False)
+            assert r['state']=='blocked' and (d/'lost-context').exists()
+            attempts={a['task']:a for a in r['attempts']}
+            worker=attempts['consumer']
+            assert worker['status']=='unknown' and len(worker['context_sha256'])==64
+            file=local/'state/runs'/rid/worker['id']/'dispatch.json'
+            raw=file.read_bytes()
+            job=json.loads(raw)
+            assert job['Previous']==[f"read [{attempts['read']['id']}]: baseline"] and b'unrelated' not in raw
+            file.write_bytes(json.dumps(job | {'Previous':['drift']}).encode())
+            rejected=subprocess.run([binary,'recover',rid,worker['id']],cwd=d,env=env,capture_output=True,timeout=20)
+            assert rejected.returncode and b'HTTP 409' in rejected.stderr and (d/'lookups').read_text()=='1'
+            file.write_bytes(raw)
+            cli('recover',rid,worker['id'])
+            r=cli('wait',rid,'25')
+            assert r['state']=='awaiting_review' and len(r['attempts'])==4
+            recovered,=[a for a in r['attempts'] if a['node']=='peer']
+            assert (d/'lookups').read_text()=='11'
+            assert recovered['id']==worker['id'] and recovered['context_sha256']==worker['context_sha256']
+            assert (Path(r['delivery'])/'result').read_text()=='demo'
+            for root in [local,remote]:assert not git(root/'demo','status','--porcelain')
+            print('PASS: remote dependency evidence scoped to a single task, changed dispatch refused, original receipt recovered once')
         finally:p.terminate();p.wait(timeout=20)
 
 if __name__=='__main__':main()

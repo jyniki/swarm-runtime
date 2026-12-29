@@ -60,6 +60,9 @@ func TestSlowCheckDoesNotBlockOtherRuns(t *testing.T) {
 			var wait, open func()
 			if op == "recover" {
 				a := &Attempt{ID: uid(), Epoch: 1, Revision: 1, Node: "offline", Task: "read", Kind: "worker", Status: "unknown"}
+				input, err := r.workerInput(r.Tasks[0], a)
+				must(t, err)
+				a.ContextHash = input.hash
 				r.Attempts = []*Attempt{a}
 				r.State = "blocked"
 				action.Task = a.ID

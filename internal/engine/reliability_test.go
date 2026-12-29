@@ -22,6 +22,9 @@ func TestDurableReceiptRecovery(t *testing.T) {
 			must(t, e)
 			a := &Attempt{ID: uid(), Task: "work", Node: "local", Kind: "worker", Epoch: r.Epoch, Revision: r.Revision, Started: now(), Status: "running"}
 			r.State = "running"
+			input, err := r.workerInput(r.Tasks[0], a)
+			must(t, err)
+			a.ContextHash = input.hash
 			r.Attempts = []*Attempt{a}
 			must(t, en.store.record(r, "attempt.started", a))
 			dir := attemptDir(r, a)
@@ -87,6 +90,9 @@ func TestAccountingFailureRetriesReceiptOnly(t *testing.T) {
 	must(t, e)
 	a := &Attempt{ID: uid(), Task: "read", Node: "local", Kind: "worker", Epoch: 1, Revision: 1, Started: now(), Status: "running"}
 	r.State = "running"
+	input, err := r.workerInput(r.Tasks[0], a)
+	must(t, err)
+	a.ContextHash = input.hash
 	r.Attempts = []*Attempt{a}
 	must(t, en.store.record(r, "attempt.started", a))
 	dir := attemptDir(r, a)
@@ -176,6 +182,9 @@ func TestLeaseExpirationCannotAuthorizeReplay(t *testing.T) {
 	must(t, e)
 	a := &Attempt{ID: uid(), Node: "local", Task: "read", Kind: "worker", Epoch: 1, Revision: 1, Status: "running", Started: now()}
 	r.State = "running"
+	input, err := r.workerInput(r.Tasks[0], a)
+	must(t, err)
+	a.ContextHash = input.hash
 	r.Attempts = []*Attempt{a}
 	dir := attemptDir(r, a)
 	must(t, os.MkdirAll(dir, 0700))

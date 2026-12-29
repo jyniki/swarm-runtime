@@ -12,7 +12,7 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/recovery"
 )
 
-type workerExecutor func(context.Context, Config, *Run, Task, *Attempt) (Result, error)
+type workerExecutor func(context.Context, Config, *Run, Task, *Attempt, []string) (Result, error)
 type controllerExecutor func(context.Context, Config, *Run, *Attempt) (Result, error)
 type executors struct {
 	local, remote         workerExecutor
@@ -23,15 +23,15 @@ func defaultExecutors() executors {
 	return executors{local: localWorker, remote: remote, controller: runCommander, integrate: integrate}
 }
 
-func (e executors) execute(ctx context.Context, c Config, r *Run, t Task, a *Attempt) (Result, error) {
+func (e executors) execute(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence []string) (Result, error) {
 	if a.Kind == "worker" {
 		if a.Node == "local" {
-			return e.local(ctx, c, r, t, a)
+			return e.local(ctx, c, r, t, a, evidence)
 		}
 		if _, registered := c.Nodes[a.Node]; !registered || a.Node == "" {
 			return Result{}, errors.New("unregistered worker node")
 		}
-		return e.remote(ctx, c, r, t, a)
+		return e.remote(ctx, c, r, t, a, evidence)
 	}
 	if a.Node != "local" {
 		return Result{}, errors.New("coordination requires local execution")
@@ -102,6 +102,17 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 		return en.state(r, "blocked", admissionPrefix+err.Error())
 	}
 	a := &Attempt{ID: uid(), Task: t.ID, Kind: kind, Node: node, Epoch: r.Epoch, Revision: r.Revision, Status: "running", Started: now()}
+	var input workerInput
+	if kind == "worker" {
+		var err error
+		input, err = r.workerInput(t, a)
+		if err != nil {
+			return en.state(r, "blocked", err.Error())
+		}
+		a.ContextHash = input.hash
+	} else {
+		input.instructions = r.dispatchInstructions(kind, t.ID)
+	}
 	if e := os.MkdirAll(attemptDir(r, a), 0700); e != nil {
 		return e
 	}
@@ -119,12 +130,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if e := json.Unmarshal(jsonBytes(r), &snap); e != nil {
 		return e
 	}
-	if feedback := snap.repairFeedback(kind, t.ID); feedback != "" {
-		snap.Instructions = append(snap.Instructions, feedback)
-	}
-	if snap.Goal != nil && snap.Goal.Autonomy == "L0" {
-		snap.Instructions = append(snap.Instructions, "Read-only analysis. Use only Jcode read tasks with empty write arrays and report evidence; no code changes.")
-	}
+	snap.Instructions = input.instructions
 	ctx, cancel := context.WithDeadline(context.Background(), r.deadlineWithin(time.Duration(en.c.Timeout)*time.Second))
 	en.lastServed = r.ID
 	en.live[a.ID] = slot{run: r.ID, node: node, kind: kind, write: len(t.Write) > 0, cancel: cancel, quota: config.workerQuota}
@@ -140,7 +146,7 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 				}
 			}
 			var e error
-			x.Result, e = en.executors.execute(ctx, config, &snap, t, &x)
+			x.Result, e = en.executors.execute(ctx, config, &snap, t, &x, input.evidence)
 			if e == nil && x.Kind == "review" && (snap.Goal != nil || x.Result.Passed) {
 				e = verifyDelivery(ctx, &snap)
 			}

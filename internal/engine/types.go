@@ -323,6 +323,7 @@ type Result struct {
 	Session     string       `json:"session,omitempty"`
 }
 type Attempt struct {
+	ContextHash  string            `json:"context_sha256,omitempty"`
 	Tests        *TestProgress     `json:"tests,omitempty"`
 	ReusedFrom   string            `json:"reused_from,omitempty"`
 	FailureClass string            `json:"failure_class,omitempty"`
@@ -341,6 +342,7 @@ type Attempt struct {
 	Result       Result            `json:"result"`
 }
 type Run struct {
+	RevisionPending bool              `json:"revision_pending,omitempty"`
 	WorkerModel     string            `json:"worker_model,omitempty"`
 	Goal            *GoalState        `json:"goal,omitempty"`
 	ModelPolicy     string            `json:"model_policy,omitempty"`

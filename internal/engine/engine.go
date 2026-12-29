@@ -163,6 +163,10 @@ func (en *Engine) step(r *Run) error {
 		if r.working() {
 			return nil
 		}
+		if r.hasUnknown() {
+			return en.state(r, "blocked", "revision pending receipt reconciliation")
+		}
+		r.RevisionPending = false
 		r.Revision++
 		r.Tasks = nil
 		r.Phase = "plan"
@@ -183,6 +187,19 @@ func (en *Engine) step(r *Run) error {
 		}
 		if a.Status == "unknown" || a.Revision == r.Revision && a.Status == "failed" {
 			return en.state(r, "blocked", a.Task+": "+a.Error)
+		}
+	}
+	if r.Phase == "execute" || r.Phase == "integration" {
+		if err := r.verifyReusedInputs(artifacts(r)); err != nil {
+			return en.state(r, "blocked", err.Error())
+		}
+		for _, task := range r.Tasks {
+			a := r.latest(task.ID)
+			if a != nil && a.Kind == "worker" && a.Status == "done" {
+				if err := r.verifyWorkerInput(a, nil); err != nil {
+					return en.state(r, "blocked", task.ID+": "+err.Error())
+				}
+			}
 		}
 	}
 	if r.Phase == "execute" {

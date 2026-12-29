@@ -46,7 +46,7 @@ func TestLayerFSProjectionCost(t *testing.T) {
 			a := &Attempt{ID: uid(), Node: "local"}
 			must(t, os.MkdirAll(attemptDir(r, a), 0700))
 			start := time.Now()
-			res, err := localWorker(ctx, c, r, task("edit", "one", "a"), a)
+			res, err := localWorker(ctx, c, r, task("edit", "one", "a"), a, nil)
 			elapsed := time.Since(start)
 			must(t, err)
 			if hash == "" {
@@ -127,7 +127,7 @@ func TestLayerFSProjectionParity(t *testing.T) {
 	run := func(job Task) (*Attempt, error) {
 		a := &Attempt{ID: uid(), Node: "local", Task: job.ID}
 		must(t, os.MkdirAll(attemptDir(r, a), 0700))
-		res, err := localWorker(ctx, c, r, job, a)
+		res, err := localWorker(ctx, c, r, job, a, nil)
 		a.Result = res
 		if err == nil {
 			a.Status = "done"

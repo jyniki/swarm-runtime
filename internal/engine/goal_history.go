@@ -61,29 +61,60 @@ func (r *Run) gapKey(a *Attempt) string {
 
 // Reuse only a plan's independent verified writers after a rejected review.
 // A changed goal or an unchanged plan must not silently reuse the failed work.
-func (r *Run) reuseIndependent() {
+func (r *Run) reusableSources() map[string]*Attempt {
 	g := r.Goal
-	if len(g.History) == 0 || g.Autonomy == "L1" || g.Autonomy == "L2" {
-		return
+	if g == nil || len(g.History) == 0 || g.Autonomy == "L1" || g.Autonomy == "L2" {
+		return nil
 	}
 	h := g.History[len(g.History)-1]
 	if h.Run != r.ID || h.Revision+1 != r.Revision || h.GoalRevision != g.Revision || h.Cause != "review_rejected" {
-		return
+		return nil
 	}
 	old := r.archivedPlan(h)
 	if old == nil {
-		return
+		return nil
 	}
 	integration := old.latest("@integration")
 	if integration == nil || integration.Result.Hash != h.DeliveryHash || old.checkIntegration(integration) != nil {
-		return
+		return nil
 	}
 	writers := reusableWriters(old.Tasks, r.Tasks, func(t Task) bool {
 		a := old.latest(t.ID)
 		return a != nil && one(a.Kind, "worker", "reuse") && a.Node == "local" && a.Epoch == old.Epoch && a.Status == "done" && a.Result.Passed && len(a.Result.Hash) == 64 && len(a.Result.Files) > 0 && a.Result.Patch != ""
 	})
+	sources := make(map[string]*Attempt, len(writers))
 	for _, t := range writers {
-		a := old.latest(t.ID)
+		sources[t.ID] = old.latest(t.ID)
+	}
+	return sources
+}
+
+func (r *Run) verifyReusedInputs(inputs []*Attempt) error {
+	var sources map[string]*Attempt
+	for _, a := range inputs {
+		if a.Kind != "reuse" {
+			continue
+		}
+		if sources == nil {
+			sources = r.reusableSources()
+		}
+		source := sources[a.Task]
+		if source == nil || source.ID != a.ReusedFrom || len(source.ContextHash) != 64 || source.ContextHash != a.ContextHash ||
+			a.Node != source.Node || a.Epoch != r.Epoch || a.Status != "done" || !a.Result.Passed ||
+			a.Result.Hash != source.Result.Hash || a.Result.Text != source.Result.Text || a.Result.Patch != source.Result.Patch || !slices.Equal(a.Result.Files, source.Result.Files) {
+			return errors.New("reused worker context changed")
+		}
+	}
+	return nil
+}
+
+func (r *Run) reuseIndependent() {
+	sources := r.reusableSources()
+	for _, t := range r.Tasks {
+		a := sources[t.ID]
+		if a == nil {
+			continue
+		}
 		// A reuse record references the immutable candidate, not its model calls.
 		// applyInputs verifies the original hash before every replay. All checks
 		// and controller review run again on the new combined tree.
@@ -93,7 +124,7 @@ func (r *Run) reuseIndependent() {
 		res.SharedTrace = nil
 		res.Session = ""
 		stamp := now()
-		r.Attempts = append(r.Attempts, &Attempt{ID: uid(), Kind: "reuse", ReusedFrom: a.ID, Node: a.Node, Task: t.ID, Epoch: r.Epoch, Revision: r.Revision, Status: "done", Started: stamp, Ended: stamp, Result: res})
+		r.Attempts = append(r.Attempts, &Attempt{ID: uid(), Kind: "reuse", ReusedFrom: a.ID, ContextHash: a.ContextHash, Node: a.Node, Task: t.ID, Epoch: r.Epoch, Revision: r.Revision, Status: "done", Started: stamp, Ended: stamp, Result: res})
 	}
 }
 
@@ -189,9 +220,9 @@ func (r *Run) artifactDigest() string {
 		return ""
 	}
 	type version struct {
-		ID, Source, Node, Task, Kind, Hash, Report string
-		Epoch, Revision, Writes                    int
-		Files                                      []string
+		ID, Source, Node, Task, Kind, Hash, Report, Context string
+		Epoch, Revision, Writes                             int
+		Files                                               []string
 	}
 	var inputs []version
 	byID := make(map[string]*Attempt, len(r.Attempts))
@@ -212,7 +243,7 @@ func (r *Run) artifactDigest() string {
 				return ""
 			}
 			v := a.Result
-			inputs = append(inputs, version{a.ID, a.ReusedFrom, a.Node, a.Task, a.Kind, v.Hash, digest([]byte(v.Text)), a.Epoch, a.Revision, v.JcodeWriteCalls, v.Files})
+			inputs = append(inputs, version{a.ID, a.ReusedFrom, a.Node, a.Task, a.Kind, v.Hash, digest([]byte(v.Text)), a.ContextHash, a.Epoch, a.Revision, v.JcodeWriteCalls, v.Files})
 			if a.Kind == "worker" && a.ReusedFrom == "" {
 				break
 			}

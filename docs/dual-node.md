@@ -52,6 +52,12 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 单独测试 Go 节点时，变量名放在 `nodes` 之后、`check` 之前，例如 `swarmctl nodes --worker-key-env DEEPSEEK_API_KEY check peer demo --models`。仅直连时才需要在自定义远端入口为 `node-probe` 和 `node-worker` 提供相应选项。`node-exec` 和 `node-receipt` 不需要模型凭据。
 
+### 任务依赖与回执恢复
+
+本地和远端使用[同一份任务输入](goal-contract.md#worker-上下文与恢复)。远端 `Previous` 只带直接依赖的带来源文本，不传递整条历史。依赖尚未发布的写入时，自动调度只允许本地重放已核验补丁，强制远端则拒绝派工。`recover` 查询前先核对保存的任务、指令、依赖与当前尝试的输入摘要；不一致时不发送远端查询，不启动新任务。
+
+`python3 -B integrations/candidate_channel.py bin/swarmctl` 使用独立仓库和 Go 节点，以本地进程替换 SSH，覆盖跨节点只读依赖、丢失回执、派发文件变化和按原尝试恢复。真实 SSH 另行验证。
+
 ### 远端模型逐次许可
 
 Go 节点的模型预检必须确认 `worker_channel: worker/2` 和 `model_access`。模型任务使用双向 `node-worker`，固定动作使用 `node-exec`，核销仍用 `node-receipt`。自定义 SSH 包装程序必须直接转发标准输入输出，不能先读到 EOF 或暂存整个输出。
