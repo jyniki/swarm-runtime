@@ -57,5 +57,6 @@ func MatchesOfficialSource(name, endpoint, model string) bool {
 		return false
 	}
 	service := strings.ToLower(strings.TrimSuffix(name, "_API_KEY"))
-	return strings.TrimSuffix(endpoint, "/") == "https://api."+service+".com/v1" && strings.HasPrefix(model, service+"/")
+	base := strings.TrimSuffix(endpoint, "/")
+	return strings.HasPrefix(model, service+"/") && (base == "https://api."+service+".com/v1" || service == "deepseek" && base == deepSeekMessages)
 }

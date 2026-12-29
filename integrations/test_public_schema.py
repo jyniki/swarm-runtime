@@ -62,20 +62,27 @@ def check(exe):
                 reject('invalid coordinator identity', dict(record, coordinator=dict(record['coordinator'], **fields)))
             reject('invalid instance', dict(record, instance='a'*24+'\n'))
         offline = client['routing_policy']
-        assert offline['classifier'] == 'swarm/task-v2' and offline['policy_version'] == 'native/5'
-        assert all(offline[role][field] == 'unknown' for role in ('controller', 'worker') for field in ('provider', 'model'))
-        configured = dict(offline, controller=dict(offline['controller'], provider='acme', model='acme/org/reason:3'),
-                          worker=dict(offline['worker'], provider='acme', model='acme/worker_2'))
+        assert offline['classifier'] == 'swarm/task-v2' and offline['policy_version'] == 'native/6'
+        assert all(offline[role][field] == 'unknown' for role in ('controller', 'worker') for field in ('provider', 'model', 'protocol'))
+        configured = dict(offline, controller=dict(offline['controller'], provider='acme', model='acme/org/reason:3', protocol='responses'),
+                          worker=dict(offline['worker'], provider='acme', model='acme/worker_2', protocol='chat/completions'))
         validator.validate(dict(client, routing_policy=configured))
+        for role in ('controller', 'worker'):
+            reject('empty binding with protocol', dict(client, routing_policy=dict(offline, **{role: dict(offline[role], protocol='responses')})))
+            reject('configured binding without protocol', dict(client, routing_policy=dict(configured, **{role: dict(configured[role], protocol='unknown')})))
+        reject('controller protocol', dict(client, routing_policy=dict(configured, controller=dict(configured['controller'], protocol='chat/completions'))))
+        for protocol in ('responses', 'messages'):
+            binding = dict(configured['worker'], provider='deepseek', model='deepseek/work', protocol=protocol)
+            validator.validate(dict(client, routing_policy=dict(configured, worker=binding)))
         validator.validate(dict(client, routing_policy=dict(configured, worker=dict(configured['worker'], provider='a', model='a/' + 'b'*126))))
         reject('missing policy version', dict(client, routing_policy={k:v for k,v in configured.items() if k != 'policy_version'}))
-        for key, bad in [('policy_version', 'native/4'), ('effort', 'high'), ('controller', offline['controller']),
+        for key, bad in [('policy_version', 'native/5'), ('effort', 'high'), ('controller', offline['controller']),
                          ('classifier', 'vendor/rank'), ('classifier', 'unknown'), ('worker', 'acme/worker')]:
             reject(key, dict(client, routing_policy=dict(configured, **{key:bad})))
         for bad in ['a/' + 'b'*127, 'unknown/a', 'group/x', 'UnKnOwN/x', 'GrOUP/x', 'provider/unknown', 'vendor/.agent', 'vendor//model', 'vendor/model\n', '供应商/model']:
             bad_binding = dict(configured['worker'], model=bad, provider=bad.partition('/')[0])
             reject('invalid worker model', dict(client, routing_policy=dict(configured, worker=bad_binding)))
-        for change in [dict(agent='codex'), dict(protocol='responses'), dict(provider='unknown'), dict(extra=True)]:
+        for change in [dict(agent='codex'), dict(protocol='messages'), dict(protocol='invalid'), dict(provider='unknown'), dict(extra=True)]:
             bad_binding = dict(configured['worker'], **change)
             reject('invalid worker binding', dict(client, routing_policy=dict(configured, worker=bad_binding)))
         reject('admin/client fields mixed', dict(client, workers=1))
@@ -95,6 +102,12 @@ def check(exe):
                     mapped_effort='high', reported_effort='unknown', reasoning_tokens=None, evidence_source='mapped',
                     effective_effort='unknown', http_status=200, reported_tokens=None, reported_usd=None)
         validator.validate(dict(evidence, calls=[call]))
+        for protocol in ('responses', 'messages'):
+            validator.validate(dict(evidence, calls=[dict(call, protocol=protocol)]))
+        for protocol in ('unknown', 'other'):
+            reject('invalid wire protocol', dict(evidence, calls=[dict(call, protocol=protocol)]))
+        reject('wrong messages provider', dict(evidence, calls=[dict(call, protocol='messages', provider='vendor',
+               requested_model='vendor/test', sent_model='vendor/test', mapped_effort='medium', sent_effort='medium')]))
         for field in ('agent', 'provider', 'protocol', 'requested_model', 'mapped_effort', 'reported_effort', 'reasoning_tokens', 'evidence_source'):
             reject('missing ' + field, dict(evidence, calls=[{k:v for k,v in call.items() if k != field}]))
         for change in (dict(reasoning_tokens=0, evidence_source='usage'),
@@ -157,7 +170,7 @@ def check(exe):
         custom = dict(route, controller=dict(route['controller'], provider='vendor', expected_model='vendor/team/model:2'))
         validator.validate(dict(report, routing=custom))
         reject('ready without model', dict(report, routing=dict(route, worker=dict(route['worker'], expected_model='unknown'))))
-        for key, value in [('classifier_configured', True), ('provider_version', 'native/4'),
+        for key, value in [('classifier_configured', True), ('provider_version', 'native/5'),
                            ('effort', 'high'), ('classifier', 'other')]:
             reject(key, dict(report, routing=dict(route, **{key: value})))
         for role in ('controller', 'worker'):

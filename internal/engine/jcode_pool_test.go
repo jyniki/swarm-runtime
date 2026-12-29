@@ -38,7 +38,7 @@ func TestSharedArchiveCorrelation(t *testing.T) {
 }
 
 func TestSharedGate(t *testing.T) {
-	p := &jPool{key: "local"}
+	p := &jPool{protocol: "chat/completions", key: "local"}
 	var calls int
 	marker := routePrefix + "abc]"
 	p.routes.Store(marker, &Relay{token: "test", srv: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

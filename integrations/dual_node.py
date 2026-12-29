@@ -613,7 +613,7 @@ print(json.dumps({k: subprocess.check_output([k, '--version'], env=env, text=Tru
 """))
                 if args.models:
                     policy = cli("route-check")["routing"]
-                    assert health['worker_channel'] == 'worker/2' and health['model_access'] == args.model_access
+                    assert health['worker_channel'] == 'worker/3' and health['model_access'] == args.model_access
                     evidence.update(model_access=args.model_access, routing=policy)
                     assert health["model_policy"] == policy["policy_fingerprint"]
                     evidence["policy"] = health["model_policy"]

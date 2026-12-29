@@ -23,6 +23,42 @@ SECOND = 10**9
 
 
 class OfflineTests(unittest.TestCase):
+    def test_provider_protocols_and_official_key_scope(self):
+        config = dict(controller='https://gateway.example/v1', controller_model='labs/planner',
+                      worker='https://api.deepseek.com/anthropic', worker_model='deepseek/work',
+                      controller_protocol='responses', worker_protocol='messages')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            path = home / 'providers.json'
+
+            def read(values, **sources):
+                path.write_text(json.dumps(values))
+                return fixture.demo_providers(home, provider_file=path, check_keys=False, key_sources=sources)[0]
+
+            self.assertEqual(read(config, worker='DEEPSEEK_API_KEY'), config)
+            for source in ('OPENAI_API_KEY', 'DEEPSEEK_API_KEY'):
+                with self.assertRaises(ValueError):
+                    read(config, controller=source)
+            for endpoint in ('http://127.0.0.1:8080/anthropic', 'http://[::1]:8080/anthropic/'):
+                local = dict(config, worker=endpoint)
+                self.assertEqual(read(local), local)
+                with self.assertRaises(ValueError):
+                    read(local, worker='DEEPSEEK_API_KEY')
+            for endpoint in ('https://api.deepseek.com/v1', 'https://api.deepseek.com.invalid/anthropic',
+                             'https://api.deepseek.com/anthropic/extra', 'http://127.0.0.1:8080/v1',
+                             'http://127.0.0.1:8080/anthropic?query', 'http://localhost.invalid/anthropic'):
+                with self.assertRaises(ValueError):
+                    read(dict(config, worker=endpoint))
+            for change in (dict(worker_model='other/work'), dict(worker_protocol='unknown'),
+                           dict(controller_protocol='chat/completions'), dict(controller_protocol='messages')):
+                with self.assertRaises(ValueError):
+                    read(dict(config, **change))
+            for protocol in ('responses', 'chat/completions'):
+                configured = dict(config, worker='https://worker.example/v1', worker_protocol=protocol)
+                self.assertEqual(read(configured), configured)
+                with self.assertRaises(ValueError):
+                    read({k: v for k, v in configured.items() if not k.endswith('_protocol')})
+
     def test_official_source_is_selected_only_on_the_peer(self):
         flags = ['--controller-key-env', 'DEEPSEEK_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
         args = ['--host', 'demo', '--release', 'abc1234', '--node-version', 'v26.15.0', '--peer-sha256', 'a'*64]
@@ -44,7 +80,8 @@ class OfflineTests(unittest.TestCase):
             config = root/'.config/swarm/providers.json'
             config.parent.mkdir(parents=True)
             config.write_text(json.dumps(dict(controller='https://api.deepseek.com/v1', worker='https://api.deepseek.com/v1',
-                                             controller_model='deepseek/code', worker_model='deepseek/work')))
+                                             controller_model='deepseek/code', worker_model='deepseek/work',
+                                             controller_protocol='responses', worker_protocol='chat/completions')))
             with patch.dict(os.environ, DEEPSEEK_API_KEY='PEER_SENTINEL', SWARM_CONTROLLER_KEY='other'):
                 self.assertEqual(unit['demo_providers'](root, key_sources=params[-3])[1], {'DEEPSEEK_API_KEY':'PEER_SENTINEL'})
                 config.write_text(config.read_text().replace('api.deepseek.com','demo.invalid'))
@@ -108,7 +145,8 @@ class OfflineTests(unittest.TestCase):
             providers = dict.fromkeys(('worker', 'controller'), 'https://example.invalid/v1')
             keys = {f'SWARM_{role.upper()}_KEY': 'PRIVATE_SENTINEL' for role in providers}
             incomplete = providers.copy()
-            providers.update(worker_model='acme/org/worker', controller_model='labs/planner')
+            providers.update(worker_model='acme/org/worker', controller_model='labs/planner',
+                             controller_protocol='responses', worker_protocol='chat/completions')
             path.write_text(json.dumps(providers))
             path.chmod(0o600)
             with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
@@ -209,7 +247,7 @@ class OfflineTests(unittest.TestCase):
                 live.verify_restart(ready, after)
 
     def test_incomplete_stream_is_not_offline_delivery(self):
-        policy = dict(policy_fingerprint="p", provider_version="native/5", classifier="swarm/task-v2",
+        policy = dict(policy_fingerprint="p", provider_version="native/6", classifier="swarm/task-v2",
                       controller=dict(agent="codex", provider="o", protocol="responses", expected_model="o/nested/c"),
                       worker=dict(agent="jcode", provider="deepseek", protocol="chat/completions", expected_model="deepseek/w"))
         kinds = ["plan", "worker", "worker", "integration", "review"]
@@ -225,7 +263,15 @@ class OfflineTests(unittest.TestCase):
         report = dict(runtime=dict(policy=policy), run="r", attempts=[dict(kind=k, node="local") for k in kinds],
                       evidence=dict(schema="swarm/6", run_id="r", calls=calls))
         self.assertTrue(live.routes_verified(report))
-        for update in (dict(classifier="remote/ranker"), dict(provider_version="native/4"), dict(classifier_configured=True)):
+        for protocol in ('responses', 'messages', 'unknown', 'other'):
+            changed = deepcopy(report)
+            changed['runtime']['policy']['worker']['protocol'] = protocol
+            self.assertFalse(live.routes_verified(changed))
+            for call in changed['evidence']['calls']:
+                if call['kind'] == 'worker':
+                    call['protocol'] = protocol
+            self.assertEqual(live.routes_verified(changed), protocol in ('responses', 'messages'))
+        for update in (dict(classifier="remote/ranker"), dict(provider_version="native/5"), dict(classifier_configured=True)):
             self.assertFalse(live.routes_verified(dict(report, runtime=dict(policy=dict(policy, **update)))))
         for change in (dict(effective_effort="auto"), dict(effort_reason="arbitrary"), dict(classifier_status=429), dict(turn=2), dict(request_index=3),
                        dict(turn=True), dict(request_index=True), dict(attempt_index=True),

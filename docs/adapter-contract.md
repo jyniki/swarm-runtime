@@ -4,7 +4,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 
 ## 当前绑定
 
-`swarm-adapter/2` 将 Agent、Provider、Model 和 Task 分开。Agent 负责执行；Provider 是模型名的第一段，Model 是完整限定名；Task 的范围、依赖与验收要求决定本轮推理目标。模型按实例指定，不随任务切换。
+`swarm-adapter/3` 将 Agent、Provider、Model 和 Task 分开。Agent 负责执行；Provider 是模型名的第一段，Model 是完整限定名；Task 的范围、依赖与验收要求决定本轮推理目标。模型按实例指定，不随任务切换。
 
 `config.json` 节选。保留 `swarmctl init` 生成的其余字段，替换两个服务地址和模型名。`provider_profile` 标识 Runtime 内置的适配器，不是供应商名称。
 
@@ -18,6 +18,8 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "controller_model": "openai/controller",
+    "controller_protocol": "responses",
+    "worker_protocol": "chat/completions",
     "worker_model": "deepseek/worker"
   }
 }
@@ -33,7 +35,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 {
   "adapters": {"commander": "codex", "worker": "jcode", "provider": "native"},
   "routing_policy": {
-    "policy_version": "native/5",
+    "policy_version": "native/6",
     "controller": {"agent": "codex", "provider": "openai", "model": "openai/controller", "protocol": "responses"},
     "worker": {"agent": "jcode", "provider": "deepseek", "model": "deepseek/worker", "protocol": "chat/completions"},
     "classifier": "swarm/task-v2",
@@ -67,7 +69,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
        → 实例指定的模型服务
 ```
 
-以上述配置为例，Codex 通过 Responses 请求 `openai/controller`，Jcode 通过 Chat Completions 请求 `deepseek/worker`。请求正文分别发送 `controller` 和 `worker`。二者都由 `swarm/task-v2` 按任务判档。
+总控必须声明 `controller_protocol=responses`，Jcode 的 `worker_protocol` 按[模型接入](model-chain.md)单独绑定，远端按 `worker/3` 校验。以上述配置为例，Codex 通过 Responses 请求 `openai/controller`，Jcode 通过 Chat Completions 请求 `deepseek/worker`。请求正文分别发送 `controller` 和 `worker`。二者都由 `swarm/task-v2` 按任务判档。
 
 内建策略只判断当前轮推理强度。请求档位、本地判档建议、原生路由发送、服务报告的生效档位和模型分开保存；未知值保持 `unknown`，不从角色、默认值或出口倒推。模型不可用时 Run 阻塞，不跨模型静默回退。
 

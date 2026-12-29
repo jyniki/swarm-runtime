@@ -28,7 +28,7 @@ func requestDecision(ctx context.Context, c Config, r *Run, a *Attempt, commande
 	routes := proxy.snapshot()
 
 	if e == nil {
-		e = verifyRoutes(routes, c.Providers.ControllerModel)
+		e = verifyRoutes(routes, c.Providers.ControllerModel, c.Providers.ControllerProtocol)
 	}
 	if e != nil {
 		return nil, routes, e

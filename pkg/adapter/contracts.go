@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const ContractVersion = "swarm-adapter/2"
+const ContractVersion = "swarm-adapter/3"
 
 const (
 	Codex  = "codex"
@@ -36,7 +36,7 @@ func ValidateBindings(commander, worker, provider string) error {
 }
 
 const (
-	PolicyVersion = "native/5"
+	PolicyVersion = "native/6"
 	TaskPolicy    = "swarm/task-v2"
 )
 
@@ -69,37 +69,52 @@ type RoutingPolicy struct {
 }
 
 type Agent struct {
-	Name, Stage, Protocol string
+	Name, Stage string
 }
 
 func Executor(name string) (Agent, error) {
 	switch name {
 	case Codex:
-		return Agent{Codex, "controller", "responses"}, nil
+		return Agent{Codex, "controller"}, nil
 	case Jcode:
-		return Agent{Jcode, "worker", "chat/completions"}, nil
+		return Agent{Jcode, "worker"}, nil
 	}
 	return Agent{}, ErrUnsupportedBindings
+}
+
+func ValidBinding(agent, model, protocol string) bool {
+	if !ValidModel(model) {
+		return false
+	}
+	switch agent {
+	case Codex:
+		return protocol == "responses"
+	case Jcode:
+		return protocol == "responses" || protocol == "chat/completions" || protocol == "messages" && ModelProvider(model) == "deepseek"
+	}
+	return false
 }
 
 func (e Endpoints) Policy() RoutingPolicy {
 	return RoutingPolicy{
 		Version: PolicyVersion, Classifier: TaskPolicy, Effort: "auto",
-		Controller: modelBinding(Codex, e.ControllerModel),
-		Worker:     modelBinding(Jcode, e.WorkerModel),
+		Controller: modelBinding(Codex, e.ControllerModel, e.ControllerProtocol),
+		Worker:     modelBinding(Jcode, e.WorkerModel, e.WorkerProtocol),
 	}
 }
 
-func modelBinding(agent, model string) RoutingBinding {
-	executor, _ := Executor(agent)
+func modelBinding(agent, model, protocol string) RoutingBinding {
+	if protocol == "" {
+		protocol = "unknown"
+	}
 	if model == "" {
 		model = "unknown"
 	}
-	return RoutingBinding{Agent: agent, Provider: ModelProvider(model), Model: model, Protocol: executor.Protocol}
+	return RoutingBinding{Agent: agent, Provider: ModelProvider(model), Model: model, Protocol: protocol}
 }
 
 func (e Endpoints) ModelsConfigured() bool {
-	return ValidModel(e.ControllerModel) && ValidModel(e.WorkerModel)
+	return ValidBinding(Codex, e.ControllerModel, e.ControllerProtocol) && ValidBinding(Jcode, e.WorkerModel, e.WorkerProtocol)
 }
 
 func (p *RoutingPolicy) UnmarshalJSON(data []byte) error {
@@ -118,7 +133,7 @@ func (p RoutingPolicy) Validate() error {
 	if p == (Endpoints{}).Policy() {
 		return nil
 	}
-	e := Endpoints{ControllerModel: p.Controller.Model, WorkerModel: p.Worker.Model}
+	e := Endpoints{ControllerModel: p.Controller.Model, WorkerModel: p.Worker.Model, ControllerProtocol: p.Controller.Protocol, WorkerProtocol: p.Worker.Protocol}
 	if !e.ModelsConfigured() || p != e.Policy() {
 		return errors.New("invalid native routing policy")
 	}
@@ -140,10 +155,12 @@ type Worker interface {
 	Execute(context.Context, WorkerRequest) (WorkerResponse, error)
 }
 type Endpoints struct {
-	ControllerModel string `json:"controller_model"`
-	WorkerModel     string `json:"worker_model"`
-	Controller      string `json:"controller"`
-	Worker          string `json:"worker"`
+	ControllerProtocol string `json:"controller_protocol"`
+	WorkerProtocol     string `json:"worker_protocol"`
+	ControllerModel    string `json:"controller_model"`
+	WorkerModel        string `json:"worker_model"`
+	Controller         string `json:"controller"`
+	Worker             string `json:"worker"`
 }
 type Decision struct{ Target, Mapped, Sent, Model, Reason string }
 type ProviderRequest struct {

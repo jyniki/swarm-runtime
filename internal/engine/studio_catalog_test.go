@@ -33,7 +33,7 @@ func TestStudioCatalogScope(t *testing.T) {
 	}))
 	defer server.Close()
 	base := server.URL + "/v1"
-	endpoints := adapter.Endpoints{Controller: base, Worker: base + "/", ControllerModel: "vendor/plan", WorkerModel: "vendor/nested/work"}
+	endpoints := adapter.Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", Controller: base, Worker: base + "/", ControllerModel: "vendor/plan", WorkerModel: "vendor/nested/work"}
 	for _, name := range []string{"SWARM_CONTROLLER_KEY", "SWARM_WORKER_KEY"} {
 		t.Setenv(name, "test-common")
 	}

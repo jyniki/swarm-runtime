@@ -27,10 +27,12 @@ MODELS = {
 
 def endpoints(url, models=MODELS):
     if url == '':
-        return dict.fromkeys((*ROLES, *(role + '_model' for role in ROLES)), '')
+        return dict.fromkeys((role + suffix for role in ROLES for suffix in ('', '_model', '_protocol')), '')
     return dict.fromkeys(ROLES, url) | {
         'controller_model': models['controller'],
         'worker_model': models['worker'],
+        'controller_protocol': 'responses',
+        'worker_protocol': 'chat/completions',
     }
 
 
@@ -218,7 +220,7 @@ def replay(exe, *, models=MODELS):
                    checks={'verify': ['git', 'diff', '--exit-code', 'HEAD']})
         config.write_text(json.dumps(cfg))
         policy = json.loads(cmd(exe, 'route-check'))['routing']
-        if server.records or policy['provider_version'] != 'native/5' or policy['classifier'] != 'swarm/task-v2':
+        if server.records or policy['provider_version'] != 'native/6' or policy['classifier'] != 'swarm/task-v2':
             raise RuntimeError('unexpected route probe')
         with service([exe, 'serve'], env, root, env['SWARM_ADDR']):
             for role, case in REPLAY_CASES:
@@ -262,7 +264,7 @@ def replay(exe, *, models=MODELS):
                       and code == expected_status == call['http_status'] == route['status']
                       and call['kind'] == route['kind'] == role and call['requested_model'] == route['model'] == model
                       and call['agent'] == route['agent'] == ('codex' if role == 'controller' else 'jcode')
-                      and call['protocol'] == route['protocol'] == ('responses' if role == 'controller' else 'chat/completions')
+                      and call['protocol'] == route['protocol'] == policy[role]['protocol'] == cfg['providers'][role + '_protocol']
                       and call['provider'] == route['provider'] == model.partition('/')[0]
                       and call['sent_model'] == route['sent_model'] == model
                       and call['policy_fingerprint'] == route['policy_fingerprint'] == policy['policy_fingerprint']

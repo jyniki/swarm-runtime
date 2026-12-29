@@ -189,7 +189,7 @@ func (p *Relay) workerOutcome(err error) ([]Route, error) {
 
 // Each attempt owns exactly one Agent turn. Tool rounds on the same relay
 // retain the turn id; a new prompt gets a new relay and a fresh classification.
-func relayBody(raw []byte, expectedModel string) ([]byte, string, error) {
+func relayBody(raw []byte, expectedModel, protocol string) ([]byte, string, error) {
 	var body map[string]json.RawMessage
 	if json.Unmarshal(raw, &body) != nil || body == nil {
 		return nil, "", errors.New("invalid payload")
@@ -204,7 +204,14 @@ func relayBody(raw []byte, expectedModel string) ([]byte, string, error) {
 		}
 
 	}
-	if v, ok := body["reasoning"]; ok {
+	fieldName := "reasoning"
+	if protocol == "messages" {
+		fieldName = "output_config"
+		if body["reasoning"] != nil || body["reasoning_effort"] != nil {
+			return nil, "", errors.New("unexpected effort field")
+		}
+	}
+	if v, ok := body[fieldName]; ok {
 		var reasoning map[string]json.RawMessage
 		if json.Unmarshal(v, &reasoning) != nil {
 			return nil, "", errors.New("invalid reasoning")
@@ -271,7 +278,7 @@ func relayHandler(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, er
 		p.workerCtx, p.stopWorker = context.WithCancel(ctx)
 	}
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if q.Header.Get("Authorization") != "Bearer "+p.token {
+		if !relayAuthorized(q, binding.Protocol, p.token) {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
@@ -288,7 +295,14 @@ func relayHandler(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, er
 			http.Error(w, "invalid payload", 400)
 			return
 		}
-		body, requested, e := relayBody(body, model)
+		if kind == "worker" && binding.Protocol != "chat/completions" {
+			body, e = normalizeJcode(body, model, binding.Protocol)
+			if e != nil {
+				http.Error(w, "invalid worker model", 400)
+				return
+			}
+		}
+		body, requested, e := relayBody(body, model, binding.Protocol)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
 			return

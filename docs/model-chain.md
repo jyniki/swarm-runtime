@@ -4,34 +4,46 @@ Runtime 独立处理本地判档、生成和证据。工作台只提交授权的
 
 ## 配置服务地址和模型
 
-在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址和模型；不要替换整份配置。保留 `provider_profile: native` 和由初始化生成的 Agent 适配器绑定。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`，不得包含凭据、查询或片段。
+在项目外的新实例中执行 `swarmctl init --project /absolute/path/to/demo --name sample`。将下面的对象放入生成的 `config.json` 的 `providers` 字段，替换示例地址和模型；不要替换整份配置。保留 `provider_profile: native` 和由初始化生成的 Agent 适配器绑定。URL 使用 HTTPS，或回环 HTTP，路径为 `/v1`（DeepSeek Messages 使用 `/anthropic`），不得包含凭据、查询或片段。
 
 ```json
 {
   "controller": "https://controller.example/v1",
   "worker": "https://worker.example/v1",
   "controller_model": "your-provider/your-controller-model",
+  "controller_protocol": "responses",
+  "worker_protocol": "chat/completions",
   "worker_model": "your-provider/your-worker-model"
 }
 ```
 
-Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的四字段对象单独保存到项目外的 `providers.json`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
+Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的六字段对象单独保存到项目外的 `providers.json`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
 
 ```sh
 swarmctl studio setup --project /absolute/path/to/demo --name sample \
   --providers /absolute/path/to/providers.json --control --check go-test
 ```
 
-核对 `control=true`、`check=go-test`、基线与模型，再用原参数追加 `--confirm <fingerprint>` 启动，以预览返回的指纹替换占位符。只读访问须同时去掉 `--control` 和 `--check go-test`。也可将 `--providers` 替换为 `--controller-url`、`--worker-url`、`--controller-model` 和 `--worker-model` 四个参数。两种输入不能混用。端点或模型变化需要重新预览；已有实例不自动迁移。
+核对 `control=true`、`check=go-test`、基线与模型，再用原参数追加 `--confirm <fingerprint>` 启动，以预览返回的指纹替换占位符。只读访问须同时去掉 `--control` 和 `--check go-test`。也可将 `--providers` 替换为 `--controller-url`、`--worker-url`、`--controller-model`、`--worker-model`、`--controller-protocol` 和 `--worker-protocol` 六个参数。两种输入不能混用。端点、协议或模型变化需要重新预览；已有实例不自动迁移。
+
+总控 `controller_protocol` 固定为 `responses`。`worker_protocol` 可独立指定：
+
+| 协议 | Base URL 示例 | 请求路径 |
+|---|---|---|
+| `responses` | `https://example.com/v1` | `/v1/responses` |
+| `chat/completions` | `https://api.deepseek.com/v1` | `/v1/chat/completions` |
+| `messages` | `https://api.deepseek.com/anthropic` | `/anthropic/v1/messages` |
+
+Messages 仅支持 `deepseek/` 模型，允许回环测试服务。手填模型 ID，目录返回 `unsupported`，不请求 `/models`。Jcode 的原生客户端会限制本地模型名；Runtime 在隔离回环连接上为 Messages 使用 `claude-sonnet-4-5`，为非 GPT 的 Responses 使用 `gpt-5.5` 作为传输别名。别名只选择客户端编解码方式，不能改写供应商绑定。实际请求只发送选定的模型 ID，回执按真实模型和协议核对。供应商密钥只交给 Runtime，Jcode 仅持有临时回环凭据。更改协议要重建配置，不自动切换服务或协议。
 
 模型名格式为 `provider/id`，最多 128 个 ASCII 字符。允许多段 ID，每段以字母或数字开头，后续可含字母、数字和 `._:-`。`group` 和 `unknown` 前缀（不区分大小写）与完整 ID `unknown` 保留。请求去掉第一段，例如 `gateway/team/code:2` 发出 `team/code:2`。正式任务和单次生成检查都只接受回执中的完整模型名 `gateway/team/code:2` 或实际发送的模型 ID `team/code:2`，不接受 `other/team/code:2` 或 `code:2`。下表为示例，所选模型必须支持相应的接口和下方档位。配置检查不验证上游能力。
 
-新实例的四项初始值均为空，健康检查中两端的 `provider` 和 `model` 均为 `unknown`。发起模型任务的总控须完成配置；默认[集中接入](dual-node.md#模型接入方式)的远端 Worker 保留四项空值。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
+新实例的六项初始值均为空，健康检查中两端的 `provider`、`model` 和 `protocol` 均为 `unknown`。发起模型任务的总控须完成配置；默认[集中接入](dual-node.md#模型接入方式)的远端 Worker 保留六项空值。含外部分类服务的配置不接受，不自动迁移。确认配置后，Run 固定策略指纹和 Worker 模型，远程回执逐条核验，结果不明时先取原回执。
 
 | 用途 | 环境变量 | 追加路径 | 请求模型 |
 | --- | --- | --- | --- |
 | Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | 实例显式选择的总控模型 |
-| Jcode 并行任务 | `SWARM_WORKER_KEY` | `/chat/completions` | 实例显式选择的执行模型 |
+| Jcode 并行任务 | `SWARM_WORKER_KEY` | `/responses`、`/chat/completions` 或 `/v1/messages` | 实例显式选择的执行模型 |
 
 若同一网关支持表内全部模型和接口，两个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。默认情况下，命令行只读表中的两个变量，不会自动借用其他用途的密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点[独立配置变量来源](dual-node.md#每台机器独立选择官方变量)。Python 节点仅支持登记的只读动作。
 
@@ -45,7 +57,7 @@ swarmctl doctor --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_
 swarmctl serve --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY
 ```
 
-参数只接受变量名。`OPENAI_API_KEY` 要求 `https://api.openai.com/v1` 和 `openai/` 模型，`DEEPSEEK_API_KEY` 要求 `https://api.deepseek.com/v1` 和 `deepseek/` 模型。地址允许一个尾斜线。可只选择其中一端，另一端使用表中的通道变量。显式选择后两端都须通过预检，缺失、格式无效、地址或模型不符均拒绝启动，不尝试其他来源。自定义服务只用通道变量。
+参数只接受变量名。`OPENAI_API_KEY` 要求 `https://api.openai.com/v1` 和 `openai/` 模型，`DEEPSEEK_API_KEY` 要求 `https://api.deepseek.com/v1`（Messages 为 `/anthropic`）和 `deepseek/` 模型。地址允许一个尾斜线。可只选择其中一端，另一端使用表中的通道变量。显式选择后两端都须通过预检，缺失、格式无效、地址或模型不符均拒绝启动，不尝试其他来源。自定义服务只用通道变量。
 
 选择只在本次进程有效。重启时重复提供相同选项；如有 `OWNER GENERATION`，放在选项之后。不会写入配置文件，也不改变路由指纹。`studio setup`、`studio restore`、单次生成、目录查询和远端节点的密钥仍由各自启动环境提供。
 
@@ -54,13 +66,13 @@ swarmctl serve --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_A
 创建实例前可单独验证生成，无需 Git 项目或另一端的配置。先核对目标地址与模型，将服务商 API Key 放入所选通道的进程环境变量 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`。下列两条命令任选一条，替换示例地址和模型后再执行：
 
 ```sh
-swarmctl studio test-model controller https://example.com/v1 api/planner CLIENT_UUID --confirm
-swarmctl studio test-model worker https://example.com/v1 api/editor CLIENT_UUID --confirm
+swarmctl studio test-model controller https://example.com/v1 api/planner responses CLIENT_UUID --confirm
+swarmctl studio test-model worker https://example.com/v1 api/editor chat/completions CLIENT_UUID --confirm
 ```
 
 每次确认前用 `python3 -c 'import uuid; print(uuid.uuid4())'` 生成一个新的小写 UUIDv4，记下编号并替换 `CLIENT_UUID`。Studio 自动生成。Runtime 将编号写入 `X-Client-Request-Id` 请求头和本机回执 `client_request_id`。服务商不一定记录这个头；它不是服务商返回的请求编号、幂等键或处理凭证。超时后可结合 UTC 时间和模型查询服务日志，不要凭编号重发。
 
-`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，并行执行使用 Chat Completions。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
+`--confirm` 表示授权向该地址发送一次 `Reply with exactly OK.`，最多 64 个输出 token，可能消耗额度。总控使用 Responses，执行端使用选定的协议。仅取第一个斜线后的模型 ID，不读取项目或登录会话，不创建实例，不自动重试。命令成功退出表示已返回检查回执，只有 `status: generated` 表示指定模型返回预期短回复。正式启动和派工仍要求两端配置。
 
 单次生成检查的等待上限为 12 秒，适用于创建前和运行中的实例；目录查询仍为 7 秒。上层取消或更短的截止时间优先。`timeout` 或 `unknown` 不能证明服务商没有处理请求，请先核对服务端记录。单次测试不能替代完整交付验收。
 
@@ -80,7 +92,7 @@ Jcode 的 DeepSeek 条目为 `available` 或 `configured` 且总状态 `any_avai
 
 结果与终端中自定义环境变量下的状态可能不同。不转交 Swarm 密钥，不导入 CLI 账户，也不创建实例或发起推理。使用 `doctor` 检查实例配置，模型能否执行仍须以真实任务为准。
 
-在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/5`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
+在与服务相同的 `SWARM_HOME` 和环境中运行 `swarmctl route-check`，再运行 `swarmctl doctor` 检查工具。`route_checks` 顺序是 `controller`、`worker`，逐项返回 `ok`、`missing_endpoint`、`invalid_endpoint`、`missing_key`（未提供）或 `invalid_key`（本地格式不接受或官方来源与目标不符，详见 `route_error`）。`provider_version` 为 `native/6`。配置通过会生成策略指纹；已有 Run 不接受策略漂移。
 
 `route-check` 和 `doctor`都不调用模型。`route_available=true` 不能证明密钥有效、账户有额度或供应商提供对应模型。准备好[项目检查](../README.md#交付验证和证据)再启动 `swarmctl serve`。
 
@@ -101,13 +113,13 @@ swarmctl studio test-controller INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 swarmctl studio test-worker INSTANCE BINDING BOOT_ID CLIENT_UUID --confirm
 ```
 
-总控走 Responses，并行执行走 Chat Completions。复用原生模型与判档策略，只发固定文本 `Reply with exactly OK.`，非流式，最多 64 个输出 token。无项目、对话或工具内容，不写 Run，不自动重试，不跟随重定向。目录结果不影响能否单独测试。
+按各自绑定的协议生成。复用原生模型与判档策略，只发固定文本 `Reply with exactly OK.`，非流式，最多 64 个输出 token。无项目、对话或工具内容，不写 Run，不自动重试，不跟随重定向。目录结果不影响能否单独测试。
 
 `generated` 仅表示返回的模型 ID 与请求一致，且接口按预期完成并返回 `OK`。`model_mismatch` 表示返回的 ID 不一致（包括可能的版本别名），`rejected` 表示请求参数被拒绝，目录检查和单次生成的 HTTP 429 使用任务执行时相同的错误分类：`quota_exhausted` 表示额度耗尽，`rate_limited` 表示请求限流，`limit_unspecified` 表示未说明原因或证据冲突。仅根据结构化错误码判断，不从正文猜测原因，不回传原文，不自动重试。`unknown`、超时或未取得回执时，请求可能已被处理；先核对服务端记录。生成测试不证明工具调用、实际推理档位、剩余额度或完整交付。
 
 ## 每轮推理强度
 
-运行时使用 [swarm/task-v2](internal-routing.md) 按任务范围、依赖、验收要求、修订和文本规模判档。任务内容不发送给额外分类服务，同轮工具续调沿用该决定。内置 ModelKit 按实例配置的模型前缀映射档位。总控通过 Responses 的 `reasoning.effort` 发送，Worker 通过 Chat Completions 的 `reasoning_effort` 发送。两者对同一模型和同一任务目标的映射一致。
+运行时使用 [swarm/task-v2](internal-routing.md) 按任务范围、依赖、验收要求、修订和文本规模判档。任务内容不发送给额外分类服务，同轮工具续调沿用该决定。内置 ModelKit 按实例配置的模型前缀映射档位。Responses 使用 `reasoning.effort`，Chat Completions 使用 `reasoning_effort`，DeepSeek Messages 使用 `thinking.type=enabled` 和 `output_config.effort`。两者对同一模型和同一任务目标的映射一致。
 
 | `target_effort` | `deepseek/` | `openai/` 和其他兼容服务 |
 | --- | --- | --- |
@@ -195,7 +207,7 @@ python3 -B integrations/live.py --preflight --providers /absolute/path/to/provid
   --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY
 ```
 
-`key_sources` 列出两端变量名。允许 `OPENAI_API_KEY` 对应 `https://api.openai.com/v1` 与 `openai/`，`DEEPSEEK_API_KEY` 对应 `https://api.deepseek.com/v1` 与 `deepseek/`。地址允许一个尾斜线。使用官方变量时，执行命令须重复选择并提供 `--expect-policy`。预检和启动前都会核对地址与模型，缺失、无效或不匹配时停止。未选择的通道只读该通道的 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`，不会自动读取其他变量。隔离验收的选项不会改动独立服务的启动配置，服务进程使用[原生 CLI 选项](#原生-cli-选择官方变量)。
+`key_sources` 列出两端变量名。允许 `OPENAI_API_KEY` 对应 `https://api.openai.com/v1` 与 `openai/`，`DEEPSEEK_API_KEY` 对应 `https://api.deepseek.com/v1`（Messages 为 `/anthropic`）与 `deepseek/`。地址允许一个尾斜线。使用官方变量时，执行命令须重复选择并提供 `--expect-policy`。预检和启动前都会核对地址与模型，缺失、无效或不匹配时停止。未选择的通道只读该通道的 `SWARM_CONTROLLER_KEY` 或 `SWARM_WORKER_KEY`，不会自动读取其他变量。隔离验收的选项不会改动独立服务的启动配置，服务进程使用[原生 CLI 选项](#原生-cli-选择官方变量)。
 
 Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio-导出的配置)，可直接指定同一份 Studio 导出文件，无需先运行其他工作台。
 
@@ -206,7 +218,7 @@ Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio
 | `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
 | `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
-| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/5`、`swarm/task-v2`，重新构建后复查。 |
+| `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/6`、`swarm/task-v2`，重新构建后复查。 |
 | `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。 |
 | `invalid_keys` 非空 | 已提供但格式不符合上述要求。检查指定通道的服务商 API Key，不使用登录令牌或占位值。 |
 | `policy_matches: false` | 路由指纹不符或无法检查。重新核对地址和模型再预检。不会启动任务。 |

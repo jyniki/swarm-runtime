@@ -89,14 +89,14 @@ func executeWorkerTurn(ctx context.Context, c Config, r *Run, t Task, a *Attempt
 	if len(t.Write) == 0 {
 		tools = "read,glob,grep"
 	}
-	session := workerSession{model: c.Providers.WorkerModel, runID: r.ID, poolTools: c.JcodeTools, relay: proxy, trace: trace, diagnostic: diag}
+	session := workerSession{protocol: c.Providers.WorkerProtocol, model: c.Providers.WorkerModel, runID: r.ID, poolTools: c.JcodeTools, relay: proxy, trace: trace, diagnostic: diag}
 	response, e := registry.worker(session).Execute(proxy.workerCtx, adapter.WorkerRequest{Directory: wd, Home: h, Tools: tools, Goal: t.Goal, Acceptance: t.Acceptance, Instructions: slices.Clone(r.Instructions), Evidence: slices.Clone(evidence), Write: slices.Clone(t.Write)})
 	rows, e := proxy.workerOutcome(e)
 
 	if e != nil {
 		return "", "", rows, e
 	}
-	if e = verifyRoutes(rows, c.Providers.WorkerModel); e != nil {
+	if e = verifyRoutes(rows, c.Providers.WorkerModel, c.Providers.WorkerProtocol); e != nil {
 		diag.Stage = "route"
 		return "", "", rows, e
 	}
@@ -117,19 +117,19 @@ func (w jcodeWorkerAdapter) Execute(ctx context.Context, req adapter.WorkerReque
 		return result, errors.New("worker prompt too long")
 	}
 	if w.trace != nil {
-		config := Config{Providers: adapter.Endpoints{WorkerModel: w.model}, JcodeTools: w.poolTools}
+		config := Config{Providers: adapter.Endpoints{WorkerModel: w.model, WorkerProtocol: w.protocol}, JcodeTools: w.poolTools}
 		text, session, err := jcodeShared(ctx, config, w.runID, wd, tools, prompt, proxy, w.trace)
 		return adapter.WorkerResponse{Text: text, Session: session}, err
 	}
 	if mode := os.Getenv("SWARM_JCODE_MODE"); mode != "" && mode != "independent" {
 		return result, errors.New("unknown SWARM_JCODE_MODE")
 	}
-	toml := fmt.Sprintf("[providers.swarm_native]\ntype = \"openai-compatible\"\nbase_url = %q\napi_key_env = \"SWARM_PROXY\"\ndefault_model = %q\nsupports_reasoning_effort = true\n", proxy.addr, w.model)
-	if e := atomicFile(filepath.Join(h, "config.toml"), []byte(toml)); e != nil {
+	provider, env, e := jcodeTransport(h, proxy.addr, proxy.token, w.model, w.protocol)
+	if e != nil {
 		return result, e
 	}
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "XDG_CONFIG_HOME=" + h + "/config", "JCODE_HOME=" + h, "JCODE_NO_TELEMETRY=1", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + proxy.token, "LANG=en_US.UTF-8"}
-	b, e := execute(ctx, wd, env, nil, "jcode", "--no-update", "--provider-profile", "swarm_native", "--model", w.model, "--tools", tools, "run", "--ndjson", prompt)
+	args := append([]string{"jcode", "--no-update"}, provider...)
+	b, e := execute(ctx, wd, env, nil, append(args, "--tools", tools, "run", "--ndjson", prompt)...)
 	result.Text, result.Session = w.diagnostic.Observe(b, e)
 	if e != nil {
 		return result, e

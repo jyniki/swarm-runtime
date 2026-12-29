@@ -18,7 +18,8 @@
 
 - **Studio 契约**：健康响应声明 `node_probe` 和 `repair_evidence_v3`。混合与远端项目明确节点的模型接入方式，可按需检查连接、Git 通道和 Jcode。修复日志必须包含结构化缺陷和决策依据，旧记录不可用于恢复。
 
-- **ModelKit · 破坏性变更**：工作台协议 `swarm/6`、适配契约 `swarm-adapter/2`、SQLite `user_version=6`、策略 `native/5`、判档器 `swarm/task-v2`。最高任务目标为 `max`。总控和 Worker 按同一模型前缀规则映射，移除按角色转换档位的路径。模型调用新增必填 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`；用量不再与生效档位混淆。旧版客户端和节点不得接管实例。
+- **Jcode 协议选择**：新增必填 `controller_protocol` 和 `worker_protocol`。总控使用 Responses；并行任务独立选择 Responses、Chat Completions 或 DeepSeek Messages。旧配置、状态和远端通道不兼容。
+- **ModelKit · 破坏性变更**：工作台协议 `swarm/6`、适配契约 `swarm-adapter/3`、SQLite `user_version=6`、策略 `native/6`、判档器 `swarm/task-v2`。最高任务目标为 `max`。总控和 Worker 按同一模型前缀规则映射，移除按角色转换档位的路径。模型调用新增必填 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`；用量不再与生效档位混淆。旧版客户端和节点不得接管实例。
 
 - **自主返工不因无进展封顶**：移除重复缺口和连续无进展触发的默认自动停止。目标未达标时持续修复与重规划；用户显式上限、授权边界、额度耗尽、未知结果核销和取消仍按各自契约处理。
 
@@ -28,7 +29,7 @@
 
 - **按检查进展返工**：移除默认 2 小时、48 次执行、2 次返工的总量限制。明确的正整数上限继续生效。修复记录 `passed_checks` 用于审计实际检查进展。
 
-- **远端执行契约变化**：远端模型任务要求双方支持 `worker/2` 和双向 `node-worker` 通道。`nodes.<节点名>.model_access` 默认 `coordinator`，由总控调用供应商并核对回执摘要；`direct` 需显式配置。Studio 混合与远端授权绑定接入方式，不降级到旧节点。模型请求默认无累计上限，显式正整数上限继续生效。
+- **远端执行契约变化**：远端模型任务要求双方支持 `worker/3` 和双向 `node-worker` 通道。`nodes.<节点名>.model_access` 默认 `coordinator`，由总控调用供应商并核对回执摘要；`direct` 需显式配置。Studio 混合与远端授权绑定接入方式，不降级到旧节点。模型请求默认无累计上限，显式正整数上限继续生效。
 
 - **并行额度耗尽**：协调器获知明确的额度耗尽错误后，同一 Run 的本机与远端 Worker 不再获准新的模型请求。被拒绝的续调不消耗返工次数，后到的普通失败不会覆盖额度原因。已获准的请求仍可能完成。401、403 按网关拒绝处理。
 
@@ -42,15 +43,15 @@
 
 - **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
 - **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
-- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/6:native/5:4.0.0-alpha.7:artifacts/2` 安装头。只支持全新安装和同版恢复，不转换旧状态。
+- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/6:native/6:4.0.0-alpha.7:artifacts/2` 安装头。只支持全新安装和同版恢复，不转换旧状态。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
 - **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
 - **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。
-- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/5` 和 Controller、Worker 两个显式服务地址及对应模型名（可共用同一网关）。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
+- **原生模型路由**：Runtime 只接受 `provider_profile=native`、`provider_version=native/6` 和 Controller、Worker 两个显式服务地址及对应模型名（可共用同一网关）。旧 Provider、旧网关字段和旧配置直接拒绝，不做迁移或回退。
 - **Agent 绑定**：Codex 负责规划与评审，Jcode 负责并行执行；分类器只决定当前任务的推理强度。请求模型、本地判档建议、实际模型、有效档位和费用分别记录，未知值不推断。
 - **Fail-closed 路由**：判档无效或端点检查失败时，不发送生成请求，也不跨模型重试。
 - **原生诊断**：`swarmctl route-check` 只检查端点和密钥配置，不发送模型请求；`swarmctl doctor` 额外检查本机工具、项目基线和公开路由证据。
-- **Provider 配置**：Studio 和 CLI 只接受项目外的四字段 JSON 文件或两个显式端点与对应模型名。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段；密钥只从 Runtime 进程环境读取。
+- **Provider 配置**：Studio 和 CLI 只接受项目外的六字段 JSON 文件或两个显式端点与对应模型名。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段；密钥只从 Runtime 进程环境读取。
 - **公共协议**：公开输出固定为 `swarm/6`，诊断中的 `route_checks` 顺序为 `controller`、`worker`。协议或 Provider 版本不匹配时只返回诊断，不读写业务项目、不派工。
 - **平台包安装**：macOS arm64 和 Linux amd64 归档附带安装器、校验清单和双语安装指南。安装、卸载及同版恢复都拒绝覆盖其他版本或软链目标。
 - **工作台边界**：Orca、T3、Multica 和 Swarm Studio 是平级入口，共享 Runtime 的状态、证据和交付判定，不各自维护调度器或路由配置。

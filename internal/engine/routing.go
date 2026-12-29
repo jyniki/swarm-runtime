@@ -53,7 +53,7 @@ func completeEndpoints(raw []byte) bool {
 	for dec.More() {
 		tok, err := dec.Token()
 		key, ok := tok.(string)
-		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model") || seen[key] {
+		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model", "controller_protocol", "worker_protocol") || seen[key] {
 			return false
 		}
 		value, err := dec.Token()
@@ -62,7 +62,7 @@ func completeEndpoints(raw []byte) bool {
 		}
 		seen[key] = true
 	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 4 {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 6 {
 		return false
 	}
 	_, err := dec.Token()
@@ -109,13 +109,13 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	}
 	var checks []routeProbe
 	var failures []string
-	for _, item := range []struct{ stage, endpoint string }{{"controller", m.endpoints.Controller}, {"worker", m.endpoints.Worker}} {
+	for _, item := range []struct{ stage, endpoint, protocol string }{{"controller", m.endpoints.Controller, m.endpoints.ControllerProtocol}, {"worker", m.endpoints.Worker, m.endpoints.WorkerProtocol}} {
 		start := time.Now()
 		code := "ok"
 		switch {
 		case item.endpoint == "":
 			code = "missing_endpoint"
-		case routing.ValidateEndpoint(item.endpoint) != nil:
+		case !routing.ValidEndpoint(item.endpoint, item.protocol):
 			code = "invalid_endpoint"
 		default:
 			if _, problem := m.key(item.stage); problem != "" {

@@ -35,7 +35,7 @@ Swarm Runtime 把一个明确目标推进到可复核的代码交付。用户提
 |目标驱动执行|Project → Goal → Run → Revision → Task → Attempt|每个目标有明确范围、基线、权限和终点|
 |Codex 总控|调查、规划、集成、评审和重规划|一个 Run 只有一个有效总控|
 |Jcode 并行|按文件和任务范围并行开发、测试和修复|独立 Worktree 隔离，结果带回执|
-|内置 ModelKit|按任务判档，按模型前缀映射，适配 Responses 和 Chat Completions|分别记录发送值、正文声明、推理用量和生效回执|
+|内置 ModelKit|按任务判档，按模型前缀映射，适配 Responses、Chat Completions 和 DeepSeek Messages|分别记录发送值、正文声明、推理用量和生效回执|
 |自主修复|集成失败、检查失败或评审拒绝时持续修复与重规划|默认不设返工次数上限，不因重复缺口或暂时没有进展自动停止|
 |证据交付|检查结果、交付哈希、回执、事件和审查意见绑定到目标修订|可以复核“改了什么、为什么完成、依据是什么”|
 |恢复与幂等|断线、重启、响应丢失和重复键按原操作核销|不因重连自动重复派工或重复收费|
@@ -124,7 +124,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 |Model|每个通道固定使用的生成模型|`providers.controller_model` 和 `providers.worker_model`|
 |Task|当前轮的推理目标|按范围、依赖和验收要求判档|
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/5` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses，执行使用 Chat Completions。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/6` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
 
 `route-check` 与 `doctor` 分别用 `missing_key` 和 `invalid_key` 表示未提供和格式不接受。请使用独立的服务商 API Key，勿填占位值或登录令牌。[输入规则和诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
@@ -134,6 +134,8 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "controller_model": "your-provider/your-controller-model",
+    "controller_protocol": "responses",
+    "worker_protocol": "chat/completions",
     "worker_model": "your-provider/your-worker-model"
   }
 }
@@ -188,7 +190,7 @@ swarmctl route-check
 
 创建实例前可用 [`swarmctl studio test-model`](docs/model-chain.md) 单独验证一个服务。需明确确认一次短生成，可能消耗额度，无需配置另一端。
 
-`swarmctl route-check` 只检查端点、模型名和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的模拟场景。
+`swarmctl route-check` 只检查端点、模型名、协议和密钥配置，不发模型请求。`swarmctl doctor` 还会检查所需工具。运行 `make build` 后，用 `python3 -B integrations/test_native_routes.py bin/swarmctl` 在临时 Git 项目中验证两条路径的模拟场景。
 
 `integrations/live.py --execute` 产生的 `models: configured` 只表示使用已配置的服务。即使任务通过，也要另核服务端记录才能确认真实模型来源。
 

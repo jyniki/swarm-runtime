@@ -19,6 +19,19 @@ func (p Profile) Encode(protocol, target string, payload map[string]json.RawMess
 	wire := Generation{Mapped: mapped}
 	payload["model"], _ = json.Marshal(p.ID)
 	switch protocol {
+	case "messages":
+		if p.Provider != "deepseek" {
+			return Generation{}, errors.New("unsupported messages provider")
+		}
+		wire.Path = "/v1/messages"
+		for _, field := range []string{"reasoning", "reasoning_effort", "stream_options", "service_tier", "context_management", "prompt_cache_key"} {
+			delete(payload, field)
+		}
+		payload["thinking"] = json.RawMessage(`{"type":"enabled"}`)
+		payload["output_config"], err = json.Marshal(map[string]string{"effort": mapped})
+		if err != nil {
+			return Generation{}, err
+		}
 	case "responses":
 		wire.Path = "/responses"
 		delete(payload, "reasoning_effort")

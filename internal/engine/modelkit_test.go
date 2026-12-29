@@ -85,7 +85,7 @@ func TestModelKitEvidenceAcrossFrames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const model = "deepseek/deepseek-v4-pro"
-			row := Route{Kind: tc.kind, Failure: "response_truncated"}
+			row := Route{Protocol: map[string]string{"worker": "chat/completions", "controller": "responses"}[tc.kind], Kind: tc.kind, Failure: "response_truncated"}
 			res := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}
 			if strings.HasPrefix(tc.body, "data:") {
 				res.Header.Set("Content-Type", "text/event-stream")
@@ -108,14 +108,14 @@ func TestRouteRequiresExplicitNullableUsage(t *testing.T) {
 	var decoded Route
 	data := jsonBytes(row)
 	must(t, decode(data, &decoded))
-	must(t, verifyRoutes([]Route{decoded}, testWorkerModel))
+	must(t, verifyRoutes([]Route{decoded}, testWorkerModel, "chat/completions"))
 	var fields object
 	must(t, json.Unmarshal(data, &fields))
 	for _, key := range []string{"agent", "provider", "protocol", "reasoning_tokens", "mapped_effort", "reported_effort", "evidence_source", "effective_effort"} {
 		old := fields[key]
 		delete(fields, key)
 		var candidate Route
-		if decode(jsonBytes(fields), &candidate) == nil && verifyRoutes([]Route{candidate}, testWorkerModel) == nil {
+		if decode(jsonBytes(fields), &candidate) == nil && verifyRoutes([]Route{candidate}, testWorkerModel, "chat/completions") == nil {
 			t.Errorf("accepted missing %s", key)
 		}
 		fields[key] = old

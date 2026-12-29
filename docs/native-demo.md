@@ -2,7 +2,7 @@
 
 > 当前构建只支持 `swarm/6`。本文中的旧版日期、历史样本和合成宿主说明仅用于追溯，不能代替当前 Runtime 4 / Studio 0.10 的独立验收。当前状态以 [`docs/release-6.md`](release-6.md) 为准。
 
-Orca 固定动作 Demo 只接受同一发行包的 `4.0.0-alpha.7`。安装器在私有临时目录核对 `version`、`swarm/6`、`native/5`、任务判档器 `swarm/task-v2` 和 `Codex` / `Jcode`。这个 Demo 不需要模型凭据，`route-check` 应仅报告两个通道都缺少端点。预检不通过时不创建目标目录。
+Orca 固定动作 Demo 只接受同一发行包的 `4.0.0-alpha.7`。安装器在私有临时目录核对 `version`、`swarm/6`、`native/6`、任务判档器 `swarm/task-v2` 和 `Codex` / `Jcode`。这个 Demo 不需要模型凭据，`route-check` 应仅报告两个通道都缺少端点。预检不通过时不创建目标目录。
 
 **产品流程与联调不同**：任选一端独立使用，结果回原入口。本文的三端轮换是可选互操作实验，不能代替单端完整开发验收。见 [路线图](../ROADMAP.md) 与 [Studio 设计](studio.md)。
 

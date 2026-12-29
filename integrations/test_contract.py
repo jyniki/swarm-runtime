@@ -92,6 +92,8 @@ def check_install(exe):
             "pre_artifact",
             "pre_context",
             "previous",
+            "prior_policy",
+            "legacy_providers",
             "missing",
             "schema",
             "single",
@@ -114,9 +116,14 @@ def check_install(exe):
                 (d / "sentinel").write_text("existing data")
             else:
                 assert run("init").returncode == 0
-                if case in ("version", "swarm5", "single", "unexpected"):
+                if case in ("version", "swarm5", "single", "unexpected", "legacy_providers"):
                     p = d / "config.json"
                     c = json.loads(p.read_text())
+                    if case == "legacy_providers":
+                        assert c['providers'] == dict.fromkeys(('controller', 'worker', 'controller_model', 'worker_model',
+                                                               'controller_protocol', 'worker_protocol'), '')
+                        for role in ('controller', 'worker'):
+                            c['providers'].pop(role + '_protocol')
                     if case == "swarm5":
                         c["format"] = "swarm/5"
                     if case == "version":
@@ -140,13 +147,15 @@ def check_install(exe):
                         if case == "evidence":
                             db.execute("UPDATE installation SET evidence='swarm/5'")
                         if case == "unversioned":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/5'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6'")
                         if case == "pre_context":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7:artifacts/1'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7:artifacts/1'")
                         if case == "pre_artifact":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7'")
                         if case == "previous":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.6'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.6'")
+                        if case == "prior_policy":
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7:artifacts/2'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()
@@ -198,14 +207,24 @@ def check_diagnostics(exe, *, validate=None):
             return report
 
         report = check()
-        assert report["routing"]["provider_version"] == "native/5" and report["routing"]["classifier"] == "swarm/task-v2"
+        assert report["routing"]["provider_version"] == "native/6" and report["routing"]["classifier"] == "swarm/task-v2"
         assert "classifier_configured" not in report["routing"]
         assert [p["stage"] for p in report["route_checks"]] == ["controller", "worker"]
         endpoints = cfg["providers"]
+        for role in ('controller', 'worker'):
+            cfg['providers'] = {k: v for k, v in endpoints.items() if k != role + '_protocol'}
+            check('route-check', 'contract_mismatch')
         cfg["providers"] = dict(endpoints, classifier=upstream.url, classifier_model="demo/rank")
         check("route-check", "contract_mismatch")
         cfg["providers"] = endpoints
         baseline = report["routing"]["policy_fingerprint"]
+        cfg['providers'] = dict(endpoints, worker_protocol='responses')
+        responses = check('route-check')['routing']
+        assert responses['worker']['protocol'] == 'responses' and responses['policy_fingerprint'] != baseline
+        cfg['providers'] = dict(endpoints, worker_protocol='messages', worker=upstream.url.removesuffix('/v1') + '/anthropic')
+        messages = check('route-check')['routing']
+        assert messages['worker']['protocol'] == 'messages' and messages['policy_fingerprint'] != baseline
+        cfg['providers'] = endpoints
         assert check("route-check")["routing"]["policy_fingerprint"] == baseline
         for role, key in route_fixture.KEYS.items():
             for value, reason in [("", "missing_key"), ("eyJPRIVATE_SENTINEL.payload.signature", "invalid_key")]:
@@ -368,9 +387,9 @@ def check_client(exe, control):
         assert coordinator == json.loads(run(exe, "health").stdout)["coordinator"]
         assert health["adapters"] == dict(commander="codex", worker="jcode", provider="native")
         assert health["routing_policy"] == dict(
-            controller=dict(agent="codex", provider="unknown", model="unknown", protocol="responses"),
-            worker=dict(agent="jcode", provider="unknown", model="unknown", protocol="chat/completions"),
-            policy_version="native/5", classifier="swarm/task-v2", effort="auto")
+            controller=dict(agent="codex", provider="unknown", model="unknown", protocol="unknown"),
+            worker=dict(agent="jcode", provider="unknown", model="unknown", protocol="unknown"),
+            policy_version="native/6", classifier="swarm/task-v2", effort="auto")
         caps = health["capabilities"]
         assert {"turns", "node_probe", "repair_evidence_v3"}.issubset(caps) and settings["protocol"] == "swarm/6"
         assert ("submit" in caps) == control

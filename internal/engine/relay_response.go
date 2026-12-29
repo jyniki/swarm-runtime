@@ -9,14 +9,13 @@ import (
 	"strings"
 
 	"github.com/jyniki/swarm-runtime/internal/modelkit"
-	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 type gatewayError struct {
 	Code, Type string
 }
 
-func rejectedFailure(status int, body io.Reader, agent, expected string) string {
+func rejectedFailure(status int, body io.Reader, protocol, expected string) string {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return "gateway rejected"
 	}
@@ -32,7 +31,7 @@ func rejectedFailure(status int, body io.Reader, agent, expected string) string 
 		if failure := rejected.Error.failure(); failure != "response_failed" {
 			return failure
 		}
-		if status == http.StatusBadRequest && agent == adapter.Codex && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
+		if status == http.StatusBadRequest && protocol == "responses" && rejected.Error.Type == "invalid_request_error" && rejected.Error.Code == "" {
 			var message string
 			model := modelID(expected)
 			if json.Unmarshal(rejected.Error.Message, &message) == nil && message == "OpenAI: "+model+" requires Responses for tool calls; this account only supports Chat Completions" {
@@ -78,7 +77,11 @@ type gatewayResponse struct {
 	ID, Model, Status string
 	Error             *gatewayError
 	modelkit.Metadata
-	Output  []struct{ Content []struct{ Type, Text string } }
+	Output []struct {
+		Type, Name string
+		CallID     string `json:"call_id"`
+		Content    []struct{ Type, Text string }
+	}
 	Choices []struct {
 		Delta, Message gatewayMessage
 		Finish         string `json:"finish_reason"`
@@ -94,11 +97,28 @@ type gatewayEvent struct {
 type responseObserver struct {
 	*Route
 	observation modelkit.Observation
+	messages    modelkit.MessageObserver
 	text, tool  bool
 }
 
 func (r *responseObserver) observeResponse(data []byte, model, name string, stream bool) {
 	if r.Failure != "response_truncated" && r.Failure != "" {
+		return
+	}
+	if r.Protocol == "messages" {
+		m := &r.messages
+		r.Failure = m.Observe(data, name, stream)
+		if r.Failure == "response_failed" {
+			r.Failure = gatewayError{Code: m.ErrorCode, Type: m.ErrorType}.failure()
+		}
+		if m.Model != "" && !sameModel(model, m.Model) {
+			r.Failure = "unexpected upstream model"
+			return
+		}
+		if m.ID != "" {
+			r.Response, r.Served, r.Tokens = m.ID, m.Model, m.Tokens
+		}
+		r.observation = m.Observation
 		return
 	}
 	if bytes.Equal(data, []byte("[DONE]")) {
@@ -134,7 +154,7 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 		}
 		r.Served = body.Model
 	}
-	r.observation.Observe(body.Metadata, r.Kind == "worker")
+	r.observation.Observe(body.Metadata, r.Protocol == "chat/completions")
 	if body.Usage.Tokens > 0 {
 		r.Tokens = body.Usage.Tokens
 	}
@@ -147,7 +167,7 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 		r.Failure = gatewayError{Code: event.Code}.failure()
 	case event.Type == "response.incomplete" || body.Status == "incomplete":
 		r.Failure = "response_incomplete"
-	case r.Kind == "controller":
+	case r.Protocol == "responses":
 		if stream && event.Type != "response.completed" {
 			return
 		}
@@ -157,6 +177,10 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 		}
 		r.Failure = "response_empty"
 		for _, item := range body.Output {
+			if r.Kind == "worker" && item.Type == "function_call" && strings.TrimSpace(item.Name) != "" && strings.TrimSpace(item.CallID) != "" {
+				r.Failure = ""
+				return
+			}
 			for _, content := range item.Content {
 				if content.Type == "output_text" && strings.TrimSpace(content.Text) != "" {
 					r.Failure = ""
@@ -164,7 +188,7 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 				}
 			}
 		}
-	default:
+	case r.Protocol == "chat/completions":
 		for _, choice := range body.Choices {
 			message := choice.Message
 			if stream {
@@ -191,6 +215,8 @@ func (r *responseObserver) observeResponse(data []byte, model, name string, stre
 				return
 			}
 		}
+	default:
+		r.Failure = "response_invalid"
 	}
 }
 

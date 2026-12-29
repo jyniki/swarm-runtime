@@ -104,7 +104,8 @@ class LivePreflightTests(unittest.TestCase):
         from fixture import demo_providers, git_env
         self.providers.parent.mkdir(parents=True)
         config = dict(controller='https://api.openai.com/v1/', controller_model='openai/code',
-                      worker='https://api.deepseek.com/v1', worker_model='deepseek/work')
+                      worker='https://api.deepseek.com/v1', worker_model='deepseek/work',
+                      controller_protocol='responses', worker_protocol='chat/completions')
         self.providers.write_text(json.dumps(config))
         self.providers.chmod(0o600)
         flags = ['--controller-key-env', 'OPENAI_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
@@ -274,7 +275,7 @@ class GateTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
     def limits(self):
-        return [dict(fault=code, models='synthetic', gateway='native/5', run=code, state='blocked',
+        return [dict(fault=code, models='synthetic', gateway='native/6', run=code, state='blocked',
                      verified=False, delivered=False, attempts=[['plan', 'failed']], injected=[code], requests=1,
                      upstream=['gpt-6.3-astra'], failed=['controller'],
                      calls=[dict(kind='controller', http_status=429, failure=failure)],
@@ -300,7 +301,7 @@ class GateTests(unittest.TestCase):
                 out = Path(folder)/'report'
                 argv = ['gate', '--series', 'hybrid-once', '--candidate', self.candidate_dir(folder), '--output', str(out),
                         '--execute', '--host', 'fixture.invalid', '--node-version', 'v26.15.0']
-                pin = dict(head='a'*40, linux='l', mac='native/5', host='darwin-arm64')
+                pin = dict(head='a'*40, linux='l', mac='native/6', host='darwin-arm64')
                 with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                      patch.object(gate, 'local_tools', return_value={'git':'g'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
@@ -322,7 +323,7 @@ class GateTests(unittest.TestCase):
                     self.assertEqual(summary['limits']['sha256'], gate.digest(report/'limits.jsonl'))
 
     def control(self):
-        return dict(status='PASS', models='synthetic', entry='CLI', gateway='native/5', run='control',
+        return dict(status='PASS', models='synthetic', entry='CLI', gateway='native/6', run='control',
                     runs=1, workers=2, integrations=1, turns=4, generation_requests=6, requests=6, delivery_hash='a'*64,
                     worker_overlap_ns=1000)
 
@@ -437,7 +438,7 @@ class GateTests(unittest.TestCase):
             out = Path(root) / 'report'
             release = self.candidate_dir(root)
             argv = ['gate', '--series', 'gateway', '--candidate', release, '--output', str(out)]
-            pin = dict(head='a'*40, linux='l', mac='native/5', host='linux-amd64')
+            pin = dict(head='a'*40, linux='l', mac='native/6', host='linux-amd64')
             with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                  patch.object(gate, 'local_tools', return_value={'git': 'g'}), \
                  patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
@@ -477,7 +478,7 @@ class GateTests(unittest.TestCase):
             return {'inspect': run, 'evidence': evidence}[op]
         def exercise(exe, *, control):
             self.assertTrue(control)
-            return chain.verify(ctl, None, None, 'run', {'routing': {'provider_version': 'native/5'}}, 'CLI', [])
+            return chain.verify(ctl, None, None, 'run', {'routing': {'provider_version': 'native/6'}}, 'CLI', [])
         with tempfile.TemporaryDirectory() as folder, patch.object(chain, 'exercise', side_effect=exercise), \
              patch.object(gate, 'local_tools', return_value={'git': 'g'}), \
              patch.object(gate, 'gateway_results', side_effect=AssertionError('faults started')), \
@@ -553,15 +554,15 @@ esac
                         self.assertIsNone(candidate)
                         row = dict(cleanup=True, generation_requests=0, sha256='l', tools={'git':'g'},
                                    key_sources={} if mode=='source-drift' else {'worker':'DEEPSEEK_API_KEY'},
-                                   policy={'policy_fingerprint':'p','provider_version':'native/5','classifier':'swarm/task-v2'})
+                                   policy={'policy_fingerprint':'p','provider_version':'native/6','classifier':'swarm/task-v2'})
                     elif path.name == 'fixed.json':
                         self.assertEqual(driver, 'dual')
                         self.assertIsNone(candidate)
                         row = dict(passed=True, policy='p', baseline_sha='b'*40, remote_cleanup=True, model_access='coordinator',
-                                   routing=dict(policy_fingerprint='p',provider_version='native/5',classifier='swarm/task-v2'),
+                                   routing=dict(policy_fingerprint='p',provider_version='native/6',classifier='swarm/task-v2'),
                                    peer_tools={'git':'g','jcode':'j'}, local_tools={'git':'g'},
                                    key_sources={'worker':'DEEPSEEK_API_KEY'},
-                                   local_cleanup=mode != 'dirty-peer', local_sha256='native/5', remote_sha256='l', live=False)
+                                   local_cleanup=mode != 'dirty-peer', local_sha256='native/6', remote_sha256='l', live=False)
                     else:
                         self.assertEqual(candidate['policy'], 'p')
                         self.assertEqual(candidate['key_sources'], {'worker':'DEEPSEEK_API_KEY'})
@@ -573,7 +574,7 @@ esac
                     path.write_text(json.dumps(row))
                     return row, gate.digest(path)
                 with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()), \
-                     patch.object(gate, 'frozen', side_effect=lambda _:dict(head='a'*40, linux='l', mac='native/5', host='darwin-arm64')), \
+                     patch.object(gate, 'frozen', side_effect=lambda _:dict(head='a'*40, linux='l', mac='native/6', host='darwin-arm64')), \
                      patch.object(gate, 'local_tools', return_value={'git':'g'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
                      patch.object(gate, 'gateway_results', return_value=self.fault_rows()), \
@@ -653,7 +654,7 @@ esac
     def test_gateway_precedes_remote_and_live_calls(self):
         def synthetic(exe, *, fault):
             self.assertEqual(exe.name, 'swarmctl-darwin-arm64')
-            return dict(fault=fault, models='synthetic', gateway='native/5', run=fault, passed=True,
+            return dict(fault=fault, models='synthetic', gateway='native/6', run=fault, passed=True,
                         state='blocked', verified=False, delivered=False, attempts=[('plan', 'failed')],
                         upstream=['gpt-6.3-astra'], failed=['controller'],
                         calls=[dict(kind='controller', http_status=0, failure='gateway unavailable')])
@@ -666,7 +667,7 @@ esac
                 if series == 'hybrid-once':
                     (Path(root) / 'Package.swift').touch()
                     argv += ['--studio-dir', root]
-                pin = dict(head='a'*40, linux='l', mac='native/5', host='darwin-arm64')
+                pin = dict(head='a'*40, linux='l', mac='native/6', host='darwin-arm64')
                 with patch.object(sys, 'argv', argv), patch.object(gate, 'frozen', return_value=pin), \
                      patch.object(gate, 'local_tools', return_value={'git': 'g'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()), \
@@ -687,7 +688,7 @@ esac
         from test_model_chain import GATEWAY_FAULTS
         rows = []
         for fault in GATEWAY_FAULTS:
-            row = dict(fault=fault, models='synthetic', gateway='native/5', run=fault,
+            row = dict(fault=fault, models='synthetic', gateway='native/6', run=fault,
                        state='blocked', verified=False, delivered=False, attempts=[('plan', 'failed')],
                        upstream=['gpt-6.3-astra'], failed=['controller'], injected=['plan'],
                        calls=[dict(kind='controller', http_status=503, failure='gateway rejected')])
@@ -739,7 +740,7 @@ esac
             receipt = gate.local_gateway(exe, out, 'studio-managed')
             receipt['files'].pop('limits.jsonl')
             with self.assertRaisesRegex(RuntimeError, 'incomplete'):
-                gate.verify_local_gateway(exe, out, receipt, dict(provider_version='native/5'))
+                gate.verify_local_gateway(exe, out, receipt, dict(provider_version='native/6'))
 
     def test_single_entry_requires_same_binary_and_gateway(self):
         for drift in ('binary', 'version', 'policy', 'control.json', 'replay.json', 'gateway.jsonl', 'limits.jsonl', 'summary.json', 'none'):
@@ -759,7 +760,7 @@ esac
                             stream.write(' ')
                     (folder/'state').mkdir()
                     (folder/'state/config.json').write_text('{"max_tasks":2}')
-                    policy = dict(provider_version='other' if drift == 'version' else 'native/5', classifier='other' if drift == 'policy' else 'swarm/task-v2')
+                    policy = dict(provider_version='other' if drift == 'version' else 'native/6', classifier='other' if drift == 'policy' else 'swarm/task-v2')
                     yield ctl, None, {}, policy
                 with patch.object(gate, 'local_tools', return_value={'git': 'g'}), \
                      patch.object(gate, 'gateway_control', return_value=self.control()) as control, \
@@ -784,19 +785,19 @@ esac
 
     def test_gateway_requires_distinct_matching_evidence(self):
         rows = self.fault_rows()
-        self.assertEqual(gate.gateway_failures(rows, 'native/5', 'control'), [])
-        self.assertEqual(gate.gateway_failures(rows, 'native/5', rows[-1]['run']), ['gateway_down'])
+        self.assertEqual(gate.gateway_failures(rows, 'native/6', 'control'), [])
+        self.assertEqual(gate.gateway_failures(rows, 'native/6', rows[-1]['run']), ['gateway_down'])
         bad = deepcopy(rows)
         review = next(row for row in bad if row['fault'] == 'review_down')
         review['calls'][0], review['calls'][-1] = review['calls'][-1], review['calls'][0]
-        self.assertEqual(gate.gateway_failures(bad, 'native/5', 'control'), ['review_down'])
+        self.assertEqual(gate.gateway_failures(bad, 'native/6', 'control'), ['review_down'])
         for override in [dict(run=rows[1]['run']), dict(gateway='other'), dict(models='live'),
                          dict(calls=[]), dict(verified=None), dict(fault=rows[1]['fault']),
                          dict(calls=rows[0]['calls'] + [dict(kind='worker', http_status=200)])]:
             bad = [dict(rows[0], **override), *rows[1:]]
-            self.assertTrue(gate.gateway_failures(bad, 'native/5', 'control'))
-        self.assertTrue(gate.gateway_failures(rows[:-1], 'native/5', 'control'))
-        self.assertTrue(gate.gateway_failures(rows + rows[:1], 'native/5', 'control'))
+            self.assertTrue(gate.gateway_failures(bad, 'native/6', 'control'))
+        self.assertTrue(gate.gateway_failures(rows[:-1], 'native/6', 'control'))
+        self.assertTrue(gate.gateway_failures(rows + rows[:1], 'native/6', 'control'))
 
     def test_interval_failure_is_named_on_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -829,7 +830,7 @@ esac
         for model, medium, maximum in [('deepseek/deepseek-v4-pro', 'high', 'max'),
                                        ('openai/gpt-6.3-astra', 'medium', 'xhigh'),
                                        ('custom/path/model', 'medium', 'xhigh')]:
-            policy = dict(policy_fingerprint='pin', classifier='swarm/task-v2', provider_version='native/5',
+            policy = dict(policy_fingerprint='pin', classifier='swarm/task-v2', provider_version='native/6',
                           controller=dict(agent='codex', provider=model.partition('/')[0], protocol='responses', expected_model=model),
                           worker=dict(agent='jcode', provider=model.partition('/')[0], protocol='chat/completions', expected_model=model))
             for role in ('worker', 'controller'):
@@ -859,7 +860,7 @@ esac
                     verify_routes(attempts, [call], policy)
 
     def test_model_coverage(self):
-        policy = dict(policy_fingerprint='p', classifier='swarm/task-v2', provider_version='native/5', controller=dict(agent='codex', provider='openai', protocol='responses', expected_model='openai/gpt-6.3-astra'),
+        policy = dict(policy_fingerprint='p', classifier='swarm/task-v2', provider_version='native/6', controller=dict(agent='codex', provider='openai', protocol='responses', expected_model='openai/gpt-6.3-astra'),
                       worker=dict(agent='jcode', provider='deepseek', protocol='chat/completions', expected_model='deepseek/deepseek-flash'))
         attempts = [dict(kind=k, node=n, status='done') for k,n in [
             ('plan','local'), ('worker','peer'), ('worker','local'),
@@ -937,8 +938,8 @@ esac
 
     def test_reject_drift_independent_of_price(self):
         tools = dict(jcode='j', git='g')
-        pin = dict(key_sources={}, policy='p', mac='native/5', linux='l', baseline='b'*40, tools=tools, local_tools=tools, model_access='coordinator')
-        pin['routing'] = dict(policy_fingerprint='p', classifier='swarm/task-v2', provider_version='native/5',
+        pin = dict(key_sources={}, policy='p', mac='native/6', linux='l', baseline='b'*40, tools=tools, local_tools=tools, model_access='coordinator')
+        pin['routing'] = dict(policy_fingerprint='p', classifier='swarm/task-v2', provider_version='native/6',
                               controller=dict(agent='codex', provider='openai', protocol='responses', expected_model='openai/gpt-6.3-astra'),
                               worker=dict(agent='jcode', provider='deepseek', protocol='chat/completions', expected_model='deepseek/deepseek-flash'))
         attempts = [dict(kind=k, node='peer' if i == 3 else 'local', status='done', id=str(i))
@@ -959,7 +960,7 @@ esac
                     ref_removed=True, original_clean=True, checks_replayed=True, delivery_sha256='d'*64,
                     evidence=dict(schema='swarm/6', run_id='x', revision=1, goal_revision=1, goal_id='g', base='b'*40,
                                   state='ready', delivery_hash='d'*64, configured_checks_passed=True, calls=calls))
-        data = dict(passed=True, key_sources={}, local_tools=tools, peer_tools=tools, local_cleanup=True, remote_cleanup=True, local_sha256='native/5',
+        data = dict(passed=True, key_sources={}, local_tools=tools, peer_tools=tools, local_cleanup=True, remote_cleanup=True, local_sha256='native/6',
                     remote_sha256='l', policy='p', baseline_sha='b'*40, entry='cli', receipts=1, model_access='coordinator',
                     remote_fixed_actions=0, delivery=dict(live=live))
         self.assertEqual(evaluate(data, 0, pin), ('x', 4))

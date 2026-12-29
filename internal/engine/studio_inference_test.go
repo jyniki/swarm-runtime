@@ -47,22 +47,23 @@ func TestDraftInference(t *testing.T) {
 			}))
 			defer server.Close()
 			url := server.URL + "/v1/"
-			args := []string{role, url, "api/vendor/code", probeID, "--confirm"}
+			wire := map[string]string{"controller": "responses", "worker": "chat/completions"}[role]
+			args := []string{role, url, "api/vendor/code", wire, probeID, "--confirm"}
 			if _, err := draftInference(t.Context(), args); err == nil {
 				t.Fatal("missing key")
 			}
 			t.Setenv("SWARM_"+strings.ToUpper(role)+"_KEY", "draft-only")
 			for _, invalid := range [][]string{
-				args[:4],
+				args[:5], {role, url, "api/vendor/code", probeID, "--confirm"},
 				{role, url, "api/vendor/code", "--confirm"},
-				{role, url, "api/vendor/code", "invalid", "--confirm"},
-				{role, url, "api/vendor/code", strings.ToUpper(probeID), "--confirm"},
+				{role, url, "api/vendor/code", wire, "invalid", "--confirm"},
+				{role, url, "api/vendor/code", wire, strings.ToUpper(probeID), "--confirm"},
 				append(args, "extra"),
-				{role, url, "api/model", probeID, "--yes"},
-				{role, url, "unknown/bad", probeID, "--confirm"},
-				{role, url, "api/draft-only", probeID, "--confirm"},
-				{role, url + "?a=b", "api/model", probeID, "--confirm"},
-				{"unknown", url, "api/model", probeID, "--confirm"},
+				{role, url, "api/model", wire, probeID, "--yes"},
+				{role, url, "unknown/bad", wire, probeID, "--confirm"},
+				{role, url, "api/draft-only", wire, probeID, "--confirm"},
+				{role, url + "?a=b", "api/model", wire, probeID, "--confirm"},
+				{"unknown", url, "api/model", wire, probeID, "--confirm"},
 			} {
 				if _, err := draftInference(t.Context(), invalid); err == nil || calls.Load() != 0 {
 					t.Fatal("invalid draft accepted")
@@ -131,7 +132,7 @@ func TestStudioInference(t *testing.T) {
 			}))
 			defer server.Close()
 			base := server.URL + "/v1"
-			ep := adapter.Endpoints{Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
+			ep := adapter.Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
 			if _, err := (nativeProviderAdapter{endpoints: ep}).checkInference(t.Context(), "other", probeID); err == nil {
 				t.Fatal("accepted unknown role")
 			}
@@ -153,7 +154,7 @@ func TestControllerGenerationIdentity(t *testing.T) {
 	} {
 		body := `{"status":"completed","model":"` + tc.model + `","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`
 		resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
-		if got := inferenceStatus(resp, "controller", "api/team/plan"); got != tc.want {
+		if got := inferenceStatus(resp, "responses", "api/team/plan"); got != tc.want {
 			t.Errorf("model %q: got %s, want %s", tc.model, got, tc.want)
 		}
 	}
@@ -175,7 +176,7 @@ func TestDraftSlowGenerationOnce(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	args := []string{"worker", server.URL + "/v1", "vendor/worker", probeID, "--confirm"}
+	args := []string{"worker", server.URL + "/v1", "vendor/worker", "chat/completions", probeID, "--confirm"}
 	row, err := draftInference(t.Context(), args)
 	if err != nil || row.Status != "generated" || calls.Load() != 1 {
 		t.Fatal(row, err, calls.Load())
@@ -200,10 +201,33 @@ func TestStudioInferenceTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 	base := server.URL + "/v1"
-	ep := adapter.Endpoints{Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
+	ep := adapter.Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", Controller: base, Worker: base, ControllerModel: "vendor/plan", WorkerModel: "vendor/worker"}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	if row, err := (nativeProviderAdapter{endpoints: ep}).checkInference(ctx, "controller", probeID); err != nil || row.Status != "timeout" {
 		t.Fatal(row, err)
+	}
+}
+
+func TestWorkerDraftProtocol(t *testing.T) {
+	t.Setenv("SWARM_WORKER_KEY", "fixture-worker")
+	for _, tc := range []struct{ wire, base, path, model, reply string }{
+		{"responses", "/v1", "/v1/responses", "demo/code", `{"model":"code","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}`},
+		{"messages", "/anthropic", "/anthropic/v1/messages", "deepseek/code", `{"type":"message","model":"code","role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"OK"}]}`},
+	} {
+		t.Run(tc.wire, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.path {
+					t.Error(r.URL.Path)
+				}
+				io.WriteString(w, tc.reply)
+			}))
+			defer srv.Close()
+			args := []string{"worker", srv.URL + tc.base, tc.model, tc.wire, probeID, "--confirm"}
+			row, err := draftInference(t.Context(), args)
+			if err != nil || row.Status != "generated" {
+				t.Fatal(row, err)
+			}
+		})
 	}
 }

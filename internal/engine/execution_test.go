@@ -141,7 +141,10 @@ func TestPoolStartupDoesNotBlockOtherRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan error, 3)
 	acquire := func(child context.Context, runID string) {
-		p, err := acquireJcode(child, runID, defaults())
+		c := defaults()
+		c.Providers.WorkerModel = testWorkerModel
+		c.Providers.WorkerProtocol = "chat/completions"
+		p, err := acquireJcode(child, runID, c)
 		if p != nil {
 			p.release(runID)
 		}

@@ -26,7 +26,7 @@ func TestAdminFence(t *testing.T) {
 				if r.URL.Path == "/v1/health" {
 					version, id, capability := "swarm/6", r.Header.Get("X-Swarm-Instance"), "admin"
 					bindings := `{"commander":"codex","worker":"jcode","provider":"native"}`
-					policy := `{"policy_version":"native/5","controller":{"agent":"codex","provider":"demo","model":"demo/plan","protocol":"responses"},"worker":{"agent":"jcode","provider":"demo","model":"demo/task","protocol":"chat/completions"},"classifier":"swarm/task-v2","effort":"auto"}`
+					policy := `{"policy_version":"native/6","controller":{"agent":"codex","provider":"demo","model":"demo/plan","protocol":"responses"},"worker":{"agent":"jcode","provider":"demo","model":"demo/task","protocol":"chat/completions"},"classifier":"swarm/task-v2","effort":"auto"}`
 					release := fmt.Sprintf(`"version":%q,`, protocol.RuntimeVersion)
 					switch mode {
 					case "old-runtime":
@@ -36,7 +36,7 @@ func TestAdminFence(t *testing.T) {
 					case "no-runtime":
 						release = ""
 					case "legacy":
-						policy = strings.Replace(policy, `"policy_version":"native/5",`, "", 1)
+						policy = strings.Replace(policy, `"policy_version":"native/6",`, "", 1)
 					case "extra":
 						policy = strings.Replace(policy, `"agent":`, `"alias":"test","agent":`, 1)
 					case "policy":
@@ -95,7 +95,7 @@ func TestAdminFence(t *testing.T) {
 }
 
 func TestAdminRejectsMixedOrIncompleteHealthBeforeReadOrWrite(t *testing.T) {
-	health := fmt.Sprintf(`{"protocol":"swarm/6","version":%q,"instance":"2a97516c354b68848cdbd8f5","capabilities":["admin","runs"],"adapters":{"commander":"codex","worker":"jcode","provider":"native"},"routing_policy":{"policy_version":"native/5","controller":{"agent":"codex","provider":"demo","model":"demo/plan","protocol":"responses"},"worker":{"agent":"jcode","provider":"demo","model":"demo/task","protocol":"chat/completions"},"classifier":"swarm/task-v2","effort":"auto"},"coordinator":%s,"running":true,"workers":0}`, protocol.RuntimeVersion, coordinator)
+	health := fmt.Sprintf(`{"protocol":"swarm/6","version":%q,"instance":"2a97516c354b68848cdbd8f5","capabilities":["admin","runs"],"adapters":{"commander":"codex","worker":"jcode","provider":"native"},"routing_policy":{"policy_version":"native/6","controller":{"agent":"codex","provider":"demo","model":"demo/plan","protocol":"responses"},"worker":{"agent":"jcode","provider":"demo","model":"demo/task","protocol":"chat/completions"},"classifier":"swarm/task-v2","effort":"auto"},"coordinator":%s,"running":true,"workers":0}`, protocol.RuntimeVersion, coordinator)
 	for _, change := range [][2]string{
 		{`"running":true,`, ``}, {`"running":true`, `"running":null`},
 		{`"workers":0`, `"workers":-1`}, {`,"workers":0`, ``},

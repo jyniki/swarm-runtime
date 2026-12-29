@@ -16,7 +16,7 @@ from fixture import binary, fixture_env
 
 def verify_setup(exe):
     calls = []
-    request_ids = {role: str(uuid.uuid4()) for role in ("controller", "worker")}
+    request_ids = {role: str(uuid.uuid4()) for role in ("controller", "worker", "draft")}
     class Catalog(BaseHTTPRequestHandler):
         def log_message(self, *_): pass
         def do_GET(self):
@@ -27,16 +27,19 @@ def verify_setup(exe):
             self.wfile.write(b'{"data":[{"id":"worker-v2"}]}')
 
         def do_POST(self):
-            role = "controller" if self.path == "/v1/responses" else "worker"
+            role = 'draft' if self.headers.get('X-Client-Request-Id') == request_ids['draft'] else (
+                'controller' if self.path == '/v1/responses' else 'worker')
             assert self.headers.get_all("X-Client-Request-Id") == [request_ids[role]]
             calls.append((self.path, self.headers.get('Authorization') == 'Bearer demo-only'))
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             if self.path == '/v1/responses':
-                assert payload == dict(model='owner/controller:2', input='Reply with exactly OK.', store=False,
+                model = 'worker-v2' if role == 'draft' else 'owner/controller:2'
+                assert payload == dict(model=model, input='Reply with exactly OK.', store=False,
                     stream=False, max_output_tokens=64, reasoning=dict(effort='low'))
                 self.send_response(200)
                 self.end_headers()
-                self.wfile.write(b'{"model":"owner/controller:2","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}')
+                self.wfile.write(json.dumps(dict(model=model, status='completed', output=[dict(type='message', role='assistant',
+                    content=[dict(type='output_text', text='OK')])])).encode())
             else:
                 assert payload == dict(model='worker-v2', messages=[dict(role='user', content='Reply with exactly OK.')],
                     stream=False, max_tokens=64, reasoning_effort='low')
@@ -52,7 +55,8 @@ def verify_setup(exe):
         finally:
             server.shutdown()
             thread.join()
-    assert calls == [('/v1/responses', True), ('/v1/chat/completions', True), ('/v1/models', True)]
+    assert calls == [('/v1/responses', True), ('/v1/models', True), ('/v1/responses', True),
+                     ('/v1/chat/completions', True), ('/v1/models', True)]
     print('PASS: each confirmed probe sent one fixed request to the selected route only; no automatic retry')
     print('PASS: explicit model catalog uses running service credentials once; stale boot, read-only and drift refused')
 
@@ -108,14 +112,52 @@ def exercise_setup(exe, endpoint, request_ids):
         models = dict(controller_model='custom/owner/controller:2', worker_model='local/worker-v2')
         flags += [part for name, model in models.items() for part in ('--'+name.replace('_', '-'), model)]
         endpoints.update(models)
+        provider_file.write_text(json.dumps(endpoints))
+        run(*control, '--providers', provider_file, ok=False)
+        run(*control, *flags, ok=False)
+        endpoints.update(controller_protocol='responses', worker_protocol='chat/completions')
+        flags += ['--controller-protocol', 'responses', '--worker-protocol', 'chat/completions']
+        run(*control, *flags[:-2], ok=False)
+        run(*control, *flags[:-3], 'chat/completions', *flags[-2:], ok=False)
+        run(*control, *flags[:-1], 'unknown', ok=False)
+        run(*control, *flags[:-1], 'messages', ok=False)
+        draft = [exe, 'studio', 'test-model', 'worker', endpoint, models['worker_model']]
+        dry = dict(env, SWARM_WORKER_KEY='demo-only')
+        for invalid in ([], ['unknown'], ['messages']):
+            assert not run(*draft, *invalid, request_ids['worker'], '--confirm', environment=dry, ok=False)
+        receipt = json.loads(run(*draft, 'responses', request_ids['draft'], '--confirm', environment=dry))
+        assert receipt == dict(role='worker', protocol='swarm/6', model=models['worker_model'],
+                               client_request_id=request_ids['draft'], status='generated')
         provider_file.write_text(json.dumps(dict(endpoints, classifier=endpoint, classifier_model='other/rater')))
         run(*control, '--providers', provider_file, ok=False)
         run(*control, *flags, '--classifier-url', endpoint, '--classifier-model', 'other/rater', ok=False)
         provider_file.write_text(json.dumps(endpoints))
         plan = json.loads(run(*control, '--providers', provider_file))
         assert plan['providers'] == endpoints and plan == json.loads(run(*control, *flags))
-        run(*control, *flags[:-1], 'other/replacement', '--confirm', plan['fingerprint'], ok=False)
+        run(*control, *flags[:-5], 'other/replacement', *flags[-4:], '--confirm', plan['fingerprint'], ok=False)
+        run(*control, *flags[:-1], 'responses', '--confirm', plan['fingerprint'], ok=False)
         assert not state.exists()
+        messages = dict(endpoints, worker=endpoint.removesuffix('/v1') + '/anthropic',
+                        worker_model='deepseek/manual', worker_protocol='messages')
+        provider_file.write_text(json.dumps(messages))
+        session = dict(env, SWARM_HOME=str(state.parent / 'messages'), SWARM_CONTROLLER_KEY='demo-only', SWARM_WORKER_KEY='demo-only')
+        args = [*control, '--providers', provider_file]
+        preview = json.loads(run(*args, environment=session))
+        assert preview['providers'] == messages
+        with subprocess.Popen([*args, '--confirm', preview['fingerprint']], cwd=repo, env=session, stdout=subprocess.PIPE) as service:
+            try:
+                assert select.select([service.stdout], [], [], 12)[0]
+                reply = json.loads(service.stdout.readline())
+                binding = [reply['instance'], reply['binding'], reply['boot_id']]
+                catalog = json.loads(run(exe, 'studio', 'catalog', *binding, environment=session))
+                assert catalog['checks'] == [dict(role='controller', model=models['controller_model'], status='not_listed'),
+                                             dict(role='worker', model=messages['worker_model'], status='unsupported')]
+                run(exe, 'studio', 'stop', *binding, environment=session)
+                assert service.wait(timeout=10) == 0
+            finally:
+                if service.poll() is None:
+                    service.terminate()
+                service.wait(timeout=10)
         for args, write in [(setup, False), (control + flags, True)]:
             target = state.parent / ('control' if write else 'reader')
             session = dict(env, SWARM_HOME=str(target))

@@ -8,7 +8,7 @@
 
 |对象|当前范围|独立验收要求|
 |---|---|---|
-|Runtime|`native/5` 使用 `swarm/task-v2` 本地判档和 ModelKit 模型映射。|核对 CLI 交付、推理证据、旧状态拒绝及双平台原生构建。|
+|Runtime|`native/6` 使用 `swarm/task-v2` 本地判档和 ModelKit 模型映射。|核对 CLI 交付、推理证据、旧状态拒绝及双平台原生构建。|
 |工作台|Studio、T3 ACP、Orca 与 Multica 平级任选。|每端使用独立 Demo；适配器回放不能代替正式宿主和 Bot 身份验证。|
 |Studio|只接受当前版本，展示任务目标、映射、服务声明与推理用量。|按 `pair.json` 核对身份与嵌入程序，前台中文输入、VoiceOver、签名、公证及桌面安装分开验收。|
 |容量与节点|保留 Git 默认、LayerFS 可选。|按[远端步骤](docs/remote-acceptance.md)在同一提交复验节点、断线、接管、常驻和实际模型并发。|
@@ -41,9 +41,9 @@
 |Agent 与职责|生成协议|实例指定的模型|
 |---|---|---|
 |Codex 总控：规划、决策、验收|`responses`|`providers.controller_model`|
-|Jcode 并行：开发、测试、修复|`chat/completions`|`providers.worker_model`|
+|Jcode 并行：开发、测试、修复|`responses`、`chat/completions` 或 `messages`|`providers.worker_model`|
 
-模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/5` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。内置 ModelKit 将同一目标按模型前缀转换，分别适配总控 Responses 和 Worker Chat Completions。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。推理 Token 用量与供应商声明分列，账户额度以服务商回复为准。策略校准留给稳定后的 SW-017。
+模型供应商与模型 ID 由用户按实例显式选择；总控、Worker 两项绑定与内置判档标识组成 `native/6` 策略，Run 执行期间固定。[内建策略](docs/internal-routing.md)按任务判档，零额外推理请求。内置 ModelKit 将同一目标按模型前缀转换，分别适配总控 Responses 和 Worker Chat Completions。目录检查只验证服务列出情况。无意图换模、跨模型回退、固定强度、临时 Sidecar 或个人 CLI 默认模型。请求档位、本地判档建议、实际模型、可核实的生效档位分别记录；无观测记 `unknown`/`null`。推理 Token 用量与供应商声明分列，账户额度以服务商回复为准。策略校准留给稳定后的 SW-017。
 
 ## 4. 独立验收与责任
 

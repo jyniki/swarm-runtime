@@ -139,7 +139,7 @@ func (r Route) validEffectiveEffort() bool {
 		return false
 	}
 	agent, err := adapter.Executor(r.Agent)
-	if err != nil || r.Protocol != agent.Protocol || r.Kind != agent.Stage && !(agent.Name == adapter.Codex && r.Kind == "question") {
+	if err != nil || !adapter.ValidBinding(agent.Name, r.Model, r.Protocol) || r.Kind != agent.Stage && !(agent.Name == adapter.Codex && r.Kind == "question") {
 		return false
 	}
 	if r.Mapped != "unknown" {
@@ -162,7 +162,7 @@ func (r Route) validEffectiveEffort() bool {
 	return r.Evidence.Valid(r.Mapped, r.Effective, r.Tokens, r.completedReceipt())
 }
 
-func verifyRoutes(rows []Route, model string) error {
+func verifyRoutes(rows []Route, model, protocol string) error {
 	if len(rows) == 0 {
 		return errors.New("missing provider receipt")
 	}
@@ -171,7 +171,7 @@ func verifyRoutes(rows []Route, model string) error {
 		if r.Failure != "" || r.Status != 200 {
 			return errors.New("failed provider request in attempt")
 		}
-		if !sameModel(model, r.Served) || r.Routed != model {
+		if r.Protocol != protocol || !sameModel(model, r.Served) || r.Routed != model {
 			return errors.New("unverified upstream model")
 		}
 		if !r.validEffectiveEffort() {

@@ -590,7 +590,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
         try:
             check = ctl("route-check")
             assert check["route_available"] and not server.records
-            assert check['routing']['provider_version'] == 'native/5' and check['routing']['classifier'] == 'swarm/task-v2'
+            assert check['routing']['provider_version'] == 'native/6' and check['routing']['classifier'] == 'swarm/task-v2'
             with service([exe, "serve"], env, root, env["SWARM_ADDR"]):
                 if multica:
                     entry = "Multica Profile"
