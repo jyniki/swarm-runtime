@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"strings"
@@ -69,37 +70,20 @@ func (r *Run) reuseIndependent() {
 	if h.Run != r.ID || h.Revision+1 != r.Revision || h.GoalRevision != g.Revision || h.Cause != "review_rejected" {
 		return
 	}
-	old := *r
-	old.Revision = h.Revision
-	old.Epoch = h.Epoch
-	previous := old.latest("@plan")
-	if previous == nil || previous.Status != "done" || !previous.Result.Passed || digest(jsonBytes(previous.Result.Plan)) != h.PlanHash {
+	old := r.archivedPlan(h)
+	if old == nil {
 		return
 	}
-	old.Tasks = previous.Result.Plan
 	integration := old.latest("@integration")
 	if integration == nil || integration.Result.Hash != h.DeliveryHash || old.checkIntegration(integration) != nil {
 		return
 	}
-	var changed []string
-	changedTask := false
-	for _, t := range r.Tasks {
-		if digest(jsonBytes(old.task(t.ID))) != digest(jsonBytes(t)) {
-			changed = append(changed, t.Write...)
-			changedTask = true
-		}
-	}
-	if !changedTask {
-		return
-	}
-	for _, t := range r.Tasks {
-		if len(t.Depends) > 0 || len(t.Write) == 0 || t.Candidate != "" || plan.Overlap(t.Write, changed) || digest(jsonBytes(t)) != digest(jsonBytes(old.task(t.ID))) {
-			continue
-		}
+	writers := reusableWriters(old.Tasks, r.Tasks, func(t Task) bool {
 		a := old.latest(t.ID)
-		if a == nil || !one(a.Kind, "worker", "reuse") || a.Node != "local" || a.Epoch != old.Epoch || a.Status != "done" || !a.Result.Passed || len(a.Result.Hash) != 64 || len(a.Result.Files) == 0 || a.Result.Patch == "" {
-			continue
-		}
+		return a != nil && one(a.Kind, "worker", "reuse") && a.Node == "local" && a.Epoch == old.Epoch && a.Status == "done" && a.Result.Passed && len(a.Result.Hash) == 64 && len(a.Result.Files) > 0 && a.Result.Patch != ""
+	})
+	for _, t := range writers {
+		a := old.latest(t.ID)
 		// A reuse record references the immutable candidate, not its model calls.
 		// applyInputs verifies the original hash before every replay. All checks
 		// and controller review run again on the new combined tree.
@@ -121,4 +105,123 @@ func (r *Run) checkIntegration(a *Attempt) error {
 		return errors.New("missing check evidence: " + r.Request.Checks[passed])
 	}
 	return nil
+}
+
+func reusableWriters(previous, next []Task, eligible func(Task) bool) []Task {
+	prior := make(map[string]Task, len(previous))
+	for _, t := range previous {
+		prior[t.ID] = t
+	}
+	var scopes []string
+	changed := false
+	keep := map[string]bool{}
+	for _, t := range next {
+		old, exists := prior[t.ID]
+		delete(prior, t.ID)
+		if !exists || !bytes.Equal(jsonBytes(old), jsonBytes(t)) {
+			changed = true
+			scopes = append(scopes, old.Write...)
+		} else if t.Candidate == "" && len(t.Write) > 0 && eligible(t) {
+			keep[t.ID] = true
+			continue
+		}
+		scopes = append(scopes, t.Write...)
+	}
+	if !changed && len(prior) == 0 {
+		return nil
+	}
+	for _, removed := range prior {
+		scopes = append(scopes, removed.Write...)
+	}
+	for {
+		count := len(keep)
+		for _, t := range next {
+			if keep[t.ID] && (plan.Overlap(t.Write, scopes) || slices.ContainsFunc(t.Depends, func(id string) bool { return !keep[id] })) {
+				delete(keep, t.ID)
+				scopes = append(scopes, t.Write...)
+			}
+		}
+		if len(keep) == count {
+			break
+		}
+	}
+	var writers []Task
+	for _, t := range next {
+		if keep[t.ID] {
+			writers = append(writers, t)
+		}
+	}
+	return writers
+}
+
+func (r *Run) archivedPlan(h GoalRevision) *Run {
+	old, state := *r, *r.Goal
+	old.Goal, old.Revision, old.Epoch = &state, h.Revision, h.Epoch
+	state.Revision, state.DeliveryHash, state.Evidence = h.GoalRevision, h.DeliveryHash, h.Evidence
+	if r.Request.Commander == "manual" {
+		old.Tasks = r.Request.Tasks
+	} else {
+		planAttempt := old.latest("@plan")
+		if planAttempt == nil || planAttempt.Kind != "plan" || planAttempt.Epoch != h.Epoch || planAttempt.Status != "done" || !planAttempt.Result.Passed {
+			return nil
+		}
+		old.Tasks = planAttempt.Result.Plan
+		added := r.Goal.Revision - h.GoalRevision
+		if added < 0 || added > len(r.Instructions) {
+			return nil
+		}
+		old.Instructions = r.Instructions[:len(r.Instructions)-added]
+		old.Selections = map[string]string{}
+		if selection := old.latest("@selection"); selection != nil {
+			if selection.Kind != "selection" || selection.Status != "done" || selection.Epoch != h.Epoch || !selection.Result.Passed || decode([]byte(selection.Result.Text), &old.Selections) != nil {
+				return nil
+			}
+		}
+	}
+	if digest(jsonBytes(old.Tasks)) != h.PlanHash || plan.ValidateSelection(old.Tasks, old.Selections, true) != nil {
+		return nil
+	}
+	return &old
+}
+
+func (r *Run) artifactDigest() string {
+	if len(r.Tasks) == 0 {
+		return ""
+	}
+	type version struct {
+		ID, Source, Node, Task, Kind, Hash, Report string
+		Epoch, Revision, Writes                    int
+		Files                                      []string
+	}
+	var inputs []version
+	byID := make(map[string]*Attempt, len(r.Attempts))
+	for _, a := range r.Attempts {
+		if _, exists := byID[a.ID]; exists {
+			byID[a.ID] = nil
+		} else {
+			byID[a.ID] = a
+		}
+	}
+	for _, t := range r.Tasks {
+		a := r.latest(t.ID)
+		if a == nil || a.Epoch != r.Epoch {
+			return ""
+		}
+		for {
+			if byID[a.ID] != a || a.Status != "done" || !a.Result.Passed || a.Task != t.ID {
+				return ""
+			}
+			v := a.Result
+			inputs = append(inputs, version{a.ID, a.ReusedFrom, a.Node, a.Task, a.Kind, v.Hash, digest([]byte(v.Text)), a.Epoch, a.Revision, v.JcodeWriteCalls, v.Files})
+			if a.Kind == "worker" && a.ReusedFrom == "" {
+				break
+			}
+			source := byID[a.ReusedFrom]
+			if a.Kind != "reuse" || source == nil || source.Revision != a.Revision-1 || source.Epoch >= a.Epoch || source.Node != "local" || a.Node != "local" || source.Result.Hash != v.Hash || source.Result.Text != v.Text || !slices.Equal(source.Result.Files, v.Files) {
+				return ""
+			}
+			a = source
+		}
+	}
+	return digest(jsonBytes([]any{r.Origin, r.Request.Project, r.ModelPolicy, r.WorkerModel, append([]string(nil), r.Instructions...), r.Tasks, r.Selections, inputs}))
 }

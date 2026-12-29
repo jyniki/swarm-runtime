@@ -4,13 +4,15 @@
 
 ## Unreleased
 
+- **产物复用与检查回执 · 破坏性变更**：评审拒绝后只重做受影响的本地写任务及其下游，未变的依赖链可整体复用。检查回执绑定输入和复用来源。SQLite 证据安装头增加 `:artifacts/1`，旧实例只诊断；请显式创建空实例，不迁移原目录。Studio 握手要求 `repair_evidence_v3`。
+
 - **远端回执恢复**：集中模式下，模型许可全部核销后丢失最终回执，可按原尝试只读查询一次。Git 候选读取遇到瞬断可补读；回执冲突、违规帧或引用变更仍阻止交付。详见[远端模型逐次许可](docs/dual-node.md#远端模型逐次许可)。
 
 - **总控进程退出**：Runtime 启动临时 Codex 总控时关闭该进程的分析上报，避免模型已返回后仍等待上报而触发执行超时。个人 Codex 配置、任务时限和重试策略不变。
 
 - **总控评审超时**：区分单次超时与运行总时限。核对上游记录后，管理员可用 [`retry-review`](docs/goal-contract.md#总控评审超时后的恢复) 对相同补丁显式重试评审。Studio 需支持新修复记录，旧能力握手不再接受。
 
-- **Studio 契约**：健康响应声明 `node_probe` 和 `repair_evidence_v2`。混合与远端项目明确节点的模型接入方式，可按需检查连接、Git 通道和 Jcode。修复日志必须包含结构化缺陷和决策依据，旧记录不可用于恢复。
+- **Studio 契约**：健康响应声明 `node_probe` 和 `repair_evidence_v3`。混合与远端项目明确节点的模型接入方式，可按需检查连接、Git 通道和 Jcode。修复日志必须包含结构化缺陷和决策依据，旧记录不可用于恢复。
 
 - **ModelKit · 破坏性变更**：工作台协议 `swarm/6`、适配契约 `swarm-adapter/2`、SQLite `user_version=6`、策略 `native/5`、判档器 `swarm/task-v2`。最高任务目标为 `max`。总控和 Worker 按同一模型前缀规则映射，移除按角色转换档位的路径。模型调用新增必填 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`；用量不再与生效档位混淆。旧版客户端和节点不得接管实例。
 
@@ -36,7 +38,7 @@
 
 - **模型检查回执变化**：目录与单次生成检查遇到 HTTP 429 时返回 `quota_exhausted`、`rate_limited` 或 `limit_unspecified`。移除 `limited`，客户端需同步更新。仅使用结构化错误码，不返回错误正文或自动重试。
 - **单次生成检查**：本机受控实例可分别确认 `studio test-controller` 与 `studio test-worker`，每次只向一个接口发送固定短句，可能消耗额度。检查不创建 Run，不自动重试；目录可见和生成通过分开报告。
-- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/6:native/5:4.0.0-alpha.7` 安装头。只支持全新安装和同版恢复，不转换旧状态。
+- **证据格式变化**：每条请求保留 `effort_reason`。新实例只接受 `swarm/6:native/5:4.0.0-alpha.7:artifacts/1` 安装头。只支持全新安装和同版恢复，不转换旧状态。
 - **本机接入**：`swarmctl agent-status` 单独报告 Codex 登录状态和 Jcode 的 DeepSeek 配置，不验证推理能力。`swarmctl studio providers INSTANCE BINDING` 在补填密钥前核对原项目和实例，只返回绑定信息与服务地址。
 - **本机服务目录检查**：用户主动运行 `swarmctl studio catalog INSTANCE BINDING BOOT_ID` 后，已核对授权的运行中 Studio 服务才访问已配对服务的模型目录。请求不带目标、对话、文件或项目路径，不派发任务、不跟随重定向；回执按角色列目录状态，不包含服务地址、认证值或上游原始错误正文。
 - **安装与发行**：Python 低于 3.11 时，在安装和发行检查写入目录前给出提示。

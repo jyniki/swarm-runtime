@@ -89,6 +89,7 @@ def check_install(exe):
             "db",
             "evidence",
             "unversioned",
+            "pre_artifact",
             "previous",
             "missing",
             "schema",
@@ -139,6 +140,8 @@ def check_install(exe):
                             db.execute("UPDATE installation SET evidence='swarm/5'")
                         if case == "unversioned":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/5'")
+                        if case == "pre_artifact":
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7'")
                         if case == "previous":
                             db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.6'")
                         if case == "schema":
@@ -366,7 +369,7 @@ def check_client(exe, control):
             worker=dict(agent="jcode", provider="unknown", model="unknown", protocol="chat/completions"),
             policy_version="native/5", classifier="swarm/task-v2", effort="auto")
         caps = health["capabilities"]
-        assert {"turns", "node_probe", "repair_evidence_v2"}.issubset(caps) and settings["protocol"] == "swarm/6"
+        assert {"turns", "node_probe", "repair_evidence_v3"}.issubset(caps) and settings["protocol"] == "swarm/6"
         assert ("submit" in caps) == control
         if control:
             assert "context" in caps

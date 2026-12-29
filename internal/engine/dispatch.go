@@ -125,9 +125,6 @@ func (en *Engine) launch(r *Run, kind string, t Task, node string) error {
 	if snap.Goal != nil && snap.Goal.Autonomy == "L0" {
 		snap.Instructions = append(snap.Instructions, "Read-only analysis. Use only Jcode read tasks with empty write arrays and report evidence; no code changes.")
 	}
-	if snap.Goal != nil && kind == "review" && len(snap.Request.Policy.Criteria) > 1 {
-		snap.Instructions = append(snap.Instructions, `If accepting, the reason string MUST encode a JSON array [{"check":"check-key","finding":"specific evidence"}, ...] in policy.criteria order, one row per criterion. Use keys from its criterion_checks. Keep reason within 3900 UTF-8 bytes.`)
-	}
 	ctx, cancel := context.WithDeadline(context.Background(), r.deadlineWithin(time.Duration(en.c.Timeout)*time.Second))
 	en.lastServed = r.ID
 	en.live[a.ID] = slot{run: r.ID, node: node, kind: kind, write: len(t.Write) > 0, cancel: cancel, quota: config.workerQuota}

@@ -42,11 +42,12 @@ func reviewedPatch(r *Run) *archivedReview {
 	if h.Run != r.ID || h.GoalRevision < 1 || h.GoalRevision >= r.Goal.Revision || h.Revision < 1 || h.Revision >= r.Revision || h.Epoch < 1 || h.Epoch >= r.Epoch {
 		return nil
 	}
-	old, state := *r, *r.Goal
-	state.Revision, state.DeliveryHash, state.Evidence = h.GoalRevision, h.DeliveryHash, h.Evidence
-	old.Goal, old.Revision, old.Epoch = &state, h.Revision, h.Epoch
+	old := r.archivedPlan(h)
+	if old == nil {
+		return nil
+	}
 	a := old.latest("@integration")
-	if a == nil || a.Kind != "integration" || a.Result.Patch != filepath.Join(attemptDir(&old, a), "review.patch") || len(a.Result.Files) > 4096 {
+	if a == nil || a.Kind != "integration" || a.Result.Patch != filepath.Join(attemptDir(old, a), "review.patch") || len(a.Result.Files) > 4096 {
 		return nil
 	}
 	old.Delivery = a.Result.Path

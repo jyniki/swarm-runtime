@@ -86,7 +86,7 @@ Swarm Runtime 只维护一套调度器、状态库和证据链。工作台、Age
 
 客户端只展示 Runtime 的快照、事件、证据和交付；不能维护第二套调度状态。
 
-Studio 要求健康响应同时声明 `node_probe`、`repair_evidence_v2`，表示支持这两项契约，不代表具体项目获权。缺少任一能力时停止在握手。Studio 将[节点授权与检查](dual-node.md#studio-检查节点)分开，按 `node_access` 展示配置，按本次响应展示状态。修复记录使用[目标契约](goal-contract.md)的 `defect`、`progress`、`reason` 和 `strategy`，不能根据是否发起了下一次尝试推断已修复。
+Studio 要求健康响应同时声明 `node_probe`、`repair_evidence_v3`，表示支持这两项契约，不代表具体项目获权。缺少任一能力时停止在握手。`repair_evidence_v3` 在 Studio 快照中为已完成且通过的写任务和复用记录提供 `result.sha256`（候选补丁摘要）。`reused_from` 指向上一计划的同任务来源；沿链核对尝试、代次、文件和摘要，不得把复用计为新调用。Studio 将[节点授权与检查](dual-node.md#studio-检查节点)分开，按 `node_access` 展示配置，按本次响应展示状态。修复记录使用[目标契约](goal-contract.md)的 `defect`、`progress`、`reason` 和 `strategy`，不能根据是否发起了下一次尝试推断已修复。
 
 ### 作为 Agent 适配器
 
