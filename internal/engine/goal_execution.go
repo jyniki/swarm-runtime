@@ -205,21 +205,9 @@ func (r *Run) judgeGoal() error {
 }
 
 func (en *Engine) finishReport(r *Run) error {
-	var report strings.Builder
-	var witness *Attempt
-	for _, a := range artifacts(r) {
-		if !a.Result.Passed || a.Result.Patch != "" || strings.TrimSpace(a.Result.Text) == "" {
-			return en.state(r, "blocked", "missing report evidence")
-		}
-		fmt.Fprintf(&report, "%s: %s\n", a.Task, a.Result.Text)
-		witness = a
+	if err := r.assembleReport(); err != nil {
+		return en.state(r, "blocked", err.Error())
 	}
-	if witness == nil {
-		return en.state(r, "blocked", "empty report")
-	}
-	r.Summary = report.String()
-	r.Goal.DeliveryHash = digest([]byte(r.Summary))
-	r.recordGoalEvidence(witness, r.Goal.DeliveryHash, nil)
 	return en.store.record(r, "goal.report", r.Goal.Evidence)
 }
 
@@ -331,7 +319,17 @@ func (r *Run) validateAcceptance() error {
 	state.Evidence = nil
 	copyRun := *r
 	copyRun.Goal = &state
-	if err := copyRun.judgeGoal(); err != nil {
+	if state.Endpoint == "report" {
+		if r.State != "ready" || r.Phase != "complete" || !state.Verified {
+			return errors.New("report not complete")
+		}
+		if err := copyRun.assembleReport(); err != nil {
+			return err
+		}
+		if copyRun.Summary != r.Summary {
+			return errors.New("report content changed")
+		}
+	} else if err := copyRun.judgeGoal(); err != nil {
 		return err
 	}
 	if state.DeliveryHash != r.Goal.DeliveryHash || digest(jsonBytes(state.Evidence)) != digest(jsonBytes(r.Goal.Evidence)) {
