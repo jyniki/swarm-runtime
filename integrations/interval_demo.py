@@ -88,7 +88,7 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    assert policy['provider_version'] == 'native/6' and policy['classifier'] == 'swarm/task-v2'
+    assert policy['provider_version'] == 'native/7' and policy['classifier'] == 'swarm/task-v2'
     assert 'classifier_configured' not in policy
     targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='max',
                    complex_goal='high', revision='high', candidate='high')
@@ -134,8 +134,23 @@ def verify_routes(attempts, calls, policy):
         assert c.get('reported_effort') in effective_levels, f"{label}: reported_effort"
         tokens = c.get('reasoning_tokens')
         assert 'reasoning_tokens' in c and (tokens is None or type(tokens) is int and tokens >= 0), f"{label}: reasoning_tokens"
-        source = ('confirmed' if c['effective_effort'] != 'unknown' else 'reported' if c['reported_effort'] != 'unknown'
-                  else 'usage' if tokens is not None else 'mapped')
+        issue = c.get('effort_issue')
+        assert issue in ('none', 'conflicting_reports', 'invalid_report', 'invalid_usage', 'invalid_confirmation'), f"{label}: effort_issue"
+        reported, effective = c['reported_effort'], c['effective_effort']
+        if issue in ('conflicting_reports', 'invalid_report'):
+            assert reported == 'unknown', f"{label}: invalid reported_effort"
+        if issue == 'invalid_usage':
+            assert tokens is None, f"{label}: invalid reasoning_tokens"
+        if issue == 'invalid_confirmation':
+            assert effective == 'unknown', f"{label}: invalid effective_effort"
+        if issue == 'conflicting_reports' or any(value not in ('unknown', sent) for value in (reported, effective)):
+            source = 'conflict'
+        elif effective != 'unknown':
+            source = 'confirmed'
+        elif reported != 'unknown':
+            source = 'reported'
+        else:
+            source = 'observed' if tokens else 'sent'
         assert c.get('evidence_source') == source, f"{label}: evidence_source"
         assert decisions.setdefault(index, reason) == reason, f"{label}: changed decision across tool requests"
         requests[index] = requests.get(index, 0) + 1

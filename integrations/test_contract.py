@@ -147,15 +147,15 @@ def check_install(exe):
                         if case == "evidence":
                             db.execute("UPDATE installation SET evidence='swarm/5'")
                         if case == "unversioned":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/6'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/7'")
                         if case == "pre_context":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7:artifacts/1'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.7:artifacts/1'")
                         if case == "pre_artifact":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.7'")
                         if case == "previous":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.6'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/7:4.0.0-alpha.6'")
                         if case == "prior_policy":
-                            db.execute("UPDATE installation SET evidence='swarm/6:native/5:4.0.0-alpha.7:artifacts/2'")
+                            db.execute("UPDATE installation SET evidence='swarm/6:native/6:4.0.0-alpha.7:artifacts/2'")
                         if case == "schema":
                             db.execute("DROP TABLE commands")
                     db.close()
@@ -207,7 +207,7 @@ def check_diagnostics(exe, *, validate=None):
             return report
 
         report = check()
-        assert report["routing"]["provider_version"] == "native/6" and report["routing"]["classifier"] == "swarm/task-v2"
+        assert report["routing"]["provider_version"] == "native/7" and report["routing"]["classifier"] == "swarm/task-v2"
         assert "classifier_configured" not in report["routing"]
         assert [p["stage"] for p in report["route_checks"]] == ["controller", "worker"]
         endpoints = cfg["providers"]
@@ -389,7 +389,7 @@ def check_client(exe, control):
         assert health["routing_policy"] == dict(
             controller=dict(agent="codex", provider="unknown", model="unknown", protocol="unknown"),
             worker=dict(agent="jcode", provider="unknown", model="unknown", protocol="unknown"),
-            policy_version="native/6", classifier="swarm/task-v2", effort="auto")
+            policy_version="native/7", classifier="swarm/task-v2", effort="auto")
         caps = health["capabilities"]
         assert {"turns", "node_probe", "repair_evidence_v3"}.issubset(caps) and settings["protocol"] == "swarm/6"
         assert ("submit" in caps) == control

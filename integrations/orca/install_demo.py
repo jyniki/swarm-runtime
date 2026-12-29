@@ -13,7 +13,7 @@ import tempfile
 
 VERSION = '4.0.0-alpha.7'
 PROTOCOL = 'swarm/6'
-POLICY = 'native/6'
+POLICY = 'native/7'
 BINDINGS = {'controller': dict(agent='codex', protocol='unknown'), 'worker': dict(agent='jcode', protocol='unknown')}
 MISMATCH = 'Runtime does not expose the current Orca Demo contract'
 

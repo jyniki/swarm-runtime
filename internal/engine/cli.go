@@ -26,7 +26,8 @@ const usage = `Swarm Runtime
   swarmctl orca-mcp --bot UUID --project NAME [--allow-runs | --check | --check-runtime]
   swarmctl studio|orca|multica grant PROJECT [--control]
   swarmctl studio grant PROJECT --control [--mode hybrid|remote] [--questions]
-  swarmctl evidence RUN_ID
+  swarmctl evidence RUN_ID [--summary]
+  swarmctl calibrate [--controller-key-env NAME] [--worker-key-env NAME] controller|worker [--confirm]
   swarmctl maintenance [preview|leases|doctor] [--run ID]
   swarmctl studio list-models controller|worker BASE_URL
   swarmctl studio test-model controller|worker BASE_URL PROVIDER/MODEL PROTOCOL CLIENT_UUID --confirm
@@ -317,7 +318,7 @@ func RunCLI(ctx context.Context, args []string) error {
 	}
 
 	var sources providerSources
-	if one(op, "doctor", "route-check", "serve", "nodes", "node-probe", "node-worker") {
+	if one(op, "doctor", "route-check", "calibrate", "serve", "nodes", "node-probe", "node-worker") {
 		var err error
 		sources, args, err = parseProviderSources(args)
 		if err != nil {
@@ -333,12 +334,14 @@ func RunCLI(ctx context.Context, args []string) error {
 			return diagnosticCLI(ctx, op, sources)
 		}
 	}
-	if one(op, "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-worker", "node-receipt") {
+	if one(op, "calibrate", "serve", "coordinator", "project", "nodes", "node-probe", "node-exec", "node-worker", "node-receipt") {
 		c, e := configWithSources(sources)
 		if e != nil {
 			return e
 		}
 		switch op {
+		case "calibrate":
+			return calibrateCLI(ctx, c, args)
 		case "coordinator":
 			return coordinatorCLI(ctx, c, args)
 		case "serve":

@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rejected(old, root, 'requires Swarm Runtime')
     print('PASS: Orca Demo installer rejects mismatched Runtime versions before initialization')
 
-    for field, value in [('commander_adapter', 'invalid'), ('controller', {}), ('provider_version', 'native/5'),
+    for field, value in [('commander_adapter', 'invalid'), ('controller', {}), ('provider_version', 'native/6'),
                          ('classifier', 'external'), ('provider_version', None)]:
         old.write_text('#!'+sys.executable+f'''
 import json, os, subprocess, sys
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
     launcher=install(root,Path(__file__).resolve().parents[2]/'bin/swarmctl')
     manifest=json.loads((root/'runtime-manifest.json').read_text())
     assert manifest['version'] == VERSION and manifest['swarmctl_sha256'] == hashlib.sha256(BINARY.read_bytes()).hexdigest()
-    assert manifest['protocol']=='swarm/6' and manifest['policy']=='native/6'
+    assert manifest['protocol']=='swarm/6' and manifest['policy']=='native/7'
     assert manifest['controller'] == dict(agent='codex', protocol='unknown')
     assert manifest['worker'] == dict(agent='jcode', protocol='unknown')
     binary = root/'swarmctl'
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     record = root/'runtime-manifest.json'
     record.unlink()
     refuse_drift()
-    record.write_text(json.dumps(dict(manifest, policy='native/5')))
+    record.write_text(json.dumps(dict(manifest, policy='native/6')))
     refuse_drift()
     record.write_text(json.dumps(manifest))
     print('PASS: replaced binary, absent manifest and old policy rejected before invocation')

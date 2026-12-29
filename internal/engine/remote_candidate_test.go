@@ -118,7 +118,8 @@ func TestRemoteWorkerReceiptMatchesRun(t *testing.T) {
 	r := &Run{WorkerProtocol: "chat/completions", ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
 	a := &Attempt{Task: "read"}
 	row := Route{Model: r.WorkerModel, Agent: "jcode", Provider: "demo", Protocol: "chat/completions", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "low", Sent: "low", Reason: "bounded", Turn: 1, Effective: "unknown"}
-	row.Mapped, row.Reported, row.Source = "low", "unknown", "mapped"
+	row.Issue = "none"
+	row.Mapped, row.Reported, row.Source = "low", "unknown", "sent"
 	check := func(rows ...Route) error {
 		return receiveCandidate(t.Context(), Node{}, r, a, &Result{Passed: true, Routes: rows})
 	}

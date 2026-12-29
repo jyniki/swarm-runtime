@@ -16,7 +16,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-const workerChannelVersion = "worker/3"
+const workerChannelVersion = "worker/4"
 
 var errWorkerChannel = errors.New("worker grant unavailable")
 var errMissingWorkerReceipt = errors.New("worker channel ended before receipt")

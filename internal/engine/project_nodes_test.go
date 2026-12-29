@@ -83,7 +83,7 @@ print(json.dumps(dict(v,challenge=hashlib.sha256(b).hexdigest(),instance='aaaaaa
 		code, body := query(path)
 		var row map[string]any
 		must(t, json.Unmarshal([]byte(body), &row))
-		if code != 200 || row["status"] != status || row["model_access"] != "coordinator" || row["node"] != "peer" || row["base"] != base || row["slots"] != float64(2) || row["candidate_push"] != (status == "ready") || (row["worker_channel"] == "worker/3") != (status == "ready") {
+		if code != 200 || row["status"] != status || row["model_access"] != "coordinator" || row["node"] != "peer" || row["base"] != base || row["slots"] != float64(2) || row["candidate_push"] != (status == "ready") || (row["worker_channel"] == "worker/4") != (status == "ready") {
 			t.Fatal(code, row)
 		}
 		_, err := time.Parse(time.RFC3339Nano, row["checked_at"].(string))

@@ -102,8 +102,8 @@ func evidenceFor(r *Run) evidenceReport {
 	return out
 }
 func evidenceCLI(ctx context.Context, args []string) error {
-	if len(args) != 1 || !safeID.MatchString(args[0]) {
-		return errors.New("usage: swarmctl evidence RUN_ID")
+	if len(args) < 1 || len(args) > 2 || !safeID.MatchString(args[0]) || len(args) == 2 && args[1] != "--summary" {
+		return errors.New("usage: swarmctl evidence RUN_ID [--summary]")
 	}
 	r, e := current(ctx, args[0])
 	if e != nil {
@@ -119,7 +119,12 @@ func evidenceCLI(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	printJSON(evidenceFor(&r))
+	report := evidenceFor(&r)
+	if len(args) == 2 {
+		printJSON(summarize(&r, report))
+	} else {
+		printJSON(report)
+	}
 	return nil
 }
 
@@ -156,10 +161,14 @@ func (r Route) validEffectiveEffort() bool {
 		if r.Routed != "unknown" || r.Status != 0 {
 			return false
 		}
-	} else if r.Sent != r.Mapped || r.Routed != r.Model || r.Status == 0 {
+	} else if r.Routed != r.Model || r.Status == 0 {
 		return false
 	}
-	return r.Evidence.Valid(r.Mapped, r.Effective, r.Tokens, r.completedReceipt())
+	unsupported := r.Failure == "effort_unsupported"
+	if unsupported && r.Status != 400 && r.Status != 422 {
+		return false
+	}
+	return r.Evidence.Valid(r.Sent, r.Effective, r.Tokens, r.completedReceipt(), unsupported)
 }
 
 func verifyRoutes(rows []Route, model, protocol string) error {
@@ -185,4 +194,59 @@ func verifyRoutes(rows []Route, model, protocol string) error {
 		}
 	}
 	return nil
+}
+
+type effortGroup struct {
+	Model        string         `json:"requested_model"`
+	Protocol     string         `json:"protocol"`
+	Target       string         `json:"target_effort"`
+	Sent         string         `json:"sent_effort"`
+	Calls        int            `json:"calls"`
+	Sources      map[string]int `json:"evidence_sources"`
+	Issues       map[string]int `json:"issues"`
+	Attempts     map[string]int `json:"attempt_statuses"`
+	UsageSamples int            `json:"reasoning_usage_samples"`
+	Zeros        int            `json:"zero_reasoning_samples"`
+}
+
+type effortSummary struct {
+	Run          string         `json:"run_id"`
+	State        string         `json:"state"`
+	ChecksPassed bool           `json:"configured_checks_passed"`
+	DeliveryHash string         `json:"delivery_hash"`
+	Groups       []*effortGroup `json:"groups"`
+}
+
+func summarize(r *Run, report evidenceReport) effortSummary {
+	out := effortSummary{report.Run, report.State, report.ChecksPassed, report.DeliveryHash, []*effortGroup{}}
+	groups := map[[4]string]*effortGroup{}
+	lastAttempt := map[*effortGroup]int{}
+	for _, row := range report.Rows {
+		if r.Attempts[row.Attempt-1].ReusedFrom != "" {
+			continue
+		}
+		k := [4]string{row.RequestedModel, row.Protocol, row.Target, row.Sent}
+		g := groups[k]
+		if g == nil {
+			g = &effortGroup{Model: row.RequestedModel, Protocol: row.Protocol, Target: row.Target, Sent: row.Sent, Sources: map[string]int{}, Issues: map[string]int{}, Attempts: map[string]int{}}
+			groups[k] = g
+			out.Groups = append(out.Groups, g)
+		}
+		g.Calls++
+		g.Sources[row.Source]++
+		if row.Issue != "none" {
+			g.Issues[row.Issue]++
+		}
+		if lastAttempt[g] != row.Attempt {
+			g.Attempts[row.Result]++
+			lastAttempt[g] = row.Attempt
+		}
+		if row.ReasoningTokens != nil {
+			g.UsageSamples++
+			if *row.ReasoningTokens == 0 {
+				g.Zeros++
+			}
+		}
+	}
+	return out
 }

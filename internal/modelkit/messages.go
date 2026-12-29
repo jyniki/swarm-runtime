@@ -224,6 +224,8 @@ func (m *MessageObserver) finish() string {
 	raw := m.usage.Details.Thinking
 	if json.Unmarshal(raw, &thinking) == nil && string(raw) != "null" && thinking >= 0 && thinking <= *m.usage.Output {
 		m.Observation.tokens = &thinking
+	} else if len(raw) > 0 && string(raw) != "null" {
+		m.Observation.invalidUsage = true
 	}
 	return ""
 }

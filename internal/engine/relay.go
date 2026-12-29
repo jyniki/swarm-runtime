@@ -311,7 +311,8 @@ func relayHandler(ctx context.Context, c Config, r *Run, a *Attempt) (*Relay, er
 			p.quota.peer.generate(p, w, q, body)
 			return
 		}
-		row := Route{Evidence: modelkit.Observation{}.Evidence("unknown", "unknown", 0), Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: model, Agent: binding.Agent, Provider: binding.Provider, Protocol: binding.Protocol, Requested: requested, Sent: "unknown", Effective: "unknown", Target: assessment.Target, Reason: assessment.Reason, Served: "unknown", Routed: "unknown"}
+		initial, _ := modelkit.Observation{}.Resolve("unknown", "unknown", 0, nil)
+		row := Route{Evidence: initial, Kind: kind, Turn: 1, PolicyFingerprint: r.ModelPolicy, Model: model, Agent: binding.Agent, Provider: binding.Provider, Protocol: binding.Protocol, Requested: requested, Sent: "unknown", Effective: "unknown", Target: assessment.Target, Reason: assessment.Reason, Served: "unknown", Routed: "unknown"}
 		index, status := p.admit(ctx, r.ID, c.MaxRequests, row)
 		if status == http.StatusConflict {
 			http.Error(w, "previous generation unresolved or failed", status)

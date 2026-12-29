@@ -46,7 +46,7 @@ def configured_policy(policy):
                 or protocol not in allowed or protocol == 'messages' and provider != 'deepseek'
                 or binding != dict(agent=agent, provider=provider, model=model, protocol=protocol)):
             return False
-    return fields == dict(policy_version='native/6', classifier='swarm/task-v2', effort='auto')
+    return fields == dict(policy_version='native/7', classifier='swarm/task-v2', effort='auto')
 
 
 def unique_fields(pairs):

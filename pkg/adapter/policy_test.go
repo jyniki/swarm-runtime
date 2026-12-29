@@ -8,7 +8,7 @@ import (
 func TestPolicyRequiresExplicitModelSelection(t *testing.T) {
 	e := Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", ControllerModel: "server/plan:2", WorkerModel: "server/vendor/fast-1.0"}
 	p := e.Policy()
-	if p.Validate() != nil || p.Controller.Model != e.ControllerModel || p.Worker.Model != e.WorkerModel || p.Classifier != "swarm/task-v2" || p.Version != "native/6" {
+	if p.Validate() != nil || p.Controller.Model != e.ControllerModel || p.Worker.Model != e.WorkerModel || p.Classifier != "swarm/task-v2" || p.Version != "native/7" {
 		t.Fatal(p)
 	}
 	for _, bad := range []string{"", "unknown", "unknown/fixture", "p/", "p//a", "foo/..", "p/x?key", "p/a\n", "p/" + strings.Repeat("a", 127)} {

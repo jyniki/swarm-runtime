@@ -1,19 +1,19 @@
 # Swarm Runtime 4.0.0-alpha.7 · 开发候选
 
-当前 Runtime 使用 `swarm/6`、`native/6` 和 `swarm/task-v2`。Runtime 可独立使用；Studio 是单独构建的客户端。当前是 ModelKit 开发候选，尚未发布正式安装包。[前版验收记录](release-evidence.md)只适用于当时的提交和程序摘要，不能代替新版实测。
+当前 Runtime 使用 `swarm/6`、`native/7` 和 `swarm/task-v2`。Runtime 可独立使用；Studio 是单独构建的客户端。当前是 ModelKit 开发候选，尚未发布正式安装包。[前版验收记录](release-evidence.md)只适用于当时的提交和程序摘要，不能代替新版实测。
 
 ## ModelKit 变更
 
-- [适配契约](adapter-contract.md) 升至 `swarm-adapter/3`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
+- [适配契约](adapter-contract.md) 升至 `swarm-adapter/4`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
 - `internal/routing` 按任务结构给出 `low`、`medium`、`high` 或 `max`。`internal/modelkit` 按模型前缀转换为供应商参数；总控与 Worker 不再有各自的档位转换规则。总控走 Responses；Jcode 可选择 Responses、Chat Completions 或 DeepSeek Messages。
-- [新版 Schema](swarm-6-schema.json)要求模型调用带 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`evidence_source`。详见[观测边界](model-chain.md#观测边界)。推理用量与服务正文均不能代替有效响应头。
+- [新版 Schema](swarm-6-schema.json)要求模型调用带 `mapped_effort`、`reported_effort`、`reasoning_tokens`、`effort_issue`、`evidence_source`。详见[观测边界](model-chain.md#观测边界)。推理用量与服务正文均不能代替有效响应头。
 - 更新 Runtime、客户端和节点后使用全新实例。旧实例保留原目录，只有原版程序能恢复。没有跨版本转换、双读或静默回退。
 
 ## 安装与验证边界
 
 - Go 管理客户端与 Multica 项目入口在首次业务访问前分别核对健康响应。拒绝重复键、重复能力、缺失或无效的协调器身份和混用管理端与项目端的响应。健康检查通过后仍需核对项目授权与基线。
 
-- 只在空目录初始化。状态库安装头为 `swarm/6:native/6:4.0.0-alpha.7:artifacts/2`，不接受其他版本或未绑定发行版本的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
+- 只在空目录初始化。状态库安装头为 `swarm/6:native/7:4.0.0-alpha.7:artifacts/2`，不接受其他版本或未绑定发行版本的安装头。协议、配置、状态或证据不匹配时停止业务访问和派工；不会迁移或覆写已有数据。
 - [双模型配置](model-chain.md)仅包含两个端点与两个模型名。运行时按[任务结构](internal-routing.md)决定推理强度，不调用分类服务。`agent-status`、`route-check` 和 `doctor` 是诊断命令，不能证明上游可推理或账号有余额。
 - 发布检查以同一干净提交的 `SHA256SUMS` 和原生平台复验记录为准。配对包另核对 `pair.json` 中的两端提交与程序摘要。旧版的 CI、包签名和配对记录均不作为本版证据。
 - 当前候选对可恢复失败持续返工，重复缺口与检查数不变不会自动阻塞。显式执行上限、模型额度、权限和未知结果核销仍有效。旧实例仅用于原版本，不导入新目录。

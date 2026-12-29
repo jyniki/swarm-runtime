@@ -17,9 +17,9 @@ type Metadata struct {
 }
 
 type Observation struct {
-	reported                              string
-	tokens                                *int
-	inconsistentEffort, inconsistentUsage bool
+	reported                                        string
+	tokens                                          *int
+	invalidReport, conflictingReports, invalidUsage bool
 }
 
 func ValidEffort(s string) bool {
@@ -37,14 +37,16 @@ func (o *Observation) Observe(m Metadata, chat bool) {
 			Effort json.RawMessage `json:"effort"`
 		}
 		if len(m.Reasoning) > 0 && json.Unmarshal(m.Reasoning, &info) != nil {
-			o.inconsistentEffort = true
+			o.invalidReport = true
 		}
 		effort, tokens = info.Effort, m.Usage.Output.Reasoning
 	}
 	if len(effort) > 0 && string(effort) != "null" {
 		var s string
-		if json.Unmarshal(effort, &s) != nil || !ValidEffort(s) || o.reported != "" && o.reported != s {
-			o.inconsistentEffort = true
+		if json.Unmarshal(effort, &s) != nil || !ValidEffort(s) {
+			o.invalidReport = true
+		} else if o.reported != "" && o.reported != s {
+			o.conflictingReports = true
 		} else {
 			o.reported = s
 		}
@@ -52,21 +54,11 @@ func (o *Observation) Observe(m Metadata, chat bool) {
 	if len(tokens) > 0 && string(tokens) != "null" {
 		var n int
 		if json.Unmarshal(tokens, &n) != nil || n < 0 || o.tokens != nil && *o.tokens != n {
-			o.inconsistentUsage = true
+			o.invalidUsage = true
 		} else if o.tokens == nil {
 			o.tokens = &n
 		}
 	}
-}
-
-func (o Observation) Values(total int) (string, *int) {
-	if o.inconsistentEffort || o.reported == "" {
-		o.reported = "unknown"
-	}
-	if o.inconsistentUsage || total > 0 && o.tokens != nil && *o.tokens > total {
-		o.tokens = nil
-	}
-	return o.reported, o.tokens
 }
 
 type Evidence struct {
@@ -74,34 +66,80 @@ type Evidence struct {
 	Reported        string `json:"reported_effort"`
 	ReasoningTokens *int   `json:"reasoning_tokens"`
 	Source          string `json:"evidence_source"`
+	Issue           string `json:"effort_issue"`
 }
 
-func (o Observation) Evidence(mapped, effective string, total int) Evidence {
-	reported, tokens := o.Values(total)
-	e := Evidence{Mapped: mapped, Reported: reported, ReasoningTokens: tokens, Source: "unknown"}
+func (e Evidence) source(sent, effective string) string {
 	switch {
+	case e.Issue == "unsupported":
+		return "unsupported"
+	case e.Issue == "conflicting_reports" || ValidEffort(e.Reported) && e.Reported != sent || ValidEffort(effective) && effective != sent:
+		return "conflict"
 	case ValidEffort(effective):
-		e.Source = "confirmed"
-	case ValidEffort(reported):
-		e.Source = "reported"
-	case tokens != nil:
-		e.Source = "usage"
-	case ValidEffort(mapped):
-		e.Source = "mapped"
+		return "confirmed"
+	case ValidEffort(e.Reported):
+		return "reported"
+	case e.ReasoningTokens != nil && *e.ReasoningTokens > 0:
+		return "observed"
+	case ValidEffort(sent):
+		return "sent"
+	default:
+		return "unknown"
 	}
-	return e
 }
 
-func (e Evidence) Valid(mapped, effective string, total int, completed bool) bool {
-	if mapped != "unknown" && !ValidEffort(mapped) || effective != "unknown" && !ValidEffort(effective) || e.Reported != "unknown" && !ValidEffort(e.Reported) || e.ReasoningTokens != nil && *e.ReasoningTokens < 0 {
+func (o Observation) Resolve(mapped, sent string, total int, confirmation []string) (Evidence, string) {
+	e := Evidence{Mapped: mapped, Reported: "unknown", Issue: "none"}
+	effective := "unknown"
+	if o.invalidUsage || total > 0 && o.tokens != nil && *o.tokens > total {
+		e.Issue = "invalid_usage"
+	} else {
+		e.ReasoningTokens = o.tokens
+	}
+	if len(confirmation) == 1 && ValidEffort(confirmation[0]) {
+		effective = confirmation[0]
+	} else if len(confirmation) > 0 {
+		e.Issue = "invalid_confirmation"
+	}
+	switch {
+	case o.conflictingReports:
+		e.Issue = "conflicting_reports"
+	case o.invalidReport:
+		e.Issue = "invalid_report"
+	case o.reported != "":
+		e.Reported = o.reported
+	}
+	e.Source = e.source(sent, effective)
+	return e, effective
+}
+
+func (e Evidence) Valid(sent, effective string, total int, completed, unsupported bool) bool {
+	for _, s := range []string{e.Mapped, sent, effective, e.Reported} {
+		if s != "unknown" && !ValidEffort(s) {
+			return false
+		}
+	}
+	if total < 0 || sent != "unknown" && sent != e.Mapped || completed && sent == "unknown" || e.ReasoningTokens != nil && (*e.ReasoningTokens < 0 || total > 0 && *e.ReasoningTokens > total) {
 		return false
 	}
-	var o Observation
-	if completed {
-		o.reported = e.Reported
-		o.tokens = e.ReasoningTokens
-	} else if effective != "unknown" {
+	if !completed && (e.Reported != "unknown" || effective != "unknown" || e.ReasoningTokens != nil || e.Issue != "none" && e.Issue != "unsupported") {
 		return false
 	}
-	return e == o.Evidence(mapped, effective, total)
+	if (e.Issue == "unsupported") != unsupported || e.Source != e.source(sent, effective) {
+		return false
+	}
+	switch e.Issue {
+	case "none":
+		return true
+	case "unsupported":
+		return !completed && ValidEffort(sent)
+	case "invalid_report", "conflicting_reports":
+		return e.Reported == "unknown"
+	case "invalid_usage":
+		return e.ReasoningTokens == nil
+	case "invalid_confirmation":
+		return effective == "unknown"
+	default:
+		return false
+	}
 }

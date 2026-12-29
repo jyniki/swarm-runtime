@@ -124,7 +124,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 |Model|每个通道固定使用的生成模型|`providers.controller_model` 和 `providers.worker_model`|
 |Task|当前轮的推理目标|按范围、依赖和验收要求判档|
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/6` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/7` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
 
 `route-check` 与 `doctor` 分别用 `missing_key` 和 `invalid_key` 表示未提供和格式不接受。请使用独立的服务商 API Key，勿填占位值或登录令牌。[输入规则和诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
@@ -165,7 +165,7 @@ swarmctl route-check
 
 ## 交付、验证和证据
 
-`swarmctl evidence ID` 按请求列出 [ModelKit 推理证据](docs/model-chain.md#观测边界)。例如，`medium` 任务使用 `deepseek/` 模型时，总控和 Worker 都发送 `high`；使用 `openai/` 或其他兼容服务则发送 `medium`。`reasoning_tokens` 区分明确的零和未报告的 `null`。服务只回显请求或返回用量时，`effective_effort` 仍为 `unknown`。
+`swarmctl evidence ID` 按请求列出 [ModelKit 推理证据](docs/model-chain.md#观测边界)。例如，`medium` 任务使用 `deepseek/` 模型时，总控和 Worker 都发送 `high`；使用 `openai/` 或其他兼容服务则发送 `medium`。`reasoning_tokens` 区分明确的零和未报告的 `null`。服务只回显请求或返回用量时，`effective_effort` 仍为 `unknown`。使用 `swarmctl evidence ID --summary` 查看分组统计。`swarmctl calibrate worker` 默认只读，追加 `--confirm` 才会逐档消耗额度做[短文本校准](docs/model-chain.md#校准和复核)。
 
 `swarmctl inspect ID` 的 `delivery` 字段返回集成工作区路径，变更已暂存，检查 `git -C <delivery> diff --cached`。默认保留在 `~/.codex/worktrees/swarm-<attempt>/<project>`。按原项目门禁提交和送审。交付目录是 detached HEAD，不要在保存变更前删除。临时 Worker 工作区在完成后移除；交付与集成失败现场、检查点和运行数据库保留，按实际留存要求管理。
 

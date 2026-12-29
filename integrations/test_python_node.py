@@ -76,7 +76,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
         run(*with_sources, ok=False)
         (root / 'jcode').symlink_to('/usr/bin/false')
         result = json.loads(run(*with_sources))
-        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/3' and result['model_access'] == 'direct'
+        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/4' and result['model_access'] == 'direct'
         assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']
         env.pop('DEEPSEEK_API_KEY')
         env.update(SWARM_CONTROLLER_KEY='other', SWARM_WORKER_KEY='other')

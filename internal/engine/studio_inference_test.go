@@ -231,3 +231,15 @@ func TestWorkerDraftProtocol(t *testing.T) {
 		})
 	}
 }
+
+func TestInferenceRejectsSpecificEffortParameter(t *testing.T) {
+	for wire, param := range map[string]string{"responses": "reasoning.effort", "chat/completions": "reasoning_effort", "messages": "output_config.effort"} {
+		for field, want := range map[string]string{param: "effort_unsupported", "other": "rejected"} {
+			body := `{"error":{"code":"unsupported_parameter","param":"` + field + `"}}`
+			resp := &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(body))}
+			if got := inferenceStatus(resp, wire, "deepseek/test"); got != want {
+				t.Errorf("%s %s: got %s", wire, field, got)
+			}
+		}
+	}
+}
