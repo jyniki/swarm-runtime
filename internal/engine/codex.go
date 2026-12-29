@@ -55,7 +55,11 @@ stream_max_retries = 0
 		return nil, e
 	}
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h, "CODEX_HOME=" + h, "SWARM_PROXY=" + req.Token, "NO_PROXY=127.0.0.1", "LANG=en_US.UTF-8"}
-	args := []string{"codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--model", req.Model, "-c", "mcp_servers={}", "--json", "--output-last-message", filepath.Join(dir, "decision.txt"), "-"}
+	args := []string{
+		"codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--model", req.Model,
+		"-c", "mcp_servers={}", "-c", "analytics.enabled=false",
+		"--json", "--output-last-message", filepath.Join(dir, "decision.txt"), "-",
+	}
 	if _, err := execute(ctx, dir, env, []byte(req.Prompt), args...); err != nil {
 		return nil, err
 	}
