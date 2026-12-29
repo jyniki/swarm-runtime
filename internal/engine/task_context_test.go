@@ -197,12 +197,13 @@ func TestWorkerContextDrainsUnknownBeforeReplanning(t *testing.T) {
 						must(t, atomicFile(filepath.Join(dir, "dispatch.json"), raw))
 						stub := t.TempDir()
 						t.Setenv("PATH", stub+":/usr/bin:/bin")
-						reply := jsonBytes(receipt{Protocol: Protocol, ID: a.ID, Fingerprint: digest(raw), Result: Result{Passed: true}})
+						reply := jsonBytes(receipt{Protocol: Protocol, ID: a.ID, Fingerprint: digest(raw), Result: Result{Engine: "git", Passed: true}})
 						must(t, os.WriteFile(filepath.Join(stub, "ssh"), []byte("#!/bin/sh\nfor op do :; done\n[ \"$op\" = node-receipt ] || exit 1\nprintf '%s' '"+string(reply)+"'\n"), 0700))
 					} else {
 						saved := *a
 						saved.Ended = now()
 						saved.Status = "done"
+						saved.Result.Engine = "git"
 						saved.Result.Passed = true
 						must(t, atomicFile(filepath.Join(dir, "receipt.json"), jsonBytes(saved)))
 					}

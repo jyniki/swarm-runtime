@@ -71,6 +71,8 @@ func recoverAttempt(r *Run, a *Attempt, c Config) (Attempt, error) {
 			if res.Path != expected {
 				return saved, errors.New("invalid delivery path")
 			}
+		} else if !res.validWorkerWorkspace(scope) {
+			return saved, errors.New("invalid worker workspace receipt")
 		} else if len(scope) > 0 && len(res.Files) == 0 {
 			return saved, errors.New("missing write evidence")
 		}

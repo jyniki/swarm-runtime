@@ -167,3 +167,96 @@ func TestLayerFSProjectionParity(t *testing.T) {
 		t.Fatal("main checkout changed", state)
 	}
 }
+
+func TestLayerFSCommitWithoutCheckpointCannotPublish(t *testing.T) {
+	c, repo := fixture(t)
+	ctx := t.Context()
+	base, err := verifyBase(ctx, repo, "")
+	must(t, err)
+	r := &Run{ID: uid(), Path: repo, Request: Request{Project: "sample", Base: base}}
+	a := &Attempt{ID: uid(), Node: "local"}
+	must(t, os.MkdirAll(attemptDir(r, a), 0700))
+	job := task("edit", "one", "a")
+	w, err := prepareWorkerWorkspace(ctx, c, r, job, a)
+	must(t, err)
+	defer func() { must(t, removeWT(r, w.dir)) }()
+	w.mount = &Layer{branch: "demo", root: t.TempDir()}
+	must(t, os.WriteFile(filepath.Join(w.dir, "a"), []byte("demo"), 0600))
+	tools := t.TempDir()
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, reply := range []string{`{}`, `{"commit":false}`, `{"commit":" "}`, `{"commit":"bogus"}`} {
+		must(t, os.WriteFile(filepath.Join(tools, "layerfs"), []byte("#!/bin/sh\necho '"+reply+"'\n"), 0700))
+		var res Result
+		err = w.candidate(ctx, job, a, &res)
+		if err == nil || !strings.Contains(err.Error(), "checkpoint") || res.Checkpoint != "" || res.Patch != "" || res.Hash != "" {
+			t.Fatalf("invalid checkpoint published: %s %+v %v", reply, res, err)
+		}
+	}
+}
+
+func TestStudioWorkspaceReceipt(t *testing.T) {
+	a := &Attempt{ID: uid(), Kind: "worker", Node: "local", Task: "edit", Status: "done", Result: Result{Engine: "layerfs", Checkpoint: strings.Repeat("12", 33), Passed: true, Files: []string{"demo"}}}
+	r := &Run{ID: uid(), Attempts: []*Attempt{a}}
+	view := func(client string) object {
+		return scopedSnapshot(&Grant{Client: client}, runSnapshot{Run: r})["attempts"].([]object)[0]["result"].(object)
+	}
+	if v := view("studio"); v["engine"] != "layerfs" || v["checkpoint_recorded"] != true || strings.Contains(string(jsonBytes(v)), a.Result.Checkpoint) {
+		t.Fatal(v)
+	}
+	if v := view("multica"); v["engine"] != nil || v["checkpoint_recorded"] != nil {
+		t.Fatal(v)
+	}
+	a.Result.Checkpoint = ""
+	if v := view("studio"); v["checkpoint_recorded"] != false {
+		t.Fatal(v)
+	}
+	a.Result.Files = nil
+	if v := view("studio"); v["engine"] != "layerfs" || v["checkpoint_recorded"] != nil {
+		t.Fatal(v)
+	}
+	r.Tasks = []Task{{ID: a.Task, Write: []string{"demo"}}}
+	a.Status = "failed"
+	if v := view("studio"); v["checkpoint_recorded"] != false {
+		t.Fatal(v)
+	}
+	a.Result.Engine = "git"
+	if v := view("studio"); v["engine"] != "git" || v["checkpoint_recorded"] != nil {
+		t.Fatal(v)
+	}
+	a.Kind = "reuse"
+	if v := view("studio"); v["engine"] != nil {
+		t.Fatal(v)
+	}
+	a.Kind = "worker"
+	a.Result.Engine = "private-path"
+	if v := view("studio"); v["engine"] != nil {
+		t.Fatal(v)
+	}
+}
+
+func TestLayerFSRemoteCheckpoint(t *testing.T) {
+	job := dispatch{ID: uid(), Task: Task{Write: []string{"demo"}}}
+	raw := jsonBytes(job)
+	check := func(engine, checkpoint string) error {
+		b := jsonBytes(receipt{ID: job.ID, Protocol: Protocol, Fingerprint: digest(raw), Result: Result{Engine: engine, Passed: true, Checkpoint: checkpoint}})
+		_, err := readNodeReceipt(job, raw, b)
+		return err
+	}
+	valid := strings.Repeat("12", 33)
+	must(t, check("layerfs", valid))
+	must(t, check("git", ""))
+	for _, bad := range []string{valid[:65], valid + "a", strings.Repeat("A", 66)} {
+		if check("layerfs", bad) == nil {
+			t.Fatal("invalid checkpoint accepted")
+		}
+	}
+	if check("", "") == nil || check("other", "") == nil || check("layerfs", "") == nil || check("layerfs", "bogus") == nil || check("git", valid) == nil {
+		t.Fatal("invalid remote checkpoint accepted")
+	}
+	job.Task.Write = nil
+	raw = jsonBytes(job)
+	must(t, check("layerfs", ""))
+	if check("layerfs", valid) == nil {
+		t.Fatal("read-only worker returned a checkpoint")
+	}
+}

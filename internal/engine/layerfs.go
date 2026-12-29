@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/jyniki/swarm-runtime/internal/workspace"
 )
+
+var layerCommitID = regexp.MustCompile(`^[a-f0-9]{66}$`)
 
 type Layer struct{ root, project, branch, path string }
 

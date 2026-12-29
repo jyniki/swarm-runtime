@@ -10,6 +10,13 @@ import (
 	"github.com/jyniki/swarm-runtime/internal/workspace"
 )
 
+func (res Result) validWorkerWorkspace(write []string) bool {
+	if res.Engine == "layerfs" && len(write) > 0 {
+		return layerCommitID.MatchString(res.Checkpoint)
+	}
+	return one(res.Engine, "git", "layerfs") && res.Checkpoint == ""
+}
+
 type workerWorkspace struct {
 	repo              *Run
 	dir, output, tree string
@@ -82,8 +89,8 @@ func (w *workerWorkspace) candidate(ctx context.Context, t Task, a *Attempt, ret
 	if len(t.Write) > 0 && len(b) == 0 {
 		return errors.New("writer produced no change")
 	}
-	ret.Files, ret.Hash = delta.Files, delta.Hash
 	if len(b) == 0 {
+		ret.Files, ret.Hash = delta.Files, delta.Hash
 		return nil
 	}
 	if w.mount != nil {
@@ -91,8 +98,16 @@ func (w *workerWorkspace) candidate(ctx context.Context, t Task, a *Attempt, ret
 		if err != nil {
 			return err
 		}
-		ret.Checkpoint, _ = checkpoint["commit"].(string)
+		id, _ := checkpoint["commit"].(string)
+		if !layerCommitID.MatchString(id) {
+			return errors.New("layerfs: invalid checkpoint receipt")
+		}
+		ret.Checkpoint = id
 	}
-	ret.Patch = filepath.Join(attemptDir(w.repo, a), "candidate.patch")
-	return atomicFile(ret.Patch, b)
+	patch := filepath.Join(attemptDir(w.repo, a), "candidate.patch")
+	if err := atomicFile(patch, b); err != nil {
+		return err
+	}
+	ret.Files, ret.Hash, ret.Patch = delta.Files, delta.Hash, patch
+	return nil
 }

@@ -171,6 +171,9 @@ func readNodeReceipt(job dispatch, raw, b []byte) (Result, error) {
 	if !out.Result.Passed {
 		return Result{}, fmt.Errorf("%w: missing pass evidence", recovery.ErrUnknown)
 	}
+	if !out.Result.validWorkerWorkspace(job.Task.Write) {
+		return Result{}, fmt.Errorf("%w: invalid worker workspace receipt", recovery.ErrUnknown)
+	}
 	return out.Result, nil
 }
 func node(ctx context.Context, c Config, raw []byte, inspect bool) (receipt, error) {
