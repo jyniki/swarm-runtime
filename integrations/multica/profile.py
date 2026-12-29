@@ -31,7 +31,7 @@ def configured_policy(policy):
     if not isinstance(policy, dict):
         return False
     fields = dict(policy)
-    for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', 'chat/completions')]:
+    for role, agent in [('controller', 'codex'), ('worker', 'jcode')]:
         binding = fields.pop(role, None)
         if not isinstance(binding, dict):
             return False
@@ -40,10 +40,13 @@ def configured_policy(policy):
                 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)+', model)):
             return False
         provider, _, identifier = model.partition('/')
+        protocol = binding.get('protocol')
+        allowed = ('responses',) if role == 'controller' else ('responses', 'chat/completions', 'messages')
         if (provider.lower() in ('group', 'unknown') or identifier == 'unknown'
+                or protocol not in allowed or protocol == 'messages' and provider != 'deepseek'
                 or binding != dict(agent=agent, provider=provider, model=model, protocol=protocol)):
             return False
-    return fields == dict(policy_version='native/5', classifier='swarm/task-v2', effort='auto')
+    return fields == dict(policy_version='native/6', classifier='swarm/task-v2', effort='auto')
 
 
 def unique_fields(pairs):

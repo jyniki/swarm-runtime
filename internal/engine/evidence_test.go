@@ -51,12 +51,12 @@ func TestIndividualModelEvidenceRequired(t *testing.T) {
 	row := Route{Kind: "worker", Turn: 1, PolicyFingerprint: digest([]byte("policy")), Model: testWorkerModel, Agent: "jcode", Provider: "deepseek", Protocol: "chat/completions", Status: 200, Requested: "low", Target: "medium", Reason: "acceptance", Sent: "high", Effective: "unknown", Routed: testWorkerModel, Served: "deepseek-flash"}
 	row.Mapped = "high"
 	row.observeEffort(nil, modelkit.Observation{})
-	must(t, verifyRoutes([]Route{row}, testWorkerModel))
+	must(t, verifyRoutes([]Route{row}, testWorkerModel, "chat/completions"))
 	next := row
 	next.Requested = "high"
 	next.Effective = "low"
 	next.Source = "confirmed"
-	must(t, verifyRoutes([]Route{row, next}, testWorkerModel))
+	must(t, verifyRoutes([]Route{row, next}, testWorkerModel, "chat/completions"))
 	for name, change := range map[string]func(*Route){
 		"missing source":   func(r *Route) { r.Source = "" },
 		"wrong mapping":    func(r *Route) { r.Mapped = "medium" },
@@ -70,14 +70,14 @@ func TestIndividualModelEvidenceRequired(t *testing.T) {
 	} {
 		changed := next
 		change(&changed)
-		if verifyRoutes([]Route{row, changed}, testWorkerModel) == nil {
+		if verifyRoutes([]Route{row, changed}, testWorkerModel, "chat/completions") == nil {
 			t.Errorf("accepted %s drift during tool continuation", name)
 		}
 	}
 	for _, model := range []string{"", "unknown", testControllerModel, "foreign/deepseek-flash", "other"} {
 		unsupported := row
 		unsupported.Served = model
-		if verifyRoutes([]Route{row, unsupported}, testWorkerModel) == nil {
+		if verifyRoutes([]Route{row, unsupported}, testWorkerModel, "chat/completions") == nil {
 			t.Errorf("accepted missing or foreign served model %q", model)
 		}
 	}

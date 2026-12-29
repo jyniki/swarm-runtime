@@ -89,7 +89,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	if err != nil || p.Policy == "" || policy.Fingerprint != p.Policy {
 		return result, errQuestionConflict
 	}
-	payload, _, err := relayBody(jsonBytes(object{"model": c.Providers.ControllerModel, "input": string(p.Input), "instructions": questionInstructions, "tools": []string{}, "tool_choice": "none", "store": false, "stream": false, "max_output_tokens": 1200}), c.Providers.ControllerModel)
+	payload, _, err := relayBody(jsonBytes(object{"model": c.Providers.ControllerModel, "input": string(p.Input), "instructions": questionInstructions, "tools": []string{}, "tool_choice": "none", "store": false, "stream": false, "max_output_tokens": 1200}), c.Providers.ControllerModel, c.Providers.ControllerProtocol)
 	if err != nil {
 		return result, err
 	}
@@ -139,7 +139,7 @@ func askController(ctx context.Context, c Config, p questionPrompt) (questionRes
 	}
 	rows := []Route{row}
 
-	if verifyRoutes(rows, c.Providers.ControllerModel) != nil || !sameModel(c.Providers.ControllerModel, row.Served) {
+	if verifyRoutes(rows, c.Providers.ControllerModel, c.Providers.ControllerProtocol) != nil || !sameModel(c.Providers.ControllerModel, row.Served) {
 		return result, errQuestionUnknown
 	}
 	var text string

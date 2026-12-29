@@ -26,6 +26,7 @@ type dispatch struct {
 	ModelPolicy                    string `json:"model_policy,omitempty"`
 	ModelAccess                    string `json:"model_access,omitempty"`
 	WorkerModel                    string `json:"worker_model,omitempty"`
+	WorkerProtocol                 string `json:"worker_protocol,omitempty"`
 	CommanderAdapter               string `json:"commander_adapter"`
 	WorkerAdapter                  string `json:"worker_adapter"`
 	ProviderProfile                string `json:"provider_profile"`
@@ -57,8 +58,9 @@ func remote(ctx context.Context, c Config, r *Run, t Task, a *Attempt, evidence 
 		job.ModelPolicy = r.ModelPolicy
 		job.ModelAccess = n.modelAccess()
 		job.WorkerModel = r.WorkerModel
+		job.WorkerProtocol = r.WorkerProtocol
 		policy, err := checkRoutes(ctx, c)
-		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel {
+		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel || job.WorkerProtocol != c.Providers.WorkerProtocol {
 			return Result{}, errors.New("worker model policy changed")
 		}
 		job.Revision = r.Revision
@@ -148,6 +150,11 @@ func readNodeReceipt(job dispatch, raw, b []byte) (Result, error) {
 	var out receipt
 	if e := decode(b, &out); e != nil || out.Protocol != Protocol || out.Fingerprint != digest(raw) || out.ID != job.ID || out.Result.Path != "" || out.Result.Patch != "" {
 		return Result{}, recovery.ErrUnknown
+	}
+	for _, row := range out.Result.Routes {
+		if job.ModelPolicy == "" || row.PolicyFingerprint != job.ModelPolicy || row.Kind != "worker" || row.Agent != adapter.Jcode || row.Model != job.WorkerModel || row.Protocol != job.WorkerProtocol || row.Provider != adapter.ModelProvider(job.WorkerModel) || !adapter.ValidBinding(row.Agent, row.Model, row.Protocol) {
+			return Result{}, recovery.ErrUnknown
+		}
 	}
 	if d := out.Result.JcodeDiagnostic; d != nil && (out.Error == "" || job.ModelPolicy == "" || !d.Valid()) {
 		return Result{}, recovery.ErrUnknown
@@ -344,7 +351,7 @@ func fetchCandidate(ctx context.Context, path, remote, id string, res Result) er
 func receiveCandidate(ctx context.Context, n Node, r *Run, a *Attempt, res *Result) error {
 	t := r.task(a.Task)
 	if one(t.Action, "", "jcode") {
-		if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || !adapter.ValidModel(r.WorkerModel) || verifyRoutes(res.Routes, r.WorkerModel) != nil {
+		if len(r.ModelPolicy) != 64 || !hashRE.MatchString(r.ModelPolicy) || !adapter.ValidModel(r.WorkerModel) || verifyRoutes(res.Routes, r.WorkerModel, r.WorkerProtocol) != nil {
 			return fmt.Errorf("%w: unverified remote worker model", recovery.ErrUnknown)
 		}
 		expected := assessWorker(t, r.Revision)

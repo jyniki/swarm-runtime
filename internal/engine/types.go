@@ -344,6 +344,7 @@ type Attempt struct {
 type Run struct {
 	RevisionPending bool              `json:"revision_pending,omitempty"`
 	WorkerModel     string            `json:"worker_model,omitempty"`
+	WorkerProtocol  string            `json:"worker_protocol,omitempty"`
 	Goal            *GoalState        `json:"goal,omitempty"`
 	ModelPolicy     string            `json:"model_policy,omitempty"`
 	CancelRequested bool              `json:"cancel_requested,omitempty"`

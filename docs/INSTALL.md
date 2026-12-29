@@ -29,6 +29,8 @@ After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and reta
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "controller_model": "your-provider/your-controller-model",
+    "controller_protocol": "responses",
+    "worker_protocol": "chat/completions",
     "worker_model": "your-provider/your-worker-model"
   }
 }

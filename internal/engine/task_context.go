@@ -65,7 +65,7 @@ func (r *Run) workerInput(t Task, a *Attempt) (workerInput, error) {
 	if r.Goal != nil {
 		goalID, goalRevision = r.Goal.ID, r.Goal.Revision
 	}
-	input.hash = digest(jsonBytes([]any{r.ID, goalID, goalRevision, r.Request.Project, r.Origin, r.Request.Base, r.Revision, r.Epoch, r.ModelPolicy, r.WorkerModel, t, input.instructions, input.evidence, sources}))
+	input.hash = digest(jsonBytes([]any{r.ID, goalID, goalRevision, r.Request.Project, r.Origin, r.Request.Base, r.Revision, r.Epoch, r.ModelPolicy, r.WorkerModel, r.WorkerProtocol, t, input.instructions, input.evidence, sources}))
 	return input, nil
 }
 

@@ -79,7 +79,8 @@ def live_preflight(exe):
         assert invoke(False)['providers'] == 'invalid'
         source.write_text(json.dumps(config))
         official = dict(controller='https://api.deepseek.com/v1/', worker='https://api.deepseek.com/v1',
-                        controller_model='deepseek/code', worker_model='deepseek/work')
+                        controller_model='deepseek/code', worker_model='deepseek/work',
+                        controller_protocol='responses', worker_protocol='chat/completions')
         source.write_text(json.dumps(official))
         flags = ('--controller-key-env', 'DEEPSEEK_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY')
         assert invoke(False, ('--preflight', *flags))['missing_keys'] == ['DEEPSEEK_API_KEY']
@@ -87,6 +88,13 @@ def live_preflight(exe):
         confirmed = invoke(True, ('--preflight', *flags))
         assert confirmed['key_sources'] == dict.fromkeys(('controller', 'worker'), 'DEEPSEEK_API_KEY')
         assert confirmed['policy_fingerprint'] == invoke(True)['policy_fingerprint']
+        custom = dict(config, controller_model='lab/planner', worker='https://api.deepseek.com/anthropic',
+                      worker_model='deepseek/work', worker_protocol='messages')
+        source.write_text(json.dumps(custom))
+        selected = invoke(True, ('--preflight', *flags[2:]))
+        assert selected['key_sources'] == dict(controller='SWARM_CONTROLLER_KEY', worker='DEEPSEEK_API_KEY')
+        assert selected['policy_fingerprint'] != confirmed['policy_fingerprint']
+        assert invoke(False, ('--preflight', *flags))['providers'] == 'invalid'
         source.write_text(json.dumps(official | {'worker':upstream.url}))
         assert invoke(False, ('--execute', '--output', home/'out', *flags,
                               '--expect-policy', confirmed['policy_fingerprint']))['providers'] == 'invalid'
@@ -105,7 +113,8 @@ def native_sources(exe):
         path = root/'state/config.json'
         cfg = json.loads(path.read_bytes())
         cfg['providers'] = dict(controller='https://api.openai.com/v1/', controller_model='openai/code',
-                                worker='https://api.deepseek.com/v1', worker_model='deepseek/work')
+                                worker='https://api.deepseek.com/v1', worker_model='deepseek/work',
+                                controller_protocol='responses', worker_protocol='chat/completions')
         flags = ['--controller-key-env', 'OPENAI_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
 
         def invoke(action, args, success=False):
@@ -131,6 +140,11 @@ def native_sources(exe):
         env['DEEPSEEK_API_KEY'] = 'eyJPRIVATE_WRONG'
         assert invoke('route-check', flags)['route_checks'][1]['code'] == 'invalid_key'
         env['DEEPSEEK_API_KEY'] = 'PRIVATE_WORK'
+        cfg['providers'].update(worker='https://api.deepseek.com/anthropic', worker_protocol='messages')
+        assert invoke('route-check', flags, True)['routing']['worker']['protocol'] == 'messages'
+        cfg['providers'].update(worker=upstream.url.removesuffix('/v1') + '/anthropic')
+        assert invoke('route-check', flags)['route_checks'][1]['code'] == 'invalid_key'
+        cfg['providers'].update(worker_protocol='chat/completions')
         for endpoint, model in [(upstream.url, 'deepseek/work'), ('https://api.deepseek.com.invalid/v1', 'deepseek/work'),
                                 ('https://api.deepseek.com/v1', 'openai/work')]:
             cfg['providers'].update(worker=endpoint, worker_model=model)
@@ -171,7 +185,8 @@ def managed_restart(exe):
                 config.write_text('{"url":"PRIVATE_URL"}')
             if expected == 'valid':
                 config.write_text(json.dumps(dict(controller='https://api.deepseek.com/v1', worker='https://api.deepseek.com/v1',
-                                                   controller_model='deepseek/code', worker_model='deepseek/work')))
+                                                   controller_model='deepseek/code', worker_model='deepseek/work',
+                                                   controller_protocol='responses', worker_protocol='chat/completions')))
                 config.chmod(0o600)
             root = home/'service'
             root.mkdir(mode=0o700)
@@ -203,7 +218,8 @@ def managed_restart(exe):
         config = home/'.config/swarm/providers.json'
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps(dict(controller='https://api.deepseek.com/v1', worker='https://api.deepseek.com/v1',
-                                          controller_model='deepseek/code', worker_model='deepseek/work')))
+                                          controller_model='deepseek/code', worker_model='deepseek/work',
+                                          controller_protocol='responses', worker_protocol='chat/completions')))
         config.chmod(0o600)
         tools = home/'.local/bin'
         tools.mkdir(parents=True)
@@ -221,7 +237,7 @@ def managed_restart(exe):
                 assert service.poll() is None and 'PRIVATE_' not in marker.read_text()
                 ready = json.loads(marker.read_text())
                 assert ready['key_sources'] == dict.fromkeys(('controller', 'worker'), 'DEEPSEEK_API_KEY')
-                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/5'
+                assert ready['sha256'] == digest and ready['policy']['provider_version'] == 'native/6'
                 assert managed_live.client(root, exe, ready)[0]('list') in (None, [])
                 _, restored = managed_live.restart_coordinator(root, exe, ready)
                 assert restored('list') in (None, [])
@@ -253,21 +269,26 @@ def check(exe):
             assert not upstream.records
             return report['routing']
 
-        probe(dict.fromkeys(fixture.ROLES, 'missing_endpoint'))
+        empty = probe(dict.fromkeys(fixture.ROLES, 'missing_endpoint'))
+        assert all(empty[role]['protocol'] == 'unknown' for role in fixture.ROLES)
         cfg['providers'] = fixture.endpoints(upstream.url)
         route = probe({})
-        assert route['provider_version'] == 'native/5' and route['policy_fingerprint']
+        assert route['provider_version'] == 'native/6' and route['policy_fingerprint']
         assert route['classifier'] == 'swarm/task-v2' and 'classifier_configured' not in route
         assert fixture.ROLES == ('controller', 'worker')
         for model, levels in [('deepseek/deepseek-v4-pro', ['low', 'high', 'max']),
                               ('openai/gpt-6.3-astra', ['low', 'medium', 'high', 'xhigh']),
                               ('vendor/nested/agent', ['low', 'medium', 'high', 'xhigh'])]:
             cfg['providers'].update(controller_model=model, worker_model=model)
-            policy = probe({})
-            assert policy['controller']['reasoning_levels'] == policy['worker']['reasoning_levels'] == levels
-            for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', 'chat/completions')]:
-                assert policy[role] == dict(agent=agent, provider=model.partition('/')[0], protocol=protocol,
-                                            expected_model=model, reasoning_levels=levels, status='configured')
+            fingerprints = set()
+            for worker_protocol in ('chat/completions', 'responses'):
+                cfg['providers']['worker_protocol'] = worker_protocol
+                policy = probe({})
+                assert policy['policy_fingerprint'] not in fingerprints
+                fingerprints.add(policy['policy_fingerprint'])
+                for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', worker_protocol)]:
+                    assert policy[role] == dict(agent=agent, provider=model.partition('/')[0], protocol=protocol,
+                                                expected_model=model, reasoning_levels=levels, status='configured')
         cfg['providers'] = fixture.endpoints(upstream.url)
         for role in fixture.ROLES:
             field = role + '_model'
@@ -289,7 +310,7 @@ def check(exe):
     for models in (fixture.MODELS, {'controller': 'deepseek/deepseek-v4-pro', 'worker': 'openai/gpt-6.3-astra'}):
         report = fixture.replay(exe, models=models)
         assert fixture.replay_passed(report), report
-    print('PASS: native/5 diagnostics, policy drift, task routing and 429 handling; one request per generation')
+    print('PASS: native/6 diagnostics, policy drift, task routing and 429 handling; one request per generation')
 
 
 if __name__ == '__main__':

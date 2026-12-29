@@ -142,9 +142,20 @@ def demo_providers(home, *, check_keys=True, provider_file=None, key_sources=Non
         providers = json.loads(raw, object_pairs_hook=unique_fields)
     roles = {'controller', 'worker'}
     models = {role + '_model' for role in roles}
-    if (not isinstance(providers, dict) or set(providers) != roles | models
+    protocols = {role + '_protocol' for role in roles}
+    if (not isinstance(providers, dict) or set(providers) != roles | models | protocols
             or not all(isinstance(value, str) and value.strip() for value in providers.values())):
-        raise ValueError('Invalid provider endpoints or model fields')
+        raise ValueError('Invalid provider endpoints, models or protocols')
+    if (providers['controller_protocol'] != 'responses'
+            or providers['worker_protocol'] not in ('responses', 'chat/completions', 'messages')):
+        raise ValueError('Invalid provider protocol')
+    messages_url = 'https://api.deepseek.com/anthropic'
+    if providers['worker_protocol'] == 'messages':
+        endpoint = providers['worker']
+        local = re.fullmatch(r'https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?/anthropic/?', endpoint)
+        if (not providers['worker_model'].startswith('deepseek/')
+                or endpoint not in (messages_url, messages_url + '/') and not (local and 0 < int(local[1] or '1') <= 65535)):
+            raise ValueError('Invalid messages binding')
     for key in models:
         model = providers[key]
         provider, _, identifier = model.partition('/')
@@ -159,7 +170,7 @@ def demo_providers(home, *, check_keys=True, provider_file=None, key_sources=Non
         if source not in ('OPENAI_API_KEY', 'DEEPSEEK_API_KEY'):
             raise ValueError('Unsupported provider key source')
         service = source.removesuffix('_API_KEY').lower()
-        endpoint = f'https://api.{service}.com/v1'
+        endpoint = messages_url if providers[role + '_protocol'] == 'messages' else f'https://api.{service}.com/v1'
         if providers[role] not in (endpoint, endpoint + '/') or not providers[role + '_model'].startswith(service + '/'):
             raise ValueError('Official key requires matching service and model')
     if not check_keys:

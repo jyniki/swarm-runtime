@@ -151,6 +151,10 @@ func (provider nativeProviderAdapter) checkCatalog(ctx context.Context) ([]model
 	type destination struct{ endpoint, key string }
 	groups := map[destination][]int{}
 	for i, address := range []string{endpoints.Controller, endpoints.Worker} {
+		if rows[i].Role == "worker" && endpoints.WorkerProtocol == "messages" {
+			rows[i].Status = "unsupported"
+			continue
+		}
 		key, problem := provider.key(rows[i].Role)
 		if problem != "" {
 			return nil, errProviders

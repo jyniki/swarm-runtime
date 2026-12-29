@@ -88,7 +88,7 @@ def check_failure(attempt):
 
 
 def verify_routes(attempts, calls, policy):
-    assert policy['provider_version'] == 'native/5' and policy['classifier'] == 'swarm/task-v2'
+    assert policy['provider_version'] == 'native/6' and policy['classifier'] == 'swarm/task-v2'
     assert 'classifier_configured' not in policy
     targets = dict(bounded='low', acceptance='medium', dependencies='high', cross_file='high', wide_scope='max',
                    complex_goal='high', revision='high', candidate='high')
@@ -97,12 +97,14 @@ def verify_routes(attempts, calls, policy):
     effective_levels = ('unknown', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent')
     decisions = {}
     requests = {}
-    for role, agent, protocol in [('controller', 'codex', 'responses'), ('worker', 'jcode', 'chat/completions')]:
+    for role, agent in [('controller', 'codex'), ('worker', 'jcode')]:
         binding = policy[role]
         provider, _, identifier = binding['expected_model'].partition('/')
         assert provider and identifier and provider.lower() not in ('unknown', 'group') and identifier != 'unknown', f"{role}: model binding"
         assert binding.get('provider') == provider and binding.get('agent') == agent, f"{role}: provider binding"
-        assert binding.get('protocol') == protocol, f"{role}: protocol binding"
+        allowed = ('responses',) if role == 'controller' else ('responses', 'chat/completions', 'messages')
+        assert binding.get('protocol') in allowed, f"{role}: protocol binding"
+        assert binding['protocol'] != 'messages' or provider == 'deepseek', f"{role}: messages provider"
     expected = {
         i: ("worker" if a["kind"] == "worker" else "controller", a["node"])
         for i, a in enumerate(attempts, 1) if a["kind"] != "integration"

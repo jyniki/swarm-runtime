@@ -16,7 +16,7 @@ import (
 	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
-const workerChannelVersion = "worker/2"
+const workerChannelVersion = "worker/3"
 
 var errWorkerChannel = errors.New("worker grant unavailable")
 var errMissingWorkerReceipt = errors.New("worker channel ended before receipt")
@@ -95,16 +95,16 @@ func serveWorkerChannel(ctx context.Context, c Config, in io.Reader, out io.Writ
 	if decode(raw, &job) != nil || job.Protocol != Protocol || job.Instance != c.Instance || job.Version != Version || len(job.ModelPolicy) != 64 || !hashRE.MatchString(job.ModelPolicy) || !one(job.Task.Action, "", "jcode") {
 		return errWorkerChannel
 	}
-	if !adapter.ValidModel(job.WorkerModel) || !one(job.ModelAccess, "coordinator", "direct") {
+	if !adapter.ValidBinding(adapter.Jcode, job.WorkerModel, job.WorkerProtocol) || !one(job.ModelAccess, "coordinator", "direct") {
 		return errWorkerChannel
 	}
 	peer := newWorkerChannel(reader, out, digest(raw))
 	if job.ModelAccess == "coordinator" {
 		peer.policy = job.ModelPolicy
-		c.Providers = adapter.Endpoints{WorkerModel: job.WorkerModel}
+		c.Providers = adapter.Endpoints{WorkerModel: job.WorkerModel, WorkerProtocol: job.WorkerProtocol}
 		c.adapters = nil
 		c.keySources = providerSources{}
-	} else if c.Providers.WorkerModel != job.WorkerModel {
+	} else if c.Providers.WorkerModel != job.WorkerModel || job.WorkerProtocol != c.Providers.WorkerProtocol {
 		return errWorkerChannel
 	}
 	c.workerQuota = &workerQuota{peer: peer}
@@ -216,7 +216,7 @@ func coordinateWorker(ctx context.Context, c Config, job dispatch, raw []byte, i
 	var relay *Relay
 	if job.ModelAccess == "coordinator" {
 		policy, err := checkRoutes(ctx, c)
-		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel {
+		if err != nil || policy.Fingerprint != job.ModelPolicy || job.WorkerModel != c.Providers.WorkerModel || job.WorkerProtocol != c.Providers.WorkerProtocol {
 			return nil, errWorkerChannel
 		}
 		r := &Run{ID: job.Run, ModelPolicy: job.ModelPolicy, Tasks: []Task{job.Task}, Revision: job.Revision}

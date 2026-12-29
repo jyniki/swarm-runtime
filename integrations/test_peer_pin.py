@@ -54,7 +54,8 @@ def main():
         sources = dict(controller='DEEPSEEK_API_KEY', worker='DEEPSEEK_API_KEY')
         entry.write_text(peer_runner(release, digest, sources=sources, access='direct') + NODE_WRAPPER)
         providers = dict.fromkeys(('controller', 'worker'), 'https://api.deepseek.com/v1')
-        providers.update(controller_model='deepseek/plan', worker_model='deepseek/work')
+        providers.update(controller_model='deepseek/plan', worker_model='deepseek/work',
+                         controller_protocol='responses', worker_protocol='chat/completions')
         config.write_text(json.dumps(providers))
         config.chmod(0o600)
         missing = invoke('node-worker')

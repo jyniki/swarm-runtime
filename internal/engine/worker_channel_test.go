@@ -32,7 +32,7 @@ func TestCoordinatorRejectsUnboundAndRepeatedGenerations(t *testing.T) {
 	c.Providers = nativeEndpoints(t, up.URL)
 	policy, err := checkRoutes(t.Context(), c)
 	must(t, err)
-	job := dispatch{ID: uid(), Run: uid(), Task: task("read", "jcode"), ModelAccess: "coordinator", WorkerModel: testWorkerModel, ModelPolicy: policy.Fingerprint}
+	job := dispatch{ID: uid(), Run: uid(), Task: task("read", "jcode"), ModelAccess: "coordinator", WorkerModel: testWorkerModel, WorkerProtocol: c.Providers.WorkerProtocol, ModelPolicy: policy.Fingerprint}
 	dir := filepath.Join(runDir(job.Run), job.ID)
 	must(t, os.MkdirAll(dir, 0700))
 	raw := jsonBytes(job)
@@ -41,6 +41,13 @@ func TestCoordinatorRejectsUnboundAndRepeatedGenerations(t *testing.T) {
 		return "generate" + stamp + " " + base64.StdEncoding.EncodeToString(jsonBytes(object{"model": model, "messages": []object{{"role": "user", "content": "sample"}}})) + "\n"
 	}
 	valid := request(testWorkerModel)
+	drift := job
+	drift.WorkerProtocol = "responses"
+	changed := jsonBytes(drift)
+	if _, err := coordinateWorker(t.Context(), c, drift, changed, strings.NewReader(strings.Replace(valid, digest(raw), digest(changed), 1)), io.Discard); err == nil || countRequests(job.Run) != 0 {
+		t.Fatal("protocol drift allowed")
+	}
+
 	for _, line := range []string{"grant" + stamp + "\n", request(testControllerModel), strings.Replace(valid, stamp, " wrong 1", 1), strings.Replace(valid, stamp, stamp+"0", 1)} {
 		if _, err := coordinateWorker(t.Context(), c, job, raw, strings.NewReader(line), io.Discard); err == nil || countRequests(job.Run) != 0 {
 			t.Fatal("invalid generation admitted")
@@ -275,5 +282,19 @@ func TestWorkerReceiptFrameBoundary(t *testing.T) {
 				t.Fatalf("reply length %d, error %v, want %v", len(reply), err, test.want)
 			}
 		})
+	}
+}
+
+func TestFailedRemoteRouteBinding(t *testing.T) {
+	job := dispatch{ID: uid(), ModelPolicy: strings.Repeat("c", 64), WorkerModel: testWorkerModel, WorkerProtocol: "chat/completions", ModelAccess: "direct"}
+	raw := jsonBytes(job)
+	row := Route{Agent: "jcode", Kind: "worker", Model: testWorkerModel, Provider: "deepseek", PolicyFingerprint: job.ModelPolicy, Protocol: job.WorkerProtocol, Failure: "quota_exhausted"}
+	out := receipt{ID: job.ID, Protocol: Protocol, Fingerprint: digest(raw), Result: Result{Routes: []Route{row}}, Error: "failed"}
+	if _, err := readNodeReceipt(job, raw, jsonBytes(out)); err == nil || errors.Is(err, recovery.ErrUnknown) {
+		t.Fatal("lost confirmed failure")
+	}
+	out.Result.Routes[0].Protocol = "responses"
+	if _, err := readNodeReceipt(job, raw, jsonBytes(out)); !errors.Is(err, recovery.ErrUnknown) {
+		t.Fatal("accepted drifted failure")
 	}
 }

@@ -285,7 +285,7 @@ func (en *Engine) checkSnapshot(ctx context.Context, r *Run, cmd Command) error 
 		var outcome Result
 		if one(r.task(target.Task).Action, "", "jcode") {
 			grants, grantErr := loadWorkerGrants(attemptDir(r, target), raw)
-			if grantErr != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy || job.ModelAccess != n.modelAccess() || job.WorkerModel != r.WorkerModel {
+			if grantErr != nil || job.ModelPolicy == "" || job.ModelPolicy != r.ModelPolicy || job.ModelAccess != n.modelAccess() || job.WorkerModel != r.WorkerModel || job.WorkerProtocol != r.WorkerProtocol {
 				return recovery.ErrUnknown
 			}
 			outcome, err = lookupWorkerReceipt(ctx, n, raw, grants)

@@ -112,7 +112,7 @@ func TestRelaySplitEventBoundaries(t *testing.T) {
 			stream := "\ufeff" + created + "\r\r" + tc.event
 			res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"Text/Event-Stream; charset=UTF-8"}}, Body: io.NopCloser(iotest.OneByteReader(strings.NewReader(stream)))}
 			w := httptest.NewRecorder()
-			row := Route{Kind: "controller", Failure: "response_truncated"}
+			row := Route{Protocol: "responses", Kind: "controller", Failure: "response_truncated"}
 			relayResponse(w, res, &row, testControllerModel, func() {})
 			if w.Result().Header.Get("Content-Type") != "text/event-stream" || row.Response != "resp" || row.Failure != tc.failure || w.Body.String() != created+"\n\n"+tc.want {
 				t.Errorf("response=%q failure=%q forwarded=%q", row.Response, row.Failure, w.Body.String())
@@ -151,7 +151,7 @@ func TestRelayOutcome(t *testing.T) {
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
+			r := &Run{WorkerProtocol: "chat/completions", WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}, Tasks: []Task{{ID: "test", Action: "jcode"}}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			a := &Attempt{ID: uid(), Task: "test", Kind: tc.kind, Node: "local", Status: "failed", Error: "jcode: exit status 1"}
 			r.Attempts = []*Attempt{a}
@@ -178,7 +178,7 @@ func TestRelayOutcome(t *testing.T) {
 			if len(report.Rows) != 1 || report.Rows[0].HTTP != 200 || report.Rows[0].Failure != tc.failure || strings.Contains(string(jsonBytes(report)), "PRIVATE") {
 				t.Errorf("unexpected outcome %+v", report.Rows)
 			}
-			if (verifyRoutes(a.Result.Routes, model) == nil) != (tc.failure == "") || r.goalRetryable(a) != (tc.kind == "worker" && tc.failure == "") {
+			if (verifyRoutes(a.Result.Routes, model, strings.TrimPrefix(path, "/")) == nil) != (tc.failure == "") || r.goalRetryable(a) != (tc.kind == "worker" && tc.failure == "") {
 				t.Error("incorrect success or retry eligibility")
 			}
 			if tc.failure != "" {
@@ -215,7 +215,7 @@ func TestGenerationRejectionsAfterLocalAssessment(t *testing.T) {
 			defer up.Close()
 			c := defaults()
 			c.Providers = nativeEndpoints(t, up.URL)
-			r := &Run{WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
+			r := &Run{WorkerProtocol: "chat/completions", WorkerModel: testWorkerModel, ID: uid(), Request: Request{Goal: "local demo"}}
 			must(t, os.MkdirAll(runDir(r.ID), 0700))
 			proxy, err := serveRelay(t.Context(), c, r, &Attempt{ID: uid(), Kind: "worker"})
 			must(t, err)
@@ -248,7 +248,7 @@ func TestGatewayJSON(t *testing.T) {
 		{`{"error":{"type":"rate_limit_error","code":null}}`, "limit_unspecified"},
 		{`{"id":"a","model":"unknown-model"}`, "unexpected upstream model"},
 	} {
-		row := Route{Kind: "worker", Failure: "response_truncated"}
+		row := Route{Protocol: "chat/completions", Kind: "worker", Failure: "response_truncated"}
 		w := httptest.NewRecorder()
 		relayResponse(w, &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}, &row, testWorkerModel, func() {})
 		if row.Failure != tc.failure || (w.Body.Len() == 0) != (tc.failure != "") {
@@ -285,8 +285,9 @@ func TestEffectiveEffortRequiresCompleteMatchingReceipt(t *testing.T) {
 		{"late error", delta + finish + "data: {\"type\":\"error\"}\n\n", []string{"high"}, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			row := Route{Status: 200, Kind: "worker", Failure: "response_truncated", Sent: "high", Effective: "unknown", Routed: testWorkerModel}
+			row := Route{Protocol: "chat/completions", Status: 200, Kind: "worker", Failure: "response_truncated", Sent: "high", Effective: "unknown", Routed: testWorkerModel}
 			if strings.Contains(tc.body, "gpt-6.3-astra") {
+				row.Protocol = "responses"
 				row.Kind, row.Routed = "controller", testControllerModel
 			}
 			header := make(http.Header)
@@ -319,45 +320,45 @@ func TestGatewayLimitEvidence(t *testing.T) {
 		{`{"error":{"type":"rate_limit_exceeded","code":"usage_limit_reached"}}`, "limit_unspecified"},
 		{`{"error":{"type":"usage_limit_reached"}}`, "quota_exhausted"},
 	} {
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), "codex", testControllerModel); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(tc.raw), "responses", testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s, want %s", tc.raw, got, tc.failure)
 		}
 	}
 }
 
-func TestControllerRequiresResponses(t *testing.T) {
+func TestProtocolRequiresResponses(t *testing.T) {
 	const raw = `{"error":{"type":"invalid_request_error","code":null,"message":"OpenAI: gpt-6.3-astra requires Responses for tool calls; this account only supports Chat Completions"}}`
 	for _, tc := range []struct {
-		status            int
-		agent, body, want string
+		status               int
+		protocol, body, want string
 	}{
-		{400, "codex", raw, "responses_required"},
-		{400, "jcode", raw, "gateway rejected"},
-		{400, "codex", raw + `{}`, "gateway rejected"},
-		{400, "codex", raw + strings.Repeat(" ", 64<<10), "gateway rejected"},
-		{400, "codex", strings.Replace(raw, "Completions", "Completions PRIVATE", 1), "gateway rejected"},
-		{400, "codex", strings.Replace(raw, "null", `"other"`, 1), "gateway rejected"},
-		{400, "codex", strings.Replace(raw, "null", `"insufficient_quota"`, 1), "quota_exhausted"},
-		{400, "codex", strings.Replace(raw, "invalid_request_error", "other", 1), "gateway rejected"},
-		{403, "codex", raw, "gateway rejected"},
-		{429, "codex", raw, "limit_unspecified"},
+		{400, "responses", raw, "responses_required"},
+		{400, "chat/completions", raw, "gateway rejected"},
+		{400, "responses", raw + `{}`, "gateway rejected"},
+		{400, "responses", raw + strings.Repeat(" ", 64<<10), "gateway rejected"},
+		{400, "responses", strings.Replace(raw, "Completions", "Completions PRIVATE", 1), "gateway rejected"},
+		{400, "responses", strings.Replace(raw, "null", `"other"`, 1), "gateway rejected"},
+		{400, "responses", strings.Replace(raw, "null", `"insufficient_quota"`, 1), "quota_exhausted"},
+		{400, "responses", strings.Replace(raw, "invalid_request_error", "other", 1), "gateway rejected"},
+		{403, "responses", raw, "gateway rejected"},
+		{429, "responses", raw, "limit_unspecified"},
 	} {
 		res := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
-		if got := rejectedFailure(res.StatusCode, res.Body, tc.agent, testControllerModel); got != tc.want {
-			t.Errorf("%s %d: want %s, got %s", tc.agent, tc.status, tc.want, got)
+		if got := rejectedFailure(res.StatusCode, res.Body, tc.protocol, testControllerModel); got != tc.want {
+			t.Errorf("%s %d: want %s, got %s", tc.protocol, tc.status, tc.want, got)
 		}
 	}
 }
 
 func TestGatewayRejection(t *testing.T) {
-	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), "codex", testControllerModel); got != "gateway rejected" {
+	if got := rejectedFailure(http.StatusForbidden, strings.NewReader(`{"error":{"message":"quota_exhausted"}}`), "responses", testControllerModel); got != "gateway rejected" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct{ code, failure string }{
 		{"rate_limit_exceeded", "rate_limited"}, {"insufficient_quota", "quota_exhausted"}, {"", "limit_unspecified"},
 	} {
 		raw := fmt.Sprintf(`{"error":{"code":%q,"message":"PRIVATE"}}`, tc.code)
-		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), "codex", testControllerModel); got != tc.failure {
+		if got := rejectedFailure(http.StatusTooManyRequests, strings.NewReader(raw), "responses", testControllerModel); got != tc.failure {
 			t.Errorf("%s: got %s", tc.code, got)
 		}
 	}

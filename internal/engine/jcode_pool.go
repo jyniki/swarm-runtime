@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/subtle"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +33,7 @@ type poolStartup struct {
 }
 
 type jPool struct {
+	protocol         string
 	dir, socket, key string
 	refs             int
 	slots            chan struct{}
@@ -108,7 +109,7 @@ func (p *jPool) shutdown() {
 const routePrefix = "[swarm-local-route:"
 
 func (p *jPool) ServeHTTP(w http.ResponseWriter, q *http.Request) {
-	if q.Method != "POST" || q.URL.Path != "/v1/chat/completions" || subtle.ConstantTimeCompare([]byte(q.Header.Get("Authorization")), []byte("Bearer "+p.key)) != 1 {
+	if q.Method != "POST" || q.URL.Path != "/v1/"+p.protocol || !relayAuthorized(q, p.protocol, p.key) {
 		http.Error(w, "invalid transport", 403)
 		return
 	}
@@ -117,18 +118,8 @@ func (p *jPool) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "invalid body", 400)
 		return
 	}
-	var request struct {
-		Messages []struct {
-			Role    string
-			Content json.RawMessage
-		}
-	}
-	if json.Unmarshal(body, &request) != nil || len(request.Messages) == 0 || request.Messages[0].Role != "system" {
-		http.Error(w, "no route", 403)
-		return
-	}
-	var system string
-	if json.Unmarshal(request.Messages[0].Content, &system) != nil || !strings.HasPrefix(system, routePrefix) {
+	system := jcodeSystem(body, p.protocol)
+	if !strings.HasPrefix(system, routePrefix) {
 		http.Error(w, "unattributed request denied", 403)
 		return
 	}
@@ -147,7 +138,11 @@ func (p *jPool) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 	clean := bytes.Replace(body, []byte(marker), nil, 1)
 	q.Body = io.NopCloser(bytes.NewReader(clean))
 	q.ContentLength = int64(len(clean))
-	q.Header.Set("Authorization", "Bearer "+relay.token)
+	if p.protocol == "messages" {
+		q.Header.Set("X-Api-Key", relay.token)
+	} else {
+		q.Header.Set("Authorization", "Bearer "+relay.token)
+	}
 	relay.srv.Handler.ServeHTTP(w, q)
 }
 
@@ -158,7 +153,7 @@ func startJcodePool(ctx context.Context, c Config) (*jPool, error) {
 		return nil, e
 	}
 	background, cancel := context.WithCancel(context.WithValue(context.Background(), managedJob{}, true))
-	p := &jPool{dir: dir, socket: filepath.Join(dir, "api.sock"), key: uid() + uid(), cancel: cancel, slots: make(chan struct{}, 4)}
+	p := &jPool{protocol: c.Providers.WorkerProtocol, dir: dir, socket: filepath.Join(dir, "api.sock"), key: uid() + uid(), cancel: cancel, slots: make(chan struct{}, 4)}
 	ok := false
 	defer func() {
 		if !ok {
@@ -171,17 +166,17 @@ func startJcodePool(ctx context.Context, c Config) (*jPool, error) {
 	}
 	p.gateway = &http.Server{Handler: p, ReadHeaderTimeout: 4 * time.Second}
 	go p.gateway.Serve(l)
-	text := fmt.Sprintf("[providers.swarm_native]\ntype=\"openai-compatible\"\nbase_url=\"http://%s/v1\"\napi_key_env=\"SWARM_PROXY\"\ndefault_model=%q\nsupports_reasoning_effort=true\n", l.Addr(), c.Providers.WorkerModel)
-	if e = atomicFile(filepath.Join(dir, "config.toml"), []byte(text)); e != nil {
+	provider, env, e := jcodeTransport(dir, "http://"+l.Addr().String()+"/v1", p.key, c.Providers.WorkerModel, c.Providers.WorkerProtocol)
+	if e != nil {
 		return nil, e
 	}
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "JCODE_HOME=" + dir, "JCODE_NO_TELEMETRY=1", "XDG_CONFIG_HOME=" + dir + "/config", "NO_PROXY=127.0.0.1", "SWARM_PROXY=" + p.key, "LANG=en_US.UTF-8"}
 	daemon := filepath.Join(dir, "jcode.sock")
 	for _, cmd := range []struct {
 		args   []string
 		socket string
 	}{{[]string{"serve"}, daemon}, {[]string{"api-bridge", "--api-socket", p.socket}, p.socket}} {
-		args := append([]string{"jcode", "--no-update", "--no-serverless", "--socket", daemon, "--provider-profile", "swarm_native", "--model", c.Providers.WorkerModel, "--tools", c.JcodeTools}, cmd.args...)
+		args := append([]string{"jcode", "--no-update", "--no-serverless", "--socket", daemon}, provider...)
+		args = append(append(args, "--tools", c.JcodeTools), cmd.args...)
 		p.processes.Add(1)
 		exit := make(chan error, 1)
 		go func() { defer p.processes.Done(); _, err := execute(background, dir, env, nil, args...); exit <- err }()

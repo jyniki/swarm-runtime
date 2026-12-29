@@ -100,9 +100,9 @@ ModelKit maps a task target by the configured model prefix, regardless of the ag
 
 `swarmctl evidence ID` separates `mapped_effort` and `sent_effort` from the response body's `reported_effort`. `reasoning_tokens` preserves a reported zero; missing usage is `null`. `evidence_source` identifies the strongest available signal, in order: `confirmed`, `reported`, `usage`, `mapped`, `unknown`. The optional `Swarm-Effective-Effort` response header is a service declaration, not proof of upstream execution. The required `effective_effort` field remains `unknown` without a valid report.
 
-Before setup, [test one model](docs/model-chain.md) with `swarmctl studio test-model worker BASE_URL PROVIDER/MODEL CLIENT_UUID --confirm`. Use a fresh lowercase UUIDv4 for each check. This sends one short, potentially billable request using only `SWARM_WORKER_KEY`. Use `controller` and `SWARM_CONTROLLER_KEY` for Responses. Only `generated` confirms the expected reply. No project or instance is created.
+Before setup, [test one model](docs/model-chain.md) with `swarmctl studio test-model worker BASE_URL PROVIDER/MODEL PROTOCOL CLIENT_UUID --confirm`. Use a fresh lowercase UUIDv4 for each check. This sends one short, potentially billable request using only `SWARM_WORKER_KEY`. Use `controller` and `SWARM_CONTROLLER_KEY` for Responses. Only `generated` confirms the expected reply. No project or instance is created.
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both URLs and model names. `native/5` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. The controller uses Responses; the worker uses Chat Completions. Changing a name or URL invalidates the preview and prevents an existing run from using the changed policy. Use the API keys from your model provider or gateway. Swarm does not issue these keys. `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` are Runtime environment variable names. For a shared endpoint, both may use the same key if it grants access to both models and APIs. Keep secrets out of JSON. For official OpenAI and DeepSeek endpoints, `route-check`, `doctor` and `serve` can [select existing API key variables per channel](docs/model-chain.md#原生-cli-选择官方变量).
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both URLs and model names. `native/6` requires explicit `provider/model` names. The provider prefix is stripped from the outbound request. Codex requires `responses`. Choose `responses`, `chat/completions`, or `messages` independently for Jcode. Messages requires a `deepseek/` model at `https://api.deepseek.com/anthropic`; enter its ID manually. Other protocols use `/v1`. There is no protocol fallback. Changing a protocol, name or URL invalidates the preview and prevents an existing run from using the changed policy. Use the API keys from your model provider or gateway. Swarm does not issue these keys. `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` are Runtime environment variable names. For a shared endpoint, both may use the same key if it grants access to both models and APIs. Keep secrets out of JSON. For official OpenAI and DeepSeek endpoints, `route-check`, `doctor` and `serve` can [select existing API key variables per channel](docs/model-chain.md#原生-cli-选择官方变量).
 
 `route-check` and `doctor` distinguish an absent key (`missing_key`) from a locally rejected value (`invalid_key`). Use a standalone provider API key. Placeholders and session-like values are rejected before dispatch. [Input checks](docs/model-chain.md#预检诊断与冷启动复验).
 
@@ -112,6 +112,8 @@ After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and reta
     "controller": "https://controller.example/v1",
     "worker": "https://worker.example/v1",
     "controller_model": "your-provider/your-controller-model",
+    "controller_protocol": "responses",
+    "worker_protocol": "chat/completions",
     "worker_model": "your-provider/your-worker-model"
   }
 }

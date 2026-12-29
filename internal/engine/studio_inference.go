@@ -31,24 +31,29 @@ type draftReceipt struct {
 }
 
 func draftInference(parent context.Context, args []string) (draftReceipt, error) {
-	if len(args) != 5 || args[4] != "--confirm" || !checkRequestID.MatchString(args[3]) || !one(args[0], "controller", "worker") {
+	if len(args) != 6 || args[5] != "--confirm" || !checkRequestID.MatchString(args[4]) || !one(args[0], "controller", "worker") {
 		return draftReceipt{}, errProviders
 	}
 	role, endpoint, model := args[0], args[1], args[2]
+	wire := args[3]
+	agent := adapter.Codex
+	if role == "worker" {
+		agent = adapter.Jcode
+	}
 	key, problem := providerKey(role)
-	if problem != "" || routing.ValidateEndpoint(endpoint) != nil || !adapter.ValidModel(model) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
+	if problem != "" || !routing.ValidEndpoint(endpoint, wire) || !adapter.ValidBinding(agent, model, wire) || privateModelPart.MatchString(model) || strings.Contains(model, key) {
 		return draftReceipt{}, errProviders
 	}
 	ctx, cancel := context.WithTimeout(parent, studioGenerationTimeout)
 	defer cancel()
 	var ep adapter.Endpoints
 	if role == "controller" {
-		ep.Controller, ep.ControllerModel = endpoint, model
+		ep.Controller, ep.ControllerModel, ep.ControllerProtocol = endpoint, model, wire
 	} else {
-		ep.Worker, ep.WorkerModel = endpoint, model
+		ep.Worker, ep.WorkerModel, ep.WorkerProtocol = endpoint, model, wire
 	}
 	provider := nativeProviderAdapter{endpoints: ep}
-	return draftReceipt{args[3], Protocol, provider.inferOnce(ctx, role, args[3])}, nil
+	return draftReceipt{args[4], Protocol, provider.inferOnce(ctx, role, args[4])}, nil
 }
 
 func (provider nativeProviderAdapter) checkInference(ctx context.Context, role, requestID string) (modelCheckRow, error) {
@@ -66,7 +71,11 @@ func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, reque
 	const prompt = "Reply with exactly OK."
 
 	payload := map[string]json.RawMessage{"stream": jsonBytes(false)}
-	if role == "controller" {
+	wire := provider.endpoints.ControllerProtocol
+	if role == "worker" {
+		wire = provider.endpoints.WorkerProtocol
+	}
+	if wire == "responses" {
 		payload["input"], payload["store"], payload["max_output_tokens"] = jsonBytes(prompt), jsonBytes(false), jsonBytes(64)
 	} else {
 		payload["messages"] = jsonBytes([]object{{"role": "user", "content": prompt}})
@@ -78,7 +87,7 @@ func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, reque
 	resp, _, err := provider.postGeneration(ctx, role, "application/json", payload, decision, requestID)
 	if err == nil {
 		defer resp.Body.Close()
-		row.Status = inferenceStatus(resp, role, model)
+		row.Status = inferenceStatus(resp, wire, model)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		row.Status = "timeout"
@@ -86,7 +95,7 @@ func (provider nativeProviderAdapter) inferOnce(ctx context.Context, role, reque
 	return row
 }
 
-func inferenceStatus(resp *http.Response, role, model string) string {
+func inferenceStatus(resp *http.Response, wire, model string) string {
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusUnprocessableEntity:
 		if failure := rejectedFailure(resp.StatusCode, resp.Body, "", ""); inferenceLimit(failure) {
@@ -103,9 +112,11 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var result struct {
-		Model, Status string
-		Error         *gatewayError
-		Output        []struct {
+		Model, Status, Type, Role string
+		Stop                      string `json:"stop_reason"`
+		Content                   []struct{ Type, Text string }
+		Error                     *gatewayError
+		Output                    []struct {
 			Type, Role string
 			Content    []struct{ Type, Text string }
 		}
@@ -129,7 +140,20 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 	if !sameModel(model, result.Model) {
 		return "model_mismatch"
 	}
-	if role == "controller" {
+	if wire == "messages" {
+		if result.Type != "message" || result.Role != "assistant" || result.Stop != "end_turn" || len(result.Output)+len(result.Choices) != 0 {
+			return "unknown"
+		}
+		content := result.Content
+		for len(content) > 0 && content[0].Type == "thinking" {
+			content = content[1:]
+		}
+		if len(content) == 1 && content[0].Type == "text" && strings.TrimSpace(content[0].Text) == "OK" {
+			return "generated"
+		}
+		return "unknown"
+	}
+	if wire == "responses" {
 		if result.Status != "completed" || len(result.Choices) != 0 {
 			return "unknown"
 		}
@@ -146,7 +170,7 @@ func inferenceStatus(resp *http.Response, role, model string) string {
 		if found {
 			return "generated"
 		}
-	} else if len(result.Output) == 0 && len(result.Choices) == 1 {
+	} else if wire == "chat/completions" && len(result.Output) == 0 && len(result.Choices) == 1 {
 		choice := result.Choices[0]
 		if choice.Finish == "stop" && choice.Message.Role == "assistant" && strings.TrimSpace(choice.Message.Content) == "OK" {
 			return "generated"

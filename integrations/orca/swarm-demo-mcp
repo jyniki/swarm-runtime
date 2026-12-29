@@ -84,8 +84,8 @@ def shared_addr():
 
 def check_installation():
     manifest = json.loads((root/'runtime-manifest.json').read_bytes())
-    if manifest != dict(version='4.0.0-alpha.7', protocol='swarm/6', policy='native/5',
-                        controller=dict(agent='codex', protocol='responses'), worker=dict(agent='jcode', protocol='chat/completions'),
+    if manifest != dict(version='4.0.0-alpha.7', protocol='swarm/6', policy='native/6',
+                        controller=dict(agent='codex', protocol='unknown'), worker=dict(agent='jcode', protocol='unknown'),
                         swarmctl_sha256=hashlib.sha256(Path(ctl).read_bytes()).hexdigest()):
         raise ValueError('Demo installation mismatch')
 

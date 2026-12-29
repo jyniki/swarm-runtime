@@ -85,6 +85,6 @@ func (r *Route) recordDecision(d adapter.Decision, res *http.Response, err error
 	r.Status = res.StatusCode
 	r.Request = res.Header.Get("X-Request-Id")
 	if res.StatusCode != http.StatusOK {
-		r.Failure = rejectedFailure(res.StatusCode, res.Body, r.Agent, d.Model)
+		r.Failure = rejectedFailure(res.StatusCode, res.Body, r.Protocol, d.Model)
 	}
 }

@@ -123,7 +123,7 @@ func (r *Run) goalRetryable(x *Attempt) bool {
 		if x.Node != "local" {
 			return false
 		}
-		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, r.WorkerModel) != nil {
+		if len(x.Result.Routes) > 0 && verifyRoutes(x.Result.Routes, r.WorkerModel, r.WorkerProtocol) != nil {
 			return false
 		}
 		if x.Error == "writer produced no change" {

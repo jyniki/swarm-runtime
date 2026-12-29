@@ -38,3 +38,13 @@ func InitialStatus(endpoints adapter.Endpoints) Status {
 	}
 	return Status{Version: policy.Version, Classifier: policy.Classifier, Effort: policy.Effort, Controller: initial(policy.Controller), Worker: initial(policy.Worker)}
 }
+
+func ValidEndpoint(endpoint, protocol string) bool {
+	switch protocol {
+	case "responses", "chat/completions":
+		return ValidateEndpoint(endpoint) == nil
+	case "messages":
+		return modelkit.ValidMessagesEndpoint(endpoint)
+	}
+	return false
+}

@@ -172,6 +172,7 @@ func (en *Engine) createLocked(ctx context.Context, q Request, key string, bindi
 	r := &Run{ModelPolicy: policy, ID: uid(), Created: now(), Path: path, Origin: source, Request: q, State: "queued", Epoch: 1, Revision: 1, Phase: "plan", Tasks: q.Tasks, Selections: map[string]string{}, Deadline: runDeadline(en.c.MaxSeconds)}
 	if policy != "" {
 		r.WorkerModel = en.c.Providers.WorkerModel
+		r.WorkerProtocol = en.c.Providers.WorkerProtocol
 	}
 	if len(r.Tasks) > 0 {
 		r.Phase = "execute"

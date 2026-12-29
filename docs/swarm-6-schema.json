@@ -180,8 +180,22 @@
       ]
     },
     "otherPrefix": {"not": {"pattern": "^(openai|deepseek)/"}},
-    "controllerAgent": {"properties": {"agent": {"const": "codex"}, "protocol": {"const": "responses"}}},
-    "workerAgent": {"properties": {"agent": {"const": "jcode"}, "protocol": {"const": "chat/completions"}}},
+    "controllerAgent": {
+      "properties": {"agent": {"const": "codex"}},
+      "if": {"properties": {"provider": {"const": "unknown"}}},
+      "then": {"properties": {"protocol": {"const": "unknown"}}},
+      "else": {"properties": {"protocol": {"const": "responses"}}}
+    },
+    "workerAgent": {
+      "properties": {"agent": {"const": "jcode"}},
+      "if": {"properties": {"provider": {"const": "unknown"}}},
+      "then": {"properties": {"protocol": {"const": "unknown"}}},
+      "else": {
+        "properties": {"protocol": {"enum": ["responses", "chat/completions", "messages"]}},
+        "if": {"properties": {"protocol": {"const": "messages"}}},
+        "then": {"properties": {"provider": {"const": "deepseek"}}}
+      }
+    },
     "agentBinding": {
       "type": "object", "additionalProperties": false,
       "$ref": "#/$defs/providerPrefix",
@@ -196,7 +210,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["policy_version", "controller", "worker", "classifier", "effort"],
       "properties": {
-        "policy_version": {"const": "native/5"},
+        "policy_version": {"const": "native/6"},
         "controller": {"allOf": [{"$ref": "#/$defs/controllerAgent"}, {"$ref": "#/$defs/agentBinding"}]},
         "worker": {"allOf": [{"$ref": "#/$defs/workerAgent"}, {"$ref": "#/$defs/agentBinding"}]},
         "classifier": {"const": "swarm/task-v2"}, "effort": {"const": "auto"}
@@ -287,7 +301,7 @@
           "allOf": [{"$ref": "#/$defs/workerAgent"}, {"$ref": "#/$defs/routeBinding"}]
         },
         "classifier": {"const": "swarm/task-v2"},
-        "provider_version": {"const": "native/5"}, "effort": {"const": "auto"},
+        "provider_version": {"const": "native/6"}, "effort": {"const": "auto"},
         "policy_fingerprint": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"}
       },
       "oneOf": [

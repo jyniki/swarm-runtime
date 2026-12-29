@@ -59,7 +59,8 @@ def main():
         assert not run('git', 'status', '--porcelain')
         cfg['nodes']['peer']['model_access'] = 'direct'
         cfg['providers'] = dict(controller='https://api.deepseek.com/v1', controller_model='deepseek/demo',
-                                worker='https://api.deepseek.com/v1', worker_model='deepseek/worker')
+                                worker='https://api.deepseek.com/v1', worker_model='deepseek/worker',
+                                controller_protocol='responses', worker_protocol='chat/completions')
         config.write_text(json.dumps(cfg))
         flags = ['--controller-key-env', 'DEEPSEEK_API_KEY', '--worker-key-env', 'DEEPSEEK_API_KEY']
         env['DEEPSEEK_API_KEY'] = 'local-demo-marker'
@@ -75,7 +76,7 @@ os.execv({str(binary)!r}, [{str(binary)!r}, 'node-probe', *{flags!r}])
         run(*with_sources, ok=False)
         (root / 'jcode').symlink_to('/usr/bin/false')
         result = json.loads(run(*with_sources))
-        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/2' and result['model_access'] == 'direct'
+        assert result['engine'] == 'go' and result['worker_channel'] == 'worker/3' and result['model_access'] == 'direct'
         assert result['model_policy'] == json.loads(run(binary, 'route-check', *flags))['routing']['policy_fingerprint']
         env.pop('DEEPSEEK_API_KEY')
         env.update(SWARM_CONTROLLER_KEY='other', SWARM_WORKER_KEY='other')

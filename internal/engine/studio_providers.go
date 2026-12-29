@@ -15,12 +15,13 @@ import (
 )
 
 type studioProviderFlags struct {
-	file, controller, worker     string
-	controllerModel, workerModel string
+	file, controller, worker           string
+	controllerModel, workerModel       string
+	controllerProtocol, workerProtocol string
 }
 
 func (p *studioProviderFlags) register(fs *flag.FlagSet) {
-	for name, dest := range map[string]*string{"providers": &p.file, "controller-model": &p.controllerModel, "worker-model": &p.workerModel, "controller-url": &p.controller, "worker-url": &p.worker} {
+	for name, dest := range map[string]*string{"controller-protocol": &p.controllerProtocol, "worker-protocol": &p.workerProtocol, "providers": &p.file, "controller-model": &p.controllerModel, "worker-model": &p.workerModel, "controller-url": &p.controller, "worker-url": &p.worker} {
 		fs.Func(name, "provider source", func(value string) error {
 			if *dest != "" || value == "" {
 				return errors.New("expected one nonempty value")
@@ -38,30 +39,30 @@ func (p studioProviderFlags) resolve(root string) (adapter.Endpoints, error) {
 	if !p.supplied() {
 		return empty, nil
 	}
-	endpoints := adapter.Endpoints{ControllerModel: p.controllerModel, WorkerModel: p.workerModel, Controller: p.controller, Worker: p.worker}
+	endpoints := adapter.Endpoints{ControllerProtocol: p.controllerProtocol, WorkerProtocol: p.workerProtocol, ControllerModel: p.controllerModel, WorkerModel: p.workerModel, Controller: p.controller, Worker: p.worker}
 	if p.file != "" {
 		if endpoints != empty {
-			return empty, errors.New("use either --providers or two provider URLs and model names")
+			return empty, errors.New("use either --providers or two provider URLs, models and protocols")
 		}
 		data, err := readStudioProviders(p.file, root)
 		if err != nil {
 			return empty, err
 		}
 		if !completeEndpoints(data) || decode(data, &endpoints) != nil {
-			return empty, errors.New("providers file must contain exactly two URLs and two model names")
+			return empty, errors.New("providers file must contain exactly two URLs, two models and two protocols")
 		}
 	}
 	if !endpoints.ModelsConfigured() {
-		return empty, errors.New("each model must be an explicit provider/model name")
+		return empty, errors.New("each binding requires an explicit provider/model and supported protocol")
 	}
 	if !validStudioProviders(endpoints) {
-		return empty, errors.New("both providers require an HTTPS or loopback HTTP /v1 URL without credentials")
+		return empty, errors.New("provider URL must match its protocol (/v1 or DeepSeek /anthropic) without credentials")
 	}
 	return endpoints, nil
 }
 
 func validStudioProviders(endpoints adapter.Endpoints) bool {
-	return endpoints.ModelsConfigured() && routing.ValidateEndpoint(endpoints.Controller) == nil && routing.ValidateEndpoint(endpoints.Worker) == nil
+	return endpoints.ModelsConfigured() && routing.ValidEndpoint(endpoints.Controller, endpoints.ControllerProtocol) && routing.ValidEndpoint(endpoints.Worker, endpoints.WorkerProtocol)
 }
 
 func readStudioProviders(path, root string) ([]byte, error) {

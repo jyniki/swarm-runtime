@@ -415,7 +415,7 @@ def offline_route(exe, providers, sources):
             return 'invalid', None
         policy = status['routing']
         fingerprint = policy['policy_fingerprint']
-        if (policy['provider_version'] != 'native/5' or policy['classifier'] != 'swarm/task-v2'
+        if (policy['provider_version'] != 'native/6' or policy['classifier'] != 'swarm/task-v2'
                 or not re.fullmatch('[0-9a-f]{64}', fingerprint)):
             return 'runtime_mismatch', None
         return 'valid', fingerprint
@@ -473,9 +473,10 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
         help_text['connection'] = (
             'Use --providers with an absolute path to a Studio export or configure ~/.config/swarm/providers.json. '
             if provider_file is None else 'Check the file selected by --providers. No default file will be used. '
-        ) + 'The JSON contains two service URLs and model IDs only, never credentials.'
+        ) + 'The JSON requires a URL, model ID and protocol for each role. Keep credentials out of the file.'
     if report['providers'] == 'invalid' and any(name.endswith('_API_KEY') for name in sources.values()):
-        help_text['connection'] += ' Each official variable requires its matching HTTPS /v1 endpoint and model prefix.'
+        help_text['connection'] += (' Each official variable requires its matching HTTPS endpoint and model prefix. '
+                                    'Use /anthropic for DeepSeek messages and /v1 for other protocols.')
     if report['missing_keys'] or report['invalid_keys']:
         help_text['credentials'] = (
             'Use a provider API key for each variable in missing_keys or invalid_keys, '

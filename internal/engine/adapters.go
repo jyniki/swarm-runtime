@@ -18,10 +18,10 @@ type adapterRegistry struct {
 }
 
 type workerSession struct {
-	runID, poolTools, model string
-	relay                   *Relay
-	trace                   *SharedTrace
-	diagnostic              *workers.JcodeDiagnostic
+	runID, poolTools, model, protocol string
+	relay                             *Relay
+	trace                             *SharedTrace
+	diagnostic                        *workers.JcodeDiagnostic
 }
 
 type codexCommanderAdapter struct{}

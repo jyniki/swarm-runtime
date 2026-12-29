@@ -19,12 +19,15 @@ class LabModes(unittest.TestCase):
     def test_goal_requires_configured_models_and_current_policy(self):
         policy = dict(controller=dict(agent='codex', provider='vendor', model='vendor/owner/controller', protocol='responses'),
                       worker=dict(agent='jcode', provider='cloud', model='cloud/worker:2', protocol='chat/completions'),
-                      classifier='swarm/task-v2', policy_version='native/5', effort='auto')
+                      classifier='swarm/task-v2', policy_version='native/6', effort='auto')
         self.assertTrue(configured_policy(policy))
-        for change in [dict(classifier='vendor/rank'), dict(policy_version='native/4'), dict(classifier='unknown'),
+        self.assertTrue(configured_policy(dict(policy, worker=dict(policy['worker'], protocol='responses'))))
+        self.assertTrue(configured_policy(dict(policy, worker=dict(policy['worker'], protocol='messages', provider='deepseek', model='deepseek/work'))))
+        self.assertFalse(configured_policy(dict(policy, controller=dict(policy['controller'], protocol='chat/completions'))))
+        for change in [dict(classifier='vendor/rank'), dict(policy_version='native/5'), dict(classifier='unknown'),
                        dict(effort='low'), dict(extra=True), dict(worker=None), dict(controller='vendor/owner/controller')]:
             self.assertFalse(configured_policy(dict(policy, **change)))
-        for change in [dict(agent='codex'), dict(protocol='responses'), dict(provider='vendor'), dict(model='vendor/work'),
+        for change in [dict(agent='codex'), dict(protocol='messages'), dict(protocol='unknown'), dict(provider='vendor'), dict(model='vendor/work'),
                        dict(model='cloud/..'), dict(model='cloud/unknown'), dict(model='Group/x', provider='Group'),
                        dict(model='UNKNOWN/x', provider='UNKNOWN'), dict(model=None), dict(extra=True)]:
             self.assertFalse(configured_policy(dict(policy, worker=dict(policy['worker'], **change))))
@@ -41,10 +44,11 @@ class LabModes(unittest.TestCase):
                           adapters=dict(commander='codex', worker='jcode', provider='native'),
                           routing_policy=dict(controller=dict(agent='codex', provider='demo', model='demo/plan', protocol='responses'),
                                               worker=dict(agent='jcode', provider='demo', model='demo/task', protocol='chat/completions'),
-                                              classifier='swarm/task-v2', policy_version='native/5', effort='auto'))
+                                              classifier='swarm/task-v2', policy_version='native/6', effort='auto'))
             reply = connection.return_value.getresponse.return_value
             reply.status = 200
             for change in [dict(version=None), dict(version='4.0.0-alpha.6'), dict(version='4.0.0-alpha.8'),
+                           dict(routing_policy=dict(health['routing_policy'], policy_version='native/5')),
                            dict(running=True), dict(coordinator=None), dict(coordinator=dict(coordinator, extra=True)),
                            dict(coordinator=dict(coordinator, generation=2**64)), dict(coordinator=dict(coordinator, generation=True)), dict(coordinator=dict(coordinator, generation=0)),
                            dict(coordinator=dict(coordinator, boot_id='invalid')), dict(coordinator=dict(coordinator, owner='')),
@@ -131,7 +135,8 @@ class LabModes(unittest.TestCase):
                 stub.write_text('#!/bin/sh\n' + script_text + '\n')
                 stub.chmod(0o700)
             config = dict(controller='https://plan.example/v1', worker='https://worker.example/v1',
-                          controller_model='lab/plan', worker_model='lab/work')
+                          controller_model='lab/plan', worker_model='lab/work',
+                          controller_protocol='responses', worker_protocol='chat/completions')
             export = root/'private export.json'
             export.write_text(json.dumps(config))
             export.chmod(0o600)

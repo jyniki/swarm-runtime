@@ -19,7 +19,7 @@
 
 核对来源和归档摘要后，在解压出的 `swarm-runtime` 目录查看 `INSTALL.md`。无需编译，Python 3.11+ 可直接运行 `python3 -I -B install.py install --bin "$HOME/.local/opt/swarm/current-build/bin"`。`package.json` 记录目标平台和 `bin/swarmctl` 的 SHA-256，仅用于一致性检查。安装器不启动服务。
 
-离线 Demo 无需模型。要运行真实任务，按同批平台包 `swarm-runtime/INSTALL.md` 的「模型任务前检查」配置两个服务：总控需要 Responses，执行端需要 Chat Completions。运行 `swarmctl doctor` 和 `swarmctl route-check` 仅检查本机配置，不能证明上游可执行。
+离线 Demo 无需模型。要运行真实任务，按同批平台包 `swarm-runtime/INSTALL.md` 的「模型任务前检查」配置两个服务：总控需要 Responses，执行端可选择 Responses、Chat Completions 或 DeepSeek Messages。运行 `swarmctl doctor` 和 `swarmctl route-check` 仅检查本机配置，不能证明上游可执行。
 
 卸载前先停止相关服务，再在原包内以 `uninstall` 替代 `install` 子命令，明确传入相同的 `--bin`。仅解压试用的目录没有安装记录。
 

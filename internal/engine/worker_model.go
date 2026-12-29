@@ -69,14 +69,18 @@ func (g *workerGrants) generate(ctx context.Context, job dispatch, p *Relay, lin
 	if err != nil || len(body) > 16<<20 {
 		return errWorkerChannel
 	}
-	if _, _, err := relayBody(body, job.WorkerModel); err != nil {
+	if _, _, err := relayBody(body, job.WorkerModel, job.WorkerProtocol); err != nil {
 		return errWorkerChannel
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/"+job.WorkerProtocol, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
+	if job.WorkerProtocol == "messages" {
+		req.Header.Set("X-Api-Key", p.token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+p.token)
+	}
 	req.Header.Set("Accept", "text/event-stream, application/json")
 	w := &generationWriter{out: out, stamp: stamp, headers: make(http.Header)}
 	g.Pending = true

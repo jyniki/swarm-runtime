@@ -115,7 +115,7 @@ func TestScopedCandidateEvidence(t *testing.T) {
 }
 
 func TestRemoteWorkerReceiptMatchesRun(t *testing.T) {
-	r := &Run{ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
+	r := &Run{WorkerProtocol: "chat/completions", ModelPolicy: strings.Repeat("b", 64), WorkerModel: "demo/team/worker", Tasks: []Task{{ID: "read", Action: "jcode"}}}
 	a := &Attempt{Task: "read"}
 	row := Route{Model: r.WorkerModel, Agent: "jcode", Provider: "demo", Protocol: "chat/completions", Kind: "worker", PolicyFingerprint: r.ModelPolicy, Status: 200, Routed: r.WorkerModel, Served: "team/worker", Target: "low", Sent: "low", Reason: "bounded", Turn: 1, Effective: "unknown"}
 	row.Mapped, row.Reported, row.Source = "low", "unknown", "mapped"

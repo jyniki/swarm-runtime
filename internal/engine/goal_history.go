@@ -254,5 +254,5 @@ func (r *Run) artifactDigest() string {
 			a = source
 		}
 	}
-	return digest(jsonBytes([]any{r.Origin, r.Request.Project, r.ModelPolicy, r.WorkerModel, append([]string(nil), r.Instructions...), r.Tasks, r.Selections, inputs}))
+	return digest(jsonBytes([]any{r.Origin, r.Request.Project, r.ModelPolicy, r.WorkerModel, r.WorkerProtocol, append([]string(nil), r.Instructions...), r.Tasks, r.Selections, inputs}))
 }

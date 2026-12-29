@@ -25,7 +25,7 @@ func TestNativeGenerationUsesOnlyBoundService(t *testing.T) {
 	t.Setenv("SWARM_CLASSIFIER_KEY", "")
 	c := defaults()
 	base := srv.URL + "/v1"
-	c.Providers = adapter.Endpoints{ControllerModel: "demo/boss", WorkerModel: "demo/nested/worker-v2", Controller: base, Worker: base}
+	c.Providers = adapter.Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", ControllerModel: "demo/boss", WorkerModel: "demo/nested/worker-v2", Controller: base, Worker: base}
 	reg, err := c.registry()
 	must(t, err)
 	req := adapter.ProviderRequest{Agent: adapter.Jcode, Model: c.Providers.WorkerModel, Session: "turn", Target: "medium", Reason: "acceptance", Payload: []byte(`{"model":"demo/nested/worker-v2","reasoning":{"effort":"max"}}`)}
