@@ -1,6 +1,6 @@
 # Runtime 代码地图
 
-从 `cmd/swarmctl/main.go` 进入。`swarmctl`、`swarm`、`swarmd` 和 `swarm-mcp` 是同一个程序；安装别名不启动第二个协调器。进程入口处理信号、文件权限掩码和别名，`internal/engine.RunCLI` 解析命令。`serve` 持有实例锁，工作台通过 HTTP/SSE、ACP 或 MCP 接入。
+从 `cmd/swarmctl/main.go` 进入。`swarmctl`、`swarm`、`swarmd` 和 `swarm-mcp` 是同一个程序；安装别名不启动第二个协调器。进程入口处理信号、文件权限掩码和别名，`internal/engine.RunCLI` 只负责命令路由；初始化、服务生命周期、诊断和 Run 查询分别位于 `cli_init.go`、`cli_server.go`、`cli_diagnostics.go` 和 `cli_queries.go`。`serve` 持有实例锁，工作台通过 HTTP/SSE、ACP 或 MCP 接入。
 
 | Go 包 | 负责什么 | 不负责什么 |
 | --- | --- | --- |
