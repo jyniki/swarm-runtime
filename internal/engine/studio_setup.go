@@ -86,7 +86,7 @@ func studioSetupOutput(ctx context.Context, args []string, output io.Writer) err
 	grant := Grant{Client: "studio", Project: *name, Root: root, Base: base, Origin: origin(probe, root), Control: *control}
 	plan := object{"protocol": Protocol, "version": Version, "project": *name, "path": *project, "root": root, "home": dir, "address": address(), "base": base, "origin": grant.Origin, "control": *control, "check": *check, "command": checks[*check]}
 	if providers.supplied() {
-		plan["providers"] = c.Providers
+		plan["providers"] = c.Providers.Public()
 	}
 	pin := digest(jsonBytes(plan))
 	if *confirm == "" {

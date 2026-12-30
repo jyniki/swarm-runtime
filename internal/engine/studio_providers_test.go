@@ -99,3 +99,30 @@ func TestStudioSetupRejectsUnsafeProviders(t *testing.T) {
 		reject("--providers", file)
 	}
 }
+
+func TestStudioSetupAcceptsProviderFileKeysWithoutPreviewDisclosure(t *testing.T) {
+	_, repo := fixture(t)
+	dir := filepath.Dir(repo)
+	t.Setenv("SWARM_HOME", filepath.Join(dir, "studio-keys"))
+	t.Setenv("SWARM_ADDR", "127.0.0.1:0")
+	file := filepath.Join(dir, "provider-keys.json")
+	endpoints := adapter.Endpoints{
+		ControllerProtocol: "responses", WorkerProtocol: "chat/completions",
+		ControllerModel: "demo/boss", WorkerModel: "demo/worker",
+		Controller: "https://primary.example.org/v1", Worker: "http://127.0.0.1:7123/v1",
+		ControllerKey: "controller-secret", WorkerKey: "worker-secret",
+	}
+	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
+	var out bytes.Buffer
+	must(t, studioSetupOutput(t.Context(), []string{"--name", "demo", "--project", repo, "--providers", file}, &out))
+	if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "controller_key") {
+		t.Fatal("provider key leaked in setup preview")
+	}
+	var plan struct {
+		Providers adapter.Endpoints `json:"providers"`
+	}
+	must(t, json.Unmarshal(out.Bytes(), &plan))
+	if plan.Providers.ControllerKey != "" || plan.Providers.WorkerKey != "" {
+		t.Fatal("provider key leaked in public preview")
+	}
+}

@@ -40,6 +40,15 @@ func (m nativeProviderAdapter) binding(role string) (string, string, string) {
 
 func (m nativeProviderAdapter) key(role string) (string, string) {
 	endpoint, model, source := m.binding(role)
+	direct := ""
+	if role == "controller" {
+		direct = m.endpoints.ControllerKey
+	} else if role == "worker" {
+		direct = m.endpoints.WorkerKey
+	}
+	if direct != "" {
+		return validateProviderKey(direct)
+	}
 	if source == "" {
 		return providerKey(role)
 	}

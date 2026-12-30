@@ -124,7 +124,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 |Model|每个通道固定使用的生成模型|`providers.controller_model` 和 `providers.worker_model`|
 |Task|当前轮的推理目标|按范围、依赖和验收要求判档|
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/8` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址、两个模型名和两个 API Key。`native/8` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。API Key 可直接写在项目外的 Provider 配置中；也可以省略两个 Key，改由运行时的 `SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 环境变量提供。若同一服务的同一把 Key 有权调用两端模型和接口，两个字段可以使用相同的值。Provider 配置不要提交到 Git。
 
 `route-check` 与 `doctor` 分别用 `missing_key` 和 `invalid_key` 表示未提供和格式不接受。请使用独立的服务商 API Key，勿填占位值或登录令牌。[输入规则和诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
@@ -135,8 +135,10 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
     "worker": "https://worker.example/v1",
     "controller_model": "your-provider/your-controller-model",
     "controller_protocol": "responses",
+    "controller_key": "<controller-api-key>",
     "worker_protocol": "chat/completions",
-    "worker_model": "your-provider/your-worker-model"
+    "worker_model": "your-provider/your-worker-model",
+    "worker_key": "<worker-api-key>"
   }
 }
 ```

@@ -161,7 +161,18 @@ type Endpoints struct {
 	WorkerModel        string `json:"worker_model"`
 	Controller         string `json:"controller"`
 	Worker             string `json:"worker"`
+	ControllerKey      string `json:"controller_key,omitempty"`
+	WorkerKey          string `json:"worker_key,omitempty"`
 }
+
+// Public returns binding data safe to include in plans, fingerprints and
+// receipts. Provider keys stay in runtime configuration.
+func (e Endpoints) Public() Endpoints {
+	e.ControllerKey = ""
+	e.WorkerKey = ""
+	return e
+}
+
 type Decision struct{ Target, Mapped, Sent, Model, Reason string }
 type ProviderRequest struct {
 	Target, Reason, Agent, Model, Session, Accept string

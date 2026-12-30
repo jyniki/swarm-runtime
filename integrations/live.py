@@ -426,9 +426,9 @@ def provider_readiness(exe, key_sources, provider_file=None):
     sources = {role: f'SWARM_{role.upper()}_KEY' for role in ('controller', 'worker')}
     sources.update(key_sources or {})
     report['key_sources'] = sources
-    keys = demo_keys(sources)
-    report['missing_keys'] = sorted({name for name in sources.values() if not os.getenv(name)})
-    report['invalid_keys'] = sorted(name for name, value in keys.items() if os.getenv(name) and not value)
+    report['missing_keys'] = sorted({name for name in sources.values() if name.endswith('_KEY') and not os.getenv(name)})
+    initial_keys = demo_keys(sources)
+    report['invalid_keys'] = sorted(name for name, value in initial_keys.items() if os.getenv(name) and not value)
     try:
         providers, _ = demo_providers(Path.home(), check_keys=False, provider_file=provider_file, key_sources=sources)
     except FileNotFoundError:
@@ -436,9 +436,19 @@ def provider_readiness(exe, key_sources, provider_file=None):
     except (OSError, ValueError, RecursionError):
         report['providers'] = 'invalid'
     else:
+        direct = all(providers.get(role + '_key') for role in ('controller', 'worker'))
+        if direct:
+            sources = {role: 'provider_file' for role in ('controller', 'worker')}
+            report['missing_keys'] = []
+            report['invalid_keys'] = []
+        else:
+            keys = demo_keys(sources)
+            report['missing_keys'] = sorted({name for name in sources.values() if not os.getenv(name)})
+            report['invalid_keys'] = sorted(name for name, value in keys.items() if os.getenv(name) and not value)
+        report['key_sources'] = sources
         if exe is not None:
             try:
-                report['providers'], report['policy_fingerprint'] = offline_route(exe, providers, sources)
+                report['providers'], report['policy_fingerprint'] = offline_route(exe, providers, {} if direct else sources)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
                 report['providers'] = 'runtime_error'
     return report
@@ -473,7 +483,7 @@ def preflight(exe, entry, studio, question, *, provider_file=None, expected_poli
         help_text['connection'] = (
             'Use --providers with an absolute path to a Studio export or configure ~/.config/swarm/providers.json. '
             if provider_file is None else 'Check the file selected by --providers. No default file will be used. '
-        ) + 'The JSON requires a URL, model ID and protocol for each role. Keep credentials out of the file.'
+        ) + 'The JSON requires a URL, model ID and protocol for each role; it may also carry controller_key and worker_key.'
     if report['providers'] == 'invalid' and any(name.endswith('_API_KEY') for name in sources.values()):
         help_text['connection'] += (' Each official variable requires its matching HTTPS endpoint and model prefix. '
                                     'Use /anthropic for DeepSeek messages and /v1 for other protocols.')

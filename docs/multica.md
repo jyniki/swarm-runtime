@@ -25,7 +25,7 @@ make demo-multica MULTICA_SOURCE=/path/to/clean/multica-v0.16.1
 
 ## 使用 Studio 导出的配置
 
-把 `providers.json` 保存在仓库外。默认从 `SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 读取服务商 API Key，无需申请 Swarm 密钥。下列预检只检查本机条件，不证明账号、配额或模型可用。
+把 `providers.json` 保存在仓库外。默认从 Provider 文件中的 `controller_key` 和 `worker_key` 读取服务商 API Key；省略时才从 `SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 读取，无需申请 Swarm 密钥。下列预检只检查本机条件，不证明账号、配额或模型可用。
 
 也可在预检和执行时传入相同的 `--controller-key-env`、`--worker-key-env` 选项。只填变量名，不填密钥值。`OPENAI_API_KEY` 仅适用于 `https://api.openai.com/v1` 与 `openai/` 模型，`DEEPSEEK_API_KEY` 仅适用于 `https://api.deepseek.com/v1`（Messages 为 `/anthropic`）与 `deepseek/` 模型。两端可共用同一变量；未指定的通道只读取该通道的默认变量。
 

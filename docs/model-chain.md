@@ -17,7 +17,7 @@ Runtime 独立处理本地判档、生成和证据。工作台只提交授权的
 }
 ```
 
-Studio 新建本机项目时，可从本机候选选择、手填地址和模型，或把上面的六字段对象单独保存到项目外的 `providers.json`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
+Studio 新建本机项目时，可从本机候选选择、手填地址、模型和 API Key，或把上面的 Provider 对象单独保存到项目外的 `providers.json`。对象包含六个连接字段，并可包含 `controller_key` 和 `worker_key`。使用 `studio setup` 时选择空的实例目录，不要先运行 `init`。例如为已提交的 Go 示例项目预览执行授权：
 
 ```sh
 swarmctl studio setup --project /absolute/path/to/demo --name sample \
@@ -45,7 +45,7 @@ Messages 仅支持 `deepseek/` 模型，允许回环测试服务。手填模型 
 | Codex 规划、评审、侧问 | `SWARM_CONTROLLER_KEY` | `/responses` | 实例显式选择的总控模型 |
 | Jcode 并行任务 | `SWARM_WORKER_KEY` | `/responses`、`/chat/completions` 或 `/v1/messages` | 实例显式选择的执行模型 |
 
-若同一网关支持表内全部模型和接口，两个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。默认情况下，命令行只读表中的两个变量，不会自动借用其他用途的密钥。不要把它们放入端点文件、仓库或命令参数。各远端 Go 节点[独立配置变量来源](dual-node.md#每台机器独立选择官方变量)。Python 节点仅支持登记的只读动作。
+若同一网关支持表内全部模型和接口，两个地址可以相同。在 Studio 中可选共用地址，同址时还可单独勾选共用密钥。默认情况下，命令行从 Provider 文件中的 `controller_key`、`worker_key` 读取密钥；省略这两个字段时才读取表中的两个环境变量。不要把密钥放入仓库或命令参数。各远端 Go 节点[独立配置变量来源](dual-node.md#每台机器独立选择官方变量)。Python 节点仅支持登记的只读动作。
 
 ### 原生 CLI 选择官方变量
 
@@ -59,7 +59,7 @@ swarmctl serve --controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_A
 
 参数只接受变量名。`OPENAI_API_KEY` 要求 `https://api.openai.com/v1` 和 `openai/` 模型，`DEEPSEEK_API_KEY` 要求 `https://api.deepseek.com/v1`（Messages 为 `/anthropic`）和 `deepseek/` 模型。地址允许一个尾斜线。可只选择其中一端，另一端使用表中的通道变量。显式选择后两端都须通过预检，缺失、格式无效、地址或模型不符均拒绝启动，不尝试其他来源。自定义服务只用通道变量。
 
-选择只在本次进程有效。重启时重复提供相同选项；如有 `OWNER GENERATION`，放在选项之后。不会写入配置文件，也不改变路由指纹。`studio setup`、`studio restore`、单次生成、目录查询和远端节点的密钥仍由各自启动环境提供。
+环境变量选择只在本次进程有效。Provider 文件中的 Key 随实例配置加载；重启不需要重复设置。两种来源都不改变路由指纹。`studio setup`、`studio restore`、单次生成、目录查询和远端节点均使用实例 Provider 文件中的 Key，省略时才回退到各自启动环境。
 
 ## 创建实例前查询模型
 
@@ -204,7 +204,7 @@ python3 -B integrations/live.py --preflight --entry studio --studio-dir /path/to
 python3 -B integrations/live.py --preflight --providers "/absolute/path/to/providers.json"
 ```
 
-`provider_source` 为 `explicit` 时只使用指定文件，文件缺失、指向软链或内容无效都不会回退。未提供 `--providers` 时为 `default`，读取 `~/.config/swarm/providers.json`。两种来源都不读取 Studio 钥匙串，密钥来自本次进程环境。`--entry studio` 指的是从 Studio 测试入口提交任务，与文件来源相互独立。
+`provider_source` 为 `explicit` 时只使用指定文件，文件缺失、指向软链或内容无效都不会回退。未提供 `--providers` 时为 `default`，读取 `~/.config/swarm/providers.json`。两种来源都不读取 Studio 钥匙串；密钥优先来自 Provider 文件，缺少时来自本次进程环境。`--entry studio` 指的是从 Studio 测试入口提交任务，与文件来源相互独立。
 
 本地验收可像 Studio 一样按通道显式选择官方环境变量。以下示例假定总控和 Worker 都配置了 DeepSeek 官方地址与 `deepseek/` 模型。命令行只写变量名：
 
@@ -222,7 +222,7 @@ Multica 使用[独立工作区的预检和执行入口](multica.md#使用-studio
 | 结果 | 如何处理 |
 | --- | --- |
 | `missing_tools` 非空 | 按列出的名称补齐命令。T3 还需要 `websocket-client`，Studio 需要 Swift 和含 `BridgeTests` 的源码目录。 |
-| `providers: missing` | 检查 `--providers` 指定的文件或默认文件。不要放入项目或写入密钥。 |
+| `providers: missing` | 检查 `--providers` 指定的文件或默认文件。检查项目外的 Provider 文件是否存在并包含必要的连接字段与 Key。 |
 | `providers: invalid` | 检查地址、模型、重复字段和权限。文件必须是当前用户持有的普通文件，最大 16 KiB，组和其他用户不可写。 |
 | `providers: unchecked`、`runtime_mismatch` 或 `runtime_error` | 核对可执行文件与 `swarm/6`、`native/8`、`swarm/task-v3`，重新构建后复查。 |
 | `missing_keys` 非空 | 只在执行主机进程环境中设置列出的变量。 |

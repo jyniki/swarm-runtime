@@ -86,7 +86,7 @@ func studioServiceCLI(ctx context.Context, args []string) error {
 		if !c.Grants[0].Control || !validStudioProviders(c.Providers) {
 			return errors.New("no configured Studio providers")
 		}
-		return json.NewEncoder(os.Stdout).Encode(object{"instance": c.Instance, "binding": binding, "providers": c.Providers})
+		return json.NewEncoder(os.Stdout).Encode(object{"instance": c.Instance, "binding": binding, "providers": c.Providers.Public()})
 	}
 	if withBoot || args[0] == "status" {
 		s := studioService{Instance: c.Instance, Binding: binding}

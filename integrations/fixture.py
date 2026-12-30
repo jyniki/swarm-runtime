@@ -141,10 +141,14 @@ def demo_providers(home, *, check_keys=True, provider_file=None, key_sources=Non
             raise ValueError('Provider file too large')
         providers = json.loads(raw, object_pairs_hook=unique_fields)
     roles = {'controller', 'worker'}
+    key_fields = {'controller_key', 'worker_key'}
     models = {role + '_model' for role in roles}
     protocols = {role + '_protocol' for role in roles}
-    if (not isinstance(providers, dict) or set(providers) != roles | models | protocols
-            or not all(isinstance(value, str) and value.strip() for value in providers.values())):
+    fields = roles | models | protocols
+    if not isinstance(providers, dict) or not set(providers).issubset(fields | key_fields) or not fields.issubset(providers):
+        raise ValueError('Invalid provider endpoints, models or protocols')
+    direct_keys = key_fields.issubset(providers)
+    if bool(set(providers) & key_fields) != direct_keys or not all(isinstance(value, str) and value.strip() for value in providers.values()):
         raise ValueError('Invalid provider endpoints, models or protocols')
     if (providers['controller_protocol'] != 'responses'
             or providers['worker_protocol'] not in ('responses', 'chat/completions', 'messages')):
@@ -165,6 +169,8 @@ def demo_providers(home, *, check_keys=True, provider_file=None, key_sources=Non
     for role, source in (key_sources or {}).items():
         if role not in roles:
             raise ValueError('Invalid provider role')
+        if source == 'provider_file' and direct_keys:
+            continue
         if source == f'SWARM_{role.upper()}_KEY':
             continue
         if source not in ('OPENAI_API_KEY', 'DEEPSEEK_API_KEY'):
@@ -173,6 +179,8 @@ def demo_providers(home, *, check_keys=True, provider_file=None, key_sources=Non
         endpoint = messages_url if providers[role + '_protocol'] == 'messages' else f'https://api.{service}.com/v1'
         if providers[role] not in (endpoint, endpoint + '/') or not providers[role + '_model'].startswith(service + '/'):
             raise ValueError('Official key requires matching service and model')
+    if direct_keys:
+        return providers, {}
     if not check_keys:
         return providers, {}
     keys = demo_keys(key_sources)
