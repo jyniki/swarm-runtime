@@ -92,7 +92,7 @@ python3 -B integrations/managed_live.py --host rt_dev --release "$RELEASE" --pee
 
 依赖已安装的 Linux 二进制、用户级 systemd、Python 3.10+、节点独立配置的模型端点与密钥、Jcode 和指定 NVM 版本的 Node、Codex。只发送验收脚本。清空继承环境、显式指定工具路径，在独立临时目录启动用户服务，使用回环端口。默认只验证工具版本、两个 Agent 绑定策略、服务身份与空列表，不请求生成。若具备真实调用授权，使用[单次远端验收](stability-gate.md#单次远端验收)的 `offline-once`，只提交一个自建 Demo，限制 2 项任务、5 次尝试、16 次推理请求、210 秒。远端单元有独立运行时限，不改常驻 Demo。超时或未知结果不自动重投。
 
-如果两端 Agent 共用一个官方 DeepSeek 连接，给上面的命令追加 `--controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY`。以远端用户服务可见的 `~/.config/swarm/providers.json` 与变量为准。仅在登录 shell 中设置变量不能证明用户服务已获得配置。检查不复制本机密钥、不访问登录会话，也不修改服务环境。
+如果两端 Agent 共用一个官方 DeepSeek 连接，给上面的命令追加 `--controller-key-env DEEPSEEK_API_KEY --worker-key-env DEEPSEEK_API_KEY`。以远端用户服务可见的 `~/.config/swarm/providers.json`（含可选 `controller_key`、`worker_key`）与变量为准。仅在登录 shell 中设置变量不能证明用户服务已获得配置。检查不复制本机密钥、不访问登录会话，也不修改服务环境。
 
 配置或工具检查未通过时，命令输出 `check=managed-preflight`、`ready=false` 的 JSON 并以 1 退出。先确认 `cleanup=true`、`runs=0`、`generation_requests=0`，再对照以下字段处理。预检成功仅证明可启动和路由配置有效，不代表上游接受密钥或仍有额度。
 

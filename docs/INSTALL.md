@@ -19,9 +19,9 @@ Installation requires Python 3.11+, without Go or Make. The bundled `package.jso
 
 ## 模型任务前检查 / Before model tasks
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换示例地址和两个模型名；判档由 Runtime 本地完成。密钥由运行 `swarmctl` 的进程环境提供：`SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`。不要把密钥写入 JSON。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换示例地址、两个模型名和可选的 `controller_key`、`worker_key`；判档由 Runtime 本地完成。也可以省略这两个字段，改由运行 `swarmctl` 的进程环境提供 `SWARM_CONTROLLER_KEY`、`SWARM_WORKER_KEY`。Provider JSON 放在项目外，不能提交到 Git。
 
-After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both addresses and model IDs. Runtime assesses each task locally. Supply `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` in the Runtime process environment. Keep secrets out of JSON.
+After `swarmctl init`, merge `providers` into `$SWARM_HOME/config.json` and retain all other generated fields. Replace both addresses, model IDs and optional `controller_key` and `worker_key`. Runtime assesses each task locally. You may omit those fields and supply `SWARM_CONTROLLER_KEY` and `SWARM_WORKER_KEY` in the Runtime process instead. Keep the Provider JSON outside the project and out of Git.
 
 ```json
 {

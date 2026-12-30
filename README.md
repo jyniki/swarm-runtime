@@ -101,7 +101,7 @@ make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
 
 `make install` 在同一目录独占创建 `.swarm-install.json`。卸载只移除与记录一致的程序、三个别名和该记录，保留目录、其他文件、实例与交付 Worktree。默认安装也要明确传入 `BIN="$HOME/.local/bin"`。程序或别名被替换、记录缺失、目录是软链时停止。不要在安装或卸载时并发修改目录；若提示 `preserved files`，请先核对提示目录中的保留文件。同版重装可再次使用上面的安装命令。此流程不接管 `go install`、仅解压的目录或无记录的旧安装。
 
-源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
+源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。日常按范围运行 `make test-core`、`make test-adapters` 或 `make test-release`；`make acceptance` 串联三组完整验收，均使用隔离实例、临时仓库和合成上游。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。试用独立的 macOS Studio 客户端：
 
 ```sh
 python3 -B integrations/studio_demo.py --bin bin/swarmctl
@@ -124,7 +124,7 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
 |Model|每个通道固定使用的生成模型|`providers.controller_model` 和 `providers.worker_model`|
 |Task|当前轮的推理目标|按范围、依赖和验收要求判档|
 
-原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址和两个模型名。`native/8` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。使用模型服务商或网关提供的 API Key，无需向 Swarm 申请密钥。`SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 是 Runtime 进程分别传入总控和执行端 API Key 的环境变量名。若同一服务的同一把 Key 有权调用两端模型和接口，两个变量可以使用相同的值。不要把密钥写入 JSON。已配置官方环境变量时，可以在 `route-check`、`doctor` 和 `serve` 中[按通道选择变量名](docs/model-chain.md#原生-cli-选择官方变量)，无需复制 API Key。
+原生路由直接连接两个服务。`swarmctl init` 后，将下面的 `providers` 合并到 `$SWARM_HOME/config.json`，保留初始化生成的其他字段。同时替换两个地址、两个模型名和两个 API Key。`native/8` 要求显式指定 `供应商/模型ID`，以下仅为示例。总控使用 Responses。Jcode 可独立选择 Responses、Chat Completions 或 DeepSeek Messages。API Key 可直接写在项目外的 Provider 配置中；也可以省略两个 Key，改由运行时的 `SWARM_CONTROLLER_KEY` 和 `SWARM_WORKER_KEY` 环境变量提供。若同一服务的同一把 Key 有权调用两端模型和接口，两个字段可以使用相同的值。Provider 配置不要提交到 Git。
 
 `route-check` 与 `doctor` 分别用 `missing_key` 和 `invalid_key` 表示未提供和格式不接受。请使用独立的服务商 API Key，勿填占位值或登录令牌。[输入规则和诊断](docs/model-chain.md#预检诊断与冷启动复验)。
 
@@ -135,8 +135,10 @@ Studio 显示「待连接」时，可在「连接管理」选择上述临时目�
     "worker": "https://worker.example/v1",
     "controller_model": "your-provider/your-controller-model",
     "controller_protocol": "responses",
+    "controller_key": "<controller-api-key>",
     "worker_protocol": "chat/completions",
-    "worker_model": "your-provider/your-worker-model"
+    "worker_model": "your-provider/your-worker-model",
+    "worker_key": "<worker-api-key>"
   }
 }
 ```

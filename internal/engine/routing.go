@@ -53,7 +53,7 @@ func completeEndpoints(raw []byte) bool {
 	for dec.More() {
 		tok, err := dec.Token()
 		key, ok := tok.(string)
-		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model", "controller_protocol", "worker_protocol") || seen[key] {
+		if err != nil || !ok || !one(key, "controller", "worker", "controller_model", "worker_model", "controller_protocol", "worker_protocol", "controller_key", "worker_key") || seen[key] {
 			return false
 		}
 		value, err := dec.Token()
@@ -62,7 +62,7 @@ func completeEndpoints(raw []byte) bool {
 		}
 		seen[key] = true
 	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) != 6 {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') || len(seen) < 6 || len(seen) > 8 || seen["controller_key"] != seen["worker_key"] {
 		return false
 	}
 	_, err := dec.Token()
@@ -88,7 +88,10 @@ func providerKey(stage string) (key, problem string) {
 	return readProviderKey("SWARM_" + strings.ToUpper(stage) + "_KEY")
 }
 func readProviderKey(source string) (key, problem string) {
-	key = os.Getenv(source)
+	return validateProviderKey(os.Getenv(source))
+}
+
+func validateProviderKey(key string) (string, string) {
 	if key == "" {
 		return "", "missing_key"
 	}
@@ -148,7 +151,7 @@ func (m nativeProviderAdapter) Probe(ctx context.Context) (routing.Status, []rou
 	status.Fingerprint = digest(jsonBytes(struct {
 		Status    routing.Status
 		Endpoints adapter.Endpoints
-	}{status, m.endpoints}))
+	}{status, m.endpoints.Public()}))
 	return status, checks, nil
 }
 

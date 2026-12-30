@@ -49,7 +49,7 @@ func (p studioProviderFlags) resolve(root string) (adapter.Endpoints, error) {
 			return empty, err
 		}
 		if !completeEndpoints(data) || decode(data, &endpoints) != nil {
-			return empty, errors.New("providers file must contain exactly two URLs, two models and two protocols")
+			return empty, errors.New("providers file must contain two URLs, two models and two protocols, with optional controller_key and worker_key")
 		}
 	}
 	if !endpoints.ModelsConfigured() {

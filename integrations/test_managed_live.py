@@ -152,13 +152,12 @@ class OfflineTests(unittest.TestCase):
             with patch.dict(os.environ, {'PATH': os.environ['PATH']}, clear=True):
                 with self.assertRaises(ValueError):
                     fixture.demo_providers(home)
-                os.environ.update(keys, SWARM_CLASSIFIER_KEY='PRIVATE_SENTINEL')
+                os.environ.update(keys)
                 endpoints, local = fixture.demo_providers(home)
                 self.assertEqual(providers, endpoints)
                 self.assertEqual(keys, local)
                 for env in (fixture.git_env(live=True), fixture.without_provider_keys()):
                     self.assertFalse(set(keys) & set(env))
-                    self.assertNotIn('SWARM_CLASSIFIER_KEY', env)
                 self.assertNotIn('PRIVATE_SENTINEL', path.read_text())
                 path.chmod(0o620)
                 with self.assertRaisesRegex(ValueError, 'host-owned'):

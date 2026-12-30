@@ -56,7 +56,7 @@
 - **Agent 绑定**：Codex 负责规划与评审，Jcode 负责并行执行；分类器只决定当前任务的推理强度。请求模型、本地判档建议、实际模型、有效档位和费用分别记录，未知值不推断。
 - **Fail-closed 路由**：判档无效或端点检查失败时，不发送生成请求，也不跨模型重试。
 - **原生诊断**：`swarmctl route-check` 只检查端点和密钥配置，不发送模型请求；`swarmctl doctor` 额外检查本机工具、项目基线和公开路由证据。
-- **Provider 配置**：Studio 和 CLI 只接受项目外的六字段 JSON 文件或两个显式端点与对应模型名。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段；密钥只从 Runtime 进程环境读取。
+- **Provider 配置**：Studio 和 CLI 只接受项目外的 Provider JSON 文件或两个显式端点与对应模型名。文件包含六个连接字段，可直接包含 `controller_key` 和 `worker_key`；也可由 Runtime 进程环境提供密钥。文件拒绝软链、重复键、额外字段、非 HTTPS（回环除外）、用户信息、查询和片段。
 - **公共协议**：公开输出固定为 `swarm/6`，诊断中的 `route_checks` 顺序为 `controller`、`worker`。协议或 Provider 版本不匹配时只返回诊断，不读写业务项目、不派工。
 - **平台包安装**：macOS arm64 和 Linux amd64 归档附带安装器、校验清单和双语安装指南。安装、卸载及同版恢复都拒绝覆盖其他版本或软链目标。
 - **工作台边界**：Orca、T3、Multica 和 Swarm Studio 是平级入口，共享 Runtime 的状态、证据和交付判定，不各自维护调度器或路由配置。

@@ -3,6 +3,8 @@ package engine
 import (
 	"strings"
 	"testing"
+
+	"github.com/jyniki/swarm-runtime/pkg/adapter"
 )
 
 func TestNativeKeySelectionIsLocalToOneConfiguration(t *testing.T) {
@@ -53,5 +55,26 @@ func TestStudioPreflightHonorsRegistrySources(t *testing.T) {
 	}
 	if _, err := selected.checkInference(t.Context(), "worker", "aaaaaaaa-1111-4444-8888-123456789abc"); err == nil {
 		t.Fatal("inference ignored source mismatch")
+	}
+}
+
+func TestProviderFileKeysTakePrecedenceOverEnvironment(t *testing.T) {
+	t.Setenv("SWARM_CONTROLLER_KEY", "wrong-controller")
+	t.Setenv("SWARM_WORKER_KEY", "wrong-worker")
+	c := defaults()
+	c.Providers = adapter.Endpoints{
+		Controller: "https://controller.example/v1", ControllerModel: "vendor/controller", ControllerProtocol: "responses",
+		Worker: "https://worker.example/v1", WorkerModel: "vendor/worker", WorkerProtocol: "chat/completions",
+		ControllerKey: "file-controller", WorkerKey: "file-worker",
+	}
+	provider := nativeProviderAdapter{endpoints: c.Providers}
+	if key, problem := provider.key("controller"); key != "file-controller" || problem != "" {
+		t.Fatalf("controller key = %q, %q", key, problem)
+	}
+	if key, problem := provider.key("worker"); key != "file-worker" || problem != "" {
+		t.Fatalf("worker key = %q, %q", key, problem)
+	}
+	if got := c.Providers.Public(); got.ControllerKey != "" || got.WorkerKey != "" {
+		t.Fatal("public provider data retained credentials")
 	}
 }
