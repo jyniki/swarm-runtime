@@ -22,7 +22,6 @@ func TestNativeGenerationUsesOnlyBoundService(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("SWARM_CONTROLLER_KEY", "controller")
 	t.Setenv("SWARM_WORKER_KEY", "worker")
-	t.Setenv("SWARM_CLASSIFIER_KEY", "")
 	c := defaults()
 	base := srv.URL + "/v1"
 	c.Providers = adapter.Endpoints{ControllerProtocol: "responses", WorkerProtocol: "chat/completions", ControllerModel: "demo/boss", WorkerModel: "demo/nested/worker-v2", Controller: base, Worker: base}
