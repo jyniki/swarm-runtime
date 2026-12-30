@@ -13,6 +13,7 @@ test:
 verify: test
 	python3 -B integrations/test_boundaries.py "$(GO)"
 	python3 -B integrations/test_product_hygiene.py
+	python3 -B integrations/test_service_environment.py
 	$(GO) vet ./...
 	$(GO) mod verify
 smoke: build

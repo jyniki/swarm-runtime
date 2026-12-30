@@ -113,7 +113,7 @@ python3 integrations/workbench.py multica PROFILE_SESSION_ID --agent AGENT_UUID 
 {"projects":{"sample":"/srv/repos/sample"},"actions":{"revision":["git","rev-parse","HEAD"]},"format":"swarm/6","commander_adapter":"codex","worker_adapter":"jcode","provider_profile":"native","timeout":300}
 ```
 
-Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置两个模型服务及环境密钥且 SSH 非交互 PATH 包含 Jcode。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
+Python 节点只允许显式登记的固定只读动作，不支持模型或写入。模型与写入任务需使用 Go 节点；真实推理还要求节点本机配置两个模型服务及环境密钥，SSH 非交互 PATH 包含 Jcode 和 Codex 所需的 NVM Node。Linux 主机按团队约定从获准来源直接取得项目源码，在服务器执行 `make build`；不要经本机中转二进制。配置服务时使用 `deploy/swarmd.service` 用户级模板；模板将 NVM Node `v26.15.0` 放在 `~/.local/bin` 前，以保证 Codex CLI 使用匹配的 Node。Mac 提供 `deploy/ai.swarm.runtime.plist.in`，先将 `@HOME@` 替换为用户绝对路径。模板未注册自启动。
 
 Mac `config.json` 增量字段示例，`binary` 填远端可信绝对路径：
 
