@@ -101,7 +101,7 @@ make uninstall BIN="$HOME/.local/opt/swarm/current-build/bin"
 
 `make install` 在同一目录独占创建 `.swarm-install.json`。卸载只移除与记录一致的程序、三个别名和该记录，保留目录、其他文件、实例与交付 Worktree。默认安装也要明确传入 `BIN="$HOME/.local/bin"`。程序或别名被替换、记录缺失、目录是软链时停止。不要在安装或卸载时并发修改目录；若提示 `preserved files`，请先核对提示目录中的保留文件。同版重装可再次使用上面的安装命令。此流程不接管 `go install`、仅解压的目录或无记录的旧安装。
 
-源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。`make acceptance` 使用临时仓库和合成上游。试用独立的 macOS Studio 客户端：
+源码开发时，`make build` 生成 `bin/swarmctl` 及同目录别名；下文命令假定其在 PATH。`make linux darwin` 使用相同构建参数生成 Linux amd64 与 macOS arm64 两个程序。日常按范围运行 `make test-core`、`make test-adapters` 或 `make test-release`；`make acceptance` 串联三组完整验收，均使用隔离实例、临时仓库和合成上游。验证发布包请按[源码重建和原生复验](docs/release.md#复验同一批成品)核对两个程序及原始归档。试用独立的 macOS Studio 客户端：
 
 ```sh
 python3 -B integrations/studio_demo.py --bin bin/swarmctl
