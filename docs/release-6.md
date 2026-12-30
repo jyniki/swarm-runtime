@@ -4,9 +4,11 @@
 
 ## 当前候选的真实 ModelKit 校准 · 2026-12-30
 
-在 `rt_dev` 的 Runtime `36acb3c` / `4.0.0-alpha.8` 上执行一次显式 `--confirm` 校准。Worker `deepseek/deepseek-flash` 的 Chat Completions 原生参数为 `reasoning_effort`：`low → low`、`medium/high → high`、`max → max` 三组短文本均返回 `generated`。Controller `openai/gpt-6.3-astra` 的 Responses 原生参数为 `reasoning.effort`；`low` 首次探测超时，`medium/high/max` 保持 `untested`，没有重发或推断。
+在 `rt_dev` 的 Runtime `36acb3c` / `4.0.0-alpha.8` 上执行一次显式 `--confirm` 校准。Worker `deepseek/deepseek-flash` 的 Chat Completions 原生参数为 `reasoning_effort`：`low → low`、`medium/high → high`、`max → max` 三组短文本均返回 `generated`。Controller `openai/gpt-6.3-astra` 的 Responses 原生参数为 `reasoning.effort`；独立 `low` 校准探测超时，其他档位在该校准中保持 `untested`，没有重发或推断。
 
-这份校准只证明 Worker 的映射参数可完成短文本请求，不能证明模型内部实际生效档位；Controller 仍保持未知。Runtime 继续分别记录 `mapped_effort`、`sent_effort`、`reported_effort`、`reasoning_tokens` 和 `verification`，不把请求档位升级为 `effective_effort`。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/modelkit-calibration-36acb3c-20261230-1817/calibration.json`，SHA-256 为 `daf0f4f4758a3d8ab5b7e2ef3c0f6e665c1d9088828827e6546a88b5a4d3d49f`。
+同一 Runtime 的真实远端 `hybrid-once` 交付回执另含两条成功的 Controller Responses：一条发送并报告 `medium`（84 reasoning tokens），一条发送并报告 `high`（107 reasoning tokens）。一条 Worker 回执有 409 个 reasoning tokens，另三条用量为 0；Worker 未声明精确档位。这里的 `reported` 来自供应商响应正文，`observed` 只表示正用量。它们分别证明服务报告和用量观察，不证明模型内部实际采用何档，因此不产生 `effective_effort` 结论。
+
+校准只证明 Worker 的映射参数可完成短文本请求，不能证明模型内部实际生效档位；Controller 低档独立校准结果仍为超时，但常规交付已有 `medium` 和 `high` 的响应档位报告。Runtime 继续分别记录 `mapped_effort`、`sent_effort`、`reported_effort`、`reasoning_tokens` 和 `verification`，不把请求档位升级为 `effective_effort`。校准记录位于 `~/.local/share/swarm-dev/evidence/runtime/modelkit-calibration-36acb3c-20261230-1817/calibration.json`，SHA-256 为 `daf0f4f4758a3d8ab5b7e2ef3c0f6e665c1d9088828827e6546a88b5a4d3d49f`；远端交付回执位于 `~/.local/share/swarm-dev/artifacts/runtime/hybrid-once-36acb3c-20261231-015507/01.json`。
 
 ## ModelKit 变更
 
