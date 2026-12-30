@@ -10,6 +10,14 @@
 
 校准只证明 Worker 的映射参数可完成短文本请求，不能证明模型内部实际生效档位；Controller 低档独立校准结果仍为超时，但常规交付已有 `medium` 和 `high` 的响应档位报告。Runtime 继续分别记录 `mapped_effort`、`sent_effort`、`reported_effort`、`reasoning_tokens` 和 `verification`，不把请求档位升级为 `effective_effort`。校准记录位于 `~/.local/share/swarm-dev/evidence/runtime/modelkit-calibration-36acb3c-20261230-1817/calibration.json`，SHA-256 为 `daf0f4f4758a3d8ab5b7e2ef3c0f6e665c1d9088828827e6546a88b5a4d3d49f`；远端交付回执位于 `~/.local/share/swarm-dev/artifacts/runtime/hybrid-once-36acb3c-20261231-015507/01.json`。
 
+## 当前默认远端服务的 Codex/Jcode 实跑 · 2026-12-31
+
+在 `rt_dev` 当前常驻的 Runtime `36acb3c` / `4.0.0-alpha.8` 上，用独立 `remote-demo` Git 项目提交一次 L3 目标。systemd 服务环境中的 Codex 0.180.0 与 Jcode 1.12.0 均可发现；Controller 经 Responses 调用 `openai/gpt-6.3-astra` 两次，Jcode Worker 经 Chat Completions 调用 `deepseek/deepseek-flash` 十次。两个独立 Worker 实际并行，随后一次集成和一次评审均通过；共 12 次请求、5 次成功尝试，`go test ./...` 与 `go vet ./...` 均通过。Run 为 `ready`、目标已验证但尚未人工接受，交付 SHA-256 为 `acd4cc02af1609204fd39f282aacec10c0578c538ea284f6d292f3386809ef4c`。原 Demo 检出干净，交付留在独立 Worktree。
+
+该实跑证明当前默认服务能启动两种 CLI 执行器并通过 ModelKit 完成实际推理；它与 SSH 非登录 Shell 中省略 `~/.local/bin` 的 CLI 探测结果分开。`agent-status` 检查的是 Codex 个人登录和 Jcode 自身的 DeepSeek 配置，不等价于 Swarm Provider 可用性。Worker 的十条响应有八条带非零推理用量、两条用量为零，但均未声明精确档位，`effective_effort` 仍为 `unknown`；不得从发送参数或 Token 用量推断。
+
+仓外记录目录为 `~/.local/share/swarm-dev/evidence/runtime/active-default-36acb3c-41739627814cef8d79c50d42/`。`evidence.json` SHA-256 为 `121e24649da39ffaf17a67ecfd56ceea8d71e79263bda9bb0fa0e6208c2e8742`；`summary.json` SHA-256 为 `b91bc5d647a1a462cad1439f6336bd13ef109b3c084e50899d240c5e985dd29b`。这是一轮自建 Demo 实跑，不代表长时稳定性、故障接管或用户业务项目验收。
+
 ## ModelKit 变更
 
 - [适配契约](adapter-contract.md) 升至 `swarm-adapter/5`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
