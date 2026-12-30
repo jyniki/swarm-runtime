@@ -125,4 +125,15 @@ func TestStudioSetupAcceptsProviderFileKeysWithoutPreviewDisclosure(t *testing.T
 	if plan.Providers.ControllerKey != "" || plan.Providers.WorkerKey != "" {
 		t.Fatal("provider key leaked in public preview")
 	}
+	var reviewed map[string]any
+	must(t, json.Unmarshal(out.Bytes(), &reviewed))
+	fingerprint, ok := reviewed["fingerprint"].(string)
+	if !ok || fingerprint == "" {
+		t.Fatal("missing setup fingerprint")
+	}
+	endpoints.WorkerKey = "rotated-worker-secret"
+	must(t, os.WriteFile(file, jsonBytes(endpoints), 0600))
+	if err := studioSetupOutput(t.Context(), []string{"--name", "demo", "--project", repo, "--providers", file, "--confirm", fingerprint}, &bytes.Buffer{}); err == nil {
+		t.Fatal("accepted provider key drift after preview")
+	}
 }

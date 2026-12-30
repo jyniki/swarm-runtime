@@ -87,6 +87,7 @@ func studioSetupOutput(ctx context.Context, args []string, output io.Writer) err
 	plan := object{"protocol": Protocol, "version": Version, "project": *name, "path": *project, "root": root, "home": dir, "address": address(), "base": base, "origin": grant.Origin, "control": *control, "check": *check, "command": checks[*check]}
 	if providers.supplied() {
 		plan["providers"] = c.Providers.Public()
+		plan["provider_configuration_fingerprint"] = digest(jsonBytes(c.Providers))
 	}
 	pin := digest(jsonBytes(plan))
 	if *confirm == "" {
