@@ -35,6 +35,8 @@ python3 -B integrations/dual_node.py --host rt_dev --release "$RELEASE" --peer-s
 
 集中模式下，远端 Jcode 的模型输入（可能含代码或工具结果）经本次 SSH 连接返回协调器，响应沿同一连接返回节点。节点不能选择上游地址、请求头或其他模型。仅向可信节点派工。双机验收脚本默认使用集中模式；直连追加 `--model-access direct`。
 
+Codex 和 Jcode CLI 是执行器，Runtime 通过隔离配置把它们接到 Swarm ModelKit；不会导入各自的登录会话或个人 Provider。模型地址、协议、模型 ID 和 API Key 必须在 Runtime 的 `config.json`/Provider 输入或服务可见的官方变量中配置。`doctor` 依据服务进程的 `PATH` 查找执行器；Codex 还需要 Node 可执行程序在该 `PATH` 中。systemd 服务若覆写 `HOME` 或 `PATH`，账号下安装的 CLI 和配置不会因此自动进入服务环境。预检应使用与目标服务相同的环境。隔离 Demo 服务的空 Provider 和精简 `PATH` 不代表账号下的真实 CLI 或 Provider 不存在，也不能作为真实模型可用的证明。
+
 关闭 Studio 不会停止独立运行的总控。若 Mac 承担总控，离线后两种模式均不能继续获得新的推理或许可。需要 Mac 离线期间交付时，在远端独立运行总控并在那里提供模型配置，另验 `offline-once`。
 
 ### 每台机器独立选择官方变量
