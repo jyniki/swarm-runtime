@@ -18,6 +18,8 @@
 
 仓外记录目录为 `~/.local/share/swarm-dev/evidence/runtime/active-default-36acb3c-41739627814cef8d79c50d42/`。`evidence.json` SHA-256 为 `121e24649da39ffaf17a67ecfd56ceea8d71e79263bda9bb0fa0e6208c2e8742`；`summary.json` SHA-256 为 `b91bc5d647a1a462cad1439f6336bd13ef109b3c084e50899d240c5e985dd29b`。这是一轮自建 Demo 实跑，不代表长时稳定性、故障接管或用户业务项目验收。
 
+同日完成验收后，将 `rt_dev` 的 `~/.local/opt/swarm/current` 从 `36acb3c` 切到 `f1e685a`。两个目录中的 Linux `swarmctl` SHA-256 相同，均为 `8828491df250b9f75304c0af4c98ecf2d3384fdb280a82d6d19ce6aff5eeb197`；这次切换更新安装来源指针，没有改变二进制内容。Runtime 服务重启后仍健康，实例 ID 未变，两个模型通道的 `route-check` 通过；四个 `~/.local/bin` 入口都解析到 `f1e685a`。已有 Run `41739627814cef8d79c50d42` 在重启后仍为 `ready`、请求数 12、交付哈希不变，新增请求为零。`36acb3c` 作为回滚安装保留。此前 120 秒离线实跑的 `f1e685a` 证据与这次当前服务在线实跑分开计数；此项没有再次提交模型请求。
+
 ## ModelKit 变更
 
 - [适配契约](adapter-contract.md) 升至 `swarm-adapter/5`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
