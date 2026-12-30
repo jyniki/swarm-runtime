@@ -2,6 +2,12 @@
 
 当前 Runtime 使用 `swarm/6`、`native/8` 和 `swarm/task-v3`。Runtime 可独立使用；Studio 是单独构建的客户端。当前是 ModelKit 开发候选，尚未发布正式安装包。[前版验收记录](release-evidence.md)只适用于当时的提交和程序摘要，不能代替新版实测。
 
+## 当前候选的真实 ModelKit 校准 · 2026-12-30
+
+在 `rt_dev` 的 Runtime `36acb3c` / `4.0.0-alpha.8` 上执行一次显式 `--confirm` 校准。Worker `deepseek/deepseek-flash` 的 Chat Completions 原生参数为 `reasoning_effort`：`low → low`、`medium/high → high`、`max → max` 三组短文本均返回 `generated`。Controller `openai/gpt-6.3-astra` 的 Responses 原生参数为 `reasoning.effort`；`low` 首次探测超时，`medium/high/max` 保持 `untested`，没有重发或推断。
+
+这份校准只证明 Worker 的映射参数可完成短文本请求，不能证明模型内部实际生效档位；Controller 仍保持未知。Runtime 继续分别记录 `mapped_effort`、`sent_effort`、`reported_effort`、`reasoning_tokens` 和 `verification`，不把请求档位升级为 `effective_effort`。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/modelkit-calibration-36acb3c-20261230-1817/calibration.json`，SHA-256 为 `daf0f4f4758a3d8ab5b7e2ef3c0f6e665c1d9088828827e6546a88b5a4d3d49f`。
+
 ## ModelKit 变更
 
 - [适配契约](adapter-contract.md) 升至 `swarm-adapter/5`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
