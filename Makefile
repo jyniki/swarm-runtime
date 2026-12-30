@@ -30,34 +30,40 @@ ifneq ($(origin BIN),command line)
 endif
 	python3 -B integrations/install.py uninstall --bin="$$BIN"
 
-.PHONY: acceptance demo-acp demo-t3 demo-multica release-check schema-check
+.PHONY: acceptance test-core test-adapters test-release demo-acp demo-t3 demo-multica release-check schema-check
 schema-check: build
 	python3 -B integrations/test_public_schema.py bin/swarmctl
 
-acceptance: verify build
-	python3 -B integrations/test_install.py
-	python3 -B integrations/test_release_inputs.py
-	GO="$(GO)" python3 -B integrations/test_release_build.py
-	python3 -B integrations/test_release_inventory.py
-	python3 -B integrations/test_peer_pin.py
-	python3 -B integrations/test_peer_bundle.py
-	python3 -B integrations/test_python_node.py bin/swarmctl
-	python3 -B integrations/test_stability_gate.py
+test-core: verify build
 	python3 -B integrations/test_native_routes.py bin/swarmctl
 	python3 -B integrations/test_remote_continuity.py
 	python3 -B integrations/test_managed_live.py
 	python3 -B integrations/test_managed_soak.py bin/swarmctl
 	python3 -B integrations/test_contract.py bin/swarmctl
-	python3 -B integrations/test_studio_setup.py bin/swarmctl
-	python3 -B integrations/test_workbench.py bin/swarmctl
-	python3 -B integrations/multica/test_receipts.py
-	python3 -B integrations/smoke.py bin/swarmctl
-	python3 -B integrations/orca/test_bridge.py
 	python3 -B integrations/fault_injection.py bin/swarmctl
 	python3 -B integrations/handoff_fault.py bin/swarmctl
 	python3 -B integrations/candidate_channel.py bin/swarmctl
+	python3 -B integrations/smoke.py bin/swarmctl
+
+test-adapters: build
+	python3 -B integrations/test_peer_pin.py
+	python3 -B integrations/test_peer_bundle.py
+	python3 -B integrations/test_python_node.py bin/swarmctl
+	python3 -B integrations/test_studio_setup.py bin/swarmctl
+	python3 -B integrations/test_workbench.py bin/swarmctl
+	python3 -B integrations/multica/test_receipts.py
+	python3 -B integrations/orca/test_bridge.py
+
+test-release: build
+	python3 -B integrations/test_install.py
+	python3 -B integrations/test_release_inputs.py
+	GO="$(GO)" python3 -B integrations/test_release_build.py
+	python3 -B integrations/test_release_inventory.py
+	python3 -B integrations/test_stability_gate.py
 	python3 -B integrations/test_bundle.py bin/swarmctl
 	python3 -B integrations/benchmark_cost.py --check
+
+acceptance: test-core test-adapters test-release
 
 demo-acp: build
 	python3 -B integrations/acp_demo.py --bin bin/swarm

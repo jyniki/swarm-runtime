@@ -150,6 +150,6 @@ Remote Jcode workers send model requests to the coordinator over the existing SS
 
 Only fresh installations and same-version recovery are supported. Protocol, configuration, state and evidence must match. Keep the private instance and original repository together. For remote workers, check out the same commit on both hosts. Write tasks require an approved Git candidate channel. The coordinator verifies the parent, paths and digest before integration. See [remote validation](docs/remote-acceptance.md) and [operations](docs/operations.md).
 
-Run `make verify` for race tests and static checks, `make acceptance` for isolated integration tests and `make release-check RELEASE_DIR=/new/output` for local packages from a clean commit with cached modules. Cross-compilation is not native execution. Most detailed guides are in Chinese.
+Run `make test-core`, `make test-adapters`, or `make test-release` for focused checks; `make acceptance` runs all three groups against isolated fixtures. `make verify` runs race tests and static checks. Use `make release-check RELEASE_DIR=/new/output` for local packages from a clean commit with cached modules. Cross-compilation is not native execution. Most detailed guides are in Chinese.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Errors](docs/error-codes.md) · [Support](SUPPORT.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
