@@ -5,7 +5,7 @@
 ## 准备两端
 
 1. 从 Git 分别检出同一完整提交。在 macOS arm64 和 Linux amd64 各运行一次[原生构建及验包](release.md)，各用一个全新输出目录。比较 `local-check.json` 的 `head`、`inputs_sha256` 和 `sha256`，核对 `preflight_only` 为 `false` 且 `unpacked_smoke_host` 是各自平台。不要直接比较两个 `SHA256SUMS`：其中的宿主记录不同。
-2. 在 Linux 节点使用该机生成的程序。验收入口为 `~/.local/opt/swarm/<提交前七位>/swarmctl`，必须属于当前非 root 用户、权限 `0700`、不是软链。先核对摘要，不覆盖已有安装，不改变默认命令。SSH 别名需已验证，临时服务测试还需要可用的 `systemd --user`。
+2. 在 Linux 节点使用该机生成的程序。验收入口为 `~/.local/opt/swarm/<提交前七位>/swarmctl`，必须属于当前非 root 用户、为可执行的普通文件且不可被组或其他用户写入。受保护的安装目录及 `swarm/6` 实例保存授权令牌；可执行文件按官方安装器的 `0755` 模式安装，不得要求执行位不匹配的 `0700`。通过 SHA-256、提交和宿主构建记录绑定本次程序，不覆盖已有安装，不改变默认命令。SSH 别名需已验证，临时服务测试还需要可用的 `systemd --user`。
 3. 在同一干净提交的 Runtime 根目录运行下面的命令。将 `RELEASE_DIR` 设为已核对的 macOS 构建目录，`CHECKSUMS_SHA256` 设为独立核实的本次 macOS `SHA256SUMS` 摘要，`PEER` 设为已批准的 SSH 别名。保留每一步的输出；失败或回执未知时先核销，不自动重发。
 
 ```sh
