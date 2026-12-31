@@ -6,7 +6,7 @@
 
 本机和 `rt_dev` 的四个默认 CLI 入口已指向 Runtime `36cf9a2def88573e94de6257b54a799ca8f889d6`。macOS arm64 与 Linux amd64 程序摘要分别为 `c266c3e9ee45b8e1fdd1101988e23a5265b2a05f8146de81bfb603f89973e994` 和 `3dc41d2d4af6f1756eaa5a67a86016b43118a98747a24c17e7a2de30af82f713`，均与 Runtime 原生发布预演的成品一致；两端的版本安装回执已核验。两个系统的既有 CLI 也分别通过隔离 Demo 冒烟：CLI、MCP、HTTP/SSE 游标、三个来源绑定、服务重启、幂等去重和干净 Git 集成都通过；未访问真实项目或模型。仓外的 macOS 与 Linux 冒烟 evidence SHA-256 分别为 `4f9c2cfef8facd392458432643947be19b7c604fac04753f8aceefc362d6a594` 和 `997627ea3d53f2fa0bbf097c498ae8ce493c69503a4fcb88901b6496df0e0a49`。
 
-默认入口已更新不代表现存服务进程已升级。2026-12-31 复核时，`rt_dev` 上 PID 2773218 由用户进程直接运行（非 systemd），仍载入 `fea7b5f`，监听 `127.0.0.1:8742`；健康响应报告 `swarm/6`、Runtime `4.0.0-alpha.8`、0 个 Worker，Demo 历史记录均为已结束状态。本机 PID 21517 与 21796 也仍载入 `fea7b5f`，分别持有独立 Demo 状态库并监听 18741 和 8741。进程仍在使用旧安装目录，因此尚未删除；没有重启或终止服务。两端新版 CLI 默认入口已生效，旧目录待安全切换服务并复验后清理。Runtime main 合入后的 Linux 与 macOS 离线 CI 均通过：https://github.com/jyniki/swarm-runtime/actions/runs/52933967946。`fea7b5f` 到 `36cf9a2` 之间只有文档提交，没有 Go 源码变化。
+默认 CLI 切换后，2026-12-31 又完成了三处服务的受控切换。`rt_dev` 的 `swarm-runtime.service` 从 PID 2773218 重启为 PID 3207325；本机 `local.swarm.runtime` 与 `local.swarm.orca-native-demo` 分别从 PID 21796/21517 重启为 PID 82438/82441。新进程均从 `36cf9a2` 路径启动。切换前后远端与本机两份 Run 列表摘要逐字节一致，实例 ID 保持不变；健康检查均报告 Runtime `4.0.0-alpha.8`、0 个 Worker，远端 systemd 服务 active。本机旧 `fea7b5f` 目录已移入废纸篓，远端旧目录已从安装树清除。Runtime main 合入与文档更新后的 Linux/macOS 离线检查及安全检查均通过：https://github.com/jyniki/swarm-runtime/actions/runs/52935841748 和 https://github.com/jyniki/swarm-runtime/actions/runs/52935841868。`fea7b5f` 到 `36cf9a2` 之间只有文档提交，没有 Go 源码变化。
 
 Studio Build 117 配对包已有独立合成交付与恢复验收；已安装的旧版 Studio 仍在运行，因此尚未替换 App，也未把后台/合成证据记作 GUI 或真实模型验收。
 
