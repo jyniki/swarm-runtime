@@ -24,6 +24,18 @@
 
 2026-12-31 使用 Runtime `f1e685a06865c9263770926800ac7654a473c4c0`、macOS CLI SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd` 和 Multica `0.16.1`（源码提交 `c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b`）运行隔离原生 CLI 宿主冒烟。完成 1 Run、1 Worker、1 次集成和 3 个宿主任务；重复查询复用 1 条回执，合成提及没有派工。Run 保持 `awaiting_review`，模型请求为 0；原始检出干净，临时环境清理通过。此项只证明 Multica 宿主任务与回执复用，不代表真实模型或 SW-024 双 Worker 交付。证据位于 `~/.local/share/swarm-dev/evidence/runtime/multica-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `4a78adfed9c3fb6cb7f1a96f59aa49dcd3032a1cdfb930847f00dd27bde914ba`。
 
+
+## T3 与 Multica · SW-024 真实模型双 Worker 交付 · 2026-12-31
+
+基于 Runtime `afd1259aac856704e740ba8bb6cb7678a0550e8a` 构建的 macOS CLI（SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd`），分别通过 T3 Code `v0.1.16` 与 Multica `0.16.1` 的隔离自建 Demo 完成独立 SW-024 实跑。每端均为 1 Run、2 个并行 Worker、1 次集成、5 个成功执行尝试、6 次模型请求；交付补丁复验通过，原始检出保持干净。Codex 使用 `openai/gpt-6.3-astra` Responses 两次，Jcode 使用 `deepseek/deepseek-flash` Chat Completions 四次。两端使用同一已预检策略指纹，未使用合成宿主身份。
+
+|入口|Run|交付 SHA-256|`evidence.json` SHA-256|
+|---|---|---|---|
+|T3|`acdc4a62b498525868aa75f8`|`76a8a372da212969e6d97433f9600e1251482a736d5bf6db844a9925faacf557`|`bb679fb639a7739692c57be2a0128497fda2401436bcca0a509d1869c5fecbb2`|
+|Multica|`a62c0ba0767714cebbbf95b8`|`c03fb8c098226c9d7c3d4cb47d85e94e058986bc9e928cf78a9a72896b0504f8`|`9bc8d554c7e28454b6fecf9c686dc576cd1068768527d4550ea28d15aa90cc83`|
+
+两份真实模型回执仍为 `model_origin=unverified`；它们证明各入口通过已配置 Provider 完成模型交付，不独立证明供应商内部模型身份或实际生效推理档位。该项不替代 Orca 正式 Bot、Studio 真实窗口或正式签名分发验收。
+
 ## ModelKit 变更
 
 - [适配契约](adapter-contract.md) 升至 `swarm-adapter/5`。健康响应按 Agent 声明 Provider、Model 和协议；Task 只影响推理强度。预检诊断与调用证据独立返回。旧的绑定、配置和回执均拒绝。
