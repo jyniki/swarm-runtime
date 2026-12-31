@@ -20,7 +20,9 @@
 
 同日完成验收后，将 `rt_dev` 的 `~/.local/opt/swarm/current` 从 `36acb3c` 切到 `f1e685a`。两个目录中的 Linux `swarmctl` SHA-256 相同，均为 `8828491df250b9f75304c0af4c98ecf2d3384fdb280a82d6d19ce6aff5eeb197`；这次切换更新安装来源指针，没有改变二进制内容。Runtime 服务重启后仍健康，实例 ID 未变，两个模型通道的 `route-check` 通过；四个 `~/.local/bin` 入口都解析到 `f1e685a`。已有 Run `41739627814cef8d79c50d42` 在重启后仍为 `ready`、请求数 12、交付哈希不变，新增请求为零。后续清理时核对 `36acb3c` 与 `f1e685a` 的四个入口摘要完全相同，且服务进程和默认入口均指向 `f1e685a`；旧安装目录已移入远端用户废纸篓保留恢复副本，不再占用活动安装目录。此前 120 秒离线实跑的 `f1e685a` 证据与这次当前服务在线实跑分开计数；此项没有再次提交模型请求。
 
-2026-12-31 本机安装盘点发现 Orca Bot `swarm bot` 仍登记旧 MCP 工具 `swarm-demo`，命令路径为 `~/.local/share/swarm-demo/swarm-demo-mcp`。该目录还含旧 `swarmctl`、Demo 状态和两个 Worktree；未发现运行中的桥接进程，但 Bot 工具登记仍指向该路径，因此这不是可直接删除的孤立缓存。未移除或改写 Bot 工具。同一盘点发现默认本机 `SWARM_HOME` 的旧 `config.json` 被当前 `swarmctl doctor` 以 `contract_mismatch` 拒绝（含不支持的 `isolated_routing` 字段）；未修改或迁移该状态。用当前 Runtime 源码、同一自建 Demo 和现有 Provider 文件，在临时空 `SWARM_HOME` 中重新 `init` 并读取项目登记成功；该隔离检查未启动 Runtime、未探测 Provider 或发起模型请求。正式 Bot 迁移到当前 `swarmctl orca-mcp`、在 Bot 自身聊天上下文通过身份与 Runtime 检查后，才能复核并清理旧 Demo 目录。远端旧 Demo 服务与旧 Runtime 安装目录已分别退役和隔离；这些结果不代表本机旧默认状态或 Orca 工具已清理。
+2026-12-31 另一个远端 Demo 的真实 Run `70ab555998f28269694e5e06` 由总控规划为单 Worker，集成通过 Go 测试和 vet。总控评审收到 HTTP 408，Run 进入 `blocked`。在独立克隆复放原补丁并复验通过。该样本只计入故障恢复专项。
+
+同版候选 `a0ecc141692e94b59a8fd8212d045b69084f538d` 在服务器从 Git 构建，Linux 二进制 SHA-256 为 `09288c5ef46b908baa2063d3ebd241dc337e8b1040772f3024f9e6f6be44072f`。确认 Demo 服务空闲后临时切换执行程序，显式执行一次 `retry-review`。原 Run 恢复为 `ready`，新评审 HTTP 200，目标已验证但未人工接受。模型请求数从 9 增至 10。原规划、Worker、集成与补丁摘要 `94d214b998a5c13e14396567bb11944c588a265a495e840d63ae08645b89bd33` 保持不变。同键重放并恢复原服务后仍为 5 次尝试、10 次请求。默认安装仍为 `f1e685a`。
 
 2026-12-31 使用同一验收提交的 macOS Runtime（SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd`）和 T3 Code `v0.1.16` 运行隔离 ACP 宿主冒烟。真实 T3 进程完成 1 Run、1 Worker、1 次集成；同一会话重启后恢复原 Run，未重复派工，原 Demo 检出干净，模型请求为 0。该项仅验证当前 ACP 宿主协议与会话恢复，不等价于 SW-024 的 2 Worker 真实模型交付。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/t3-acp-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `f6554a384b4194ac7325c8c56334666543c722af1c35e92dc36281ce6aa550f8`。
 
@@ -37,6 +39,14 @@
 |Multica|`a62c0ba0767714cebbbf95b8`|`c03fb8c098226c9d7c3d4cb47d85e94e058986bc9e928cf78a9a72896b0504f8`|`9bc8d554c7e28454b6fecf9c686dc576cd1068768527d4550ea28d15aa90cc83`|
 
 两份真实模型回执仍为 `model_origin=unverified`；它们证明各入口通过已配置 Provider 完成模型交付，不独立证明供应商内部模型身份或实际生效推理档位。该项不替代 Orca 正式 Bot、Studio 真实窗口或正式签名分发验收。
+
+## Orca 原生 Bot · SW-024 与 LayerFS · 2026-12-31
+
+本机 Bot 移除旧 `swarm-demo` 登记并启用 `swarm-native`，使用 `swarmctl orca-mcp` 连接独立 Demo 实例。旧桥接退出后将旧安装目录可恢复地移入废纸篓，原 Home Chat 保留。默认本机 `SWARM_HOME` 仍因旧字段 `isolated_routing` 报 `contract_mismatch`，未修改或迁移。
+
+使用真实 Orca Bot 新聊天提交 `0811db8636aa8b399be776b0`。Runtime `4.0.0-alpha.8` 在自建 Go 项目基线 `a40c17c` 完成 1 Run、2 个并行 Jcode Worker 和 1 次 Git 集成。两个 LayerFS 检查点不同，Worker 执行重叠 9.63 秒。Codex 两次、Jcode 十二次模型请求均返回 HTTP 200。原聊天只读查询返回相同 Run 和交付摘要，尝试仍为 5 次，请求仍为 14 次。目标 `verified=true`、`accepted=false`。
+
+交付补丁 SHA-256 为 `1c5c9383c05595e8654f97fca553876cf8fa5e7388bc709f1b6769d91b355c79`。在独立 Git 克隆复放后，`go test -count=1 ./...`、`go vet ./...`、差异检查及额外的整数边界和空结果编码测试通过。原始检出干净。仓外摘要 `evidence/runtime/orca-native-20261231/0811db8636aa8b399be776b0/evidence.json` 的 SHA-256 为 `af9d5421b5f83af9a8a4e7d30f950f522d5512602536e67379c05db7c4e9825c`。此项从 Orca CLI 触发真实 Bot 聊天，未操作图形窗口。
 
 ## ModelKit 变更
 
@@ -95,7 +105,7 @@
 ## 尚未放行
 
 1. 正式宿主与服务端调用记录的独立核对。上游未报告档位时按原生用量或发送记录展示，不影响已验证的代码交付。
-2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话。当前本机 Bot 仍登记旧 `swarm-demo` MCP；须先按原生 `swarmctl orca-mcp` 完成宿主内身份与连接验收，再清理其旧目录。远端常驻、断线接管和正式桌面分发也未完成。
+2. Orca 正式宿主窗口交互仍待验证。原生 Bot 会话已通过独立验收，详见上文。
 3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
 4. Studio 的 Developer ID 签名、公证、Gatekeeper 和正式包安装、卸载。Runtime 平台包的隔离安装检查单独记录。
 5. 远端真实模型长任务、常驻服务持续运行和故障接管。
