@@ -20,6 +20,8 @@
 
 同日完成验收后，将 `rt_dev` 的 `~/.local/opt/swarm/current` 从 `36acb3c` 切到 `f1e685a`。两个目录中的 Linux `swarmctl` SHA-256 相同，均为 `8828491df250b9f75304c0af4c98ecf2d3384fdb280a82d6d19ce6aff5eeb197`；这次切换更新安装来源指针，没有改变二进制内容。Runtime 服务重启后仍健康，实例 ID 未变，两个模型通道的 `route-check` 通过；四个 `~/.local/bin` 入口都解析到 `f1e685a`。已有 Run `41739627814cef8d79c50d42` 在重启后仍为 `ready`、请求数 12、交付哈希不变，新增请求为零。后续清理时核对 `36acb3c` 与 `f1e685a` 的四个入口摘要完全相同，且服务进程和默认入口均指向 `f1e685a`；旧安装目录已移入远端用户废纸篓保留恢复副本，不再占用活动安装目录。此前 120 秒离线实跑的 `f1e685a` 证据与这次当前服务在线实跑分开计数；此项没有再次提交模型请求。
 
+2026-12-31 本机安装盘点发现 Orca Bot `swarm bot` 仍登记旧 MCP 工具 `swarm-demo`，命令路径为 `~/.local/share/swarm-demo/swarm-demo-mcp`。该目录还含旧 `swarmctl`、Demo 状态和两个 Worktree；未发现运行中的桥接进程，但 Bot 工具登记仍指向该路径，因此这不是可直接删除的孤立缓存。未移除或改写 Bot 工具。正式 Bot 迁移到当前 `swarmctl orca-mcp`、在 Bot 自身聊天上下文通过身份与 Runtime 检查后，才能复核并清理旧目录。远端旧 Demo 服务与旧 Runtime 安装目录已分别退役和隔离；这些结果不代表本机 Orca 工具迁移完成。
+
 2026-12-31 使用同一验收提交的 macOS Runtime（SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd`）和 T3 Code `v0.1.16` 运行隔离 ACP 宿主冒烟。真实 T3 进程完成 1 Run、1 Worker、1 次集成；同一会话重启后恢复原 Run，未重复派工，原 Demo 检出干净，模型请求为 0。该项仅验证当前 ACP 宿主协议与会话恢复，不等价于 SW-024 的 2 Worker 真实模型交付。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/t3-acp-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `f6554a384b4194ac7325c8c56334666543c722af1c35e92dc36281ce6aa550f8`。
 
 2026-12-31 使用 Runtime `f1e685a06865c9263770926800ac7654a473c4c0`、macOS CLI SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd` 和 Multica `0.16.1`（源码提交 `c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b`）运行隔离原生 CLI 宿主冒烟。完成 1 Run、1 Worker、1 次集成和 3 个宿主任务；重复查询复用 1 条回执，合成提及没有派工。Run 保持 `awaiting_review`，模型请求为 0；原始检出干净，临时环境清理通过。此项只证明 Multica 宿主任务与回执复用，不代表真实模型或 SW-024 双 Worker 交付。证据位于 `~/.local/share/swarm-dev/evidence/runtime/multica-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `4a78adfed9c3fb6cb7f1a96f59aa49dcd3032a1cdfb930847f00dd27bde914ba`。
@@ -93,7 +95,7 @@
 ## 尚未放行
 
 1. 正式宿主与服务端调用记录的独立核对。上游未报告档位时按原生用量或发送记录展示，不影响已验证的代码交付。
-2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话；远端常驻、断线接管和正式桌面分发。
+2. Orca 正式 Bot 身份、正式宿主窗口和真实聊天会话。当前本机 Bot 仍登记旧 `swarm-demo` MCP；须先按原生 `swarmctl orca-mcp` 完成宿主内身份与连接验收，再清理其旧目录。远端常驻、断线接管和正式桌面分发也未完成。
 3. Studio 前台中文输入法、键盘导航、VoiceOver、减少动效、窄窗口和高 DPI。
 4. Studio 的 Developer ID 签名、公证、Gatekeeper 和正式包安装、卸载。Runtime 平台包的隔离安装检查单独记录。
 5. 远端真实模型长任务、常驻服务持续运行和故障接管。
