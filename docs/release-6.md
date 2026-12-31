@@ -24,7 +24,7 @@
 
 同版候选 `a0ecc141692e94b59a8fd8212d045b69084f538d` 在服务器从 Git 构建，Linux 二进制 SHA-256 为 `09288c5ef46b908baa2063d3ebd241dc337e8b1040772f3024f9e6f6be44072f`。确认 Demo 服务空闲后临时切换执行程序，显式执行一次 `retry-review`。原 Run 恢复为 `ready`，新评审 HTTP 200，目标已验证但未人工接受。模型请求数从 9 增至 10。原规划、Worker、集成与补丁摘要 `94d214b998a5c13e14396567bb11944c588a265a495e840d63ae08645b89bd33` 保持不变。同键重放并恢复原服务后仍为 5 次尝试、10 次请求。此时恢复的是 `f1e685a`。
 
-PR #39 合入后，Mac 与远端默认入口均切换到 `fea7b5f8a2a70916a2da2d20cd41a8426be80f4a`，版本仍为 `4.0.0-alpha.8`。Linux 的二进制 SHA-256 与上述实测候选相同。新 SSH 会话的四个入口和 systemd 进程均使用新构建，两个通道配置预检通过，5 个既有 Run 的状态、尝试数、请求数和交付摘要均未变化。旧安装保留用于回滚。Mac 二进制 SHA-256 为 `d926b8ed2bfb69d4c50755ce77dfecc707209c3650dcf0664d4bb2eb3f8c2746`。本机 Orca 隔离实例改用正式 CLI 在当前登录会话运行，重启后仍为 5 次尝试、14 次请求。
+PR #39 合入后，Mac 与远端默认入口均切换到 `fea7b5f8a2a70916a2da2d20cd41a8426be80f4a`，版本仍为 `4.0.0-alpha.8`。Linux 的二进制 SHA-256 与上述实测候选相同。新 SSH 会话的四个入口和 systemd 进程均使用新构建，两个通道配置预检通过，5 个既有 Run 的状态、尝试数、请求数和交付摘要均未变化。后续治理已将旧安装从活动安装树撤出；截至 2026-12-31 复核，远端 `~/.local/opt/swarm` 仅保留 `fea7b5f`，默认入口和服务均指向该版本。Mac 二进制 SHA-256 为 `d926b8ed2bfb69d4c50755ce77dfecc707209c3650dcf0664d4bb2eb3f8c2746`。本机 Orca 隔离实例使用同一正式 CLI，当前仍运行在独立 Demo 状态目录。
 
 2026-12-31 使用同一验收提交的 macOS Runtime（SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd`）和 T3 Code `v0.1.16` 运行隔离 ACP 宿主冒烟。真实 T3 进程完成 1 Run、1 Worker、1 次集成；同一会话重启后恢复原 Run，未重复派工，原 Demo 检出干净，模型请求为 0。该项仅验证当前 ACP 宿主协议与会话恢复，不等价于 SW-024 的 2 Worker 真实模型交付。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/t3-acp-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `f6554a384b4194ac7325c8c56334666543c722af1c35e92dc36281ce6aa550f8`。
 
