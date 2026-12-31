@@ -4,7 +4,7 @@
 
 ## 当前安装入口与活动服务复核 · 2026-12-31
 
-本机和 `rt_dev` 的四个默认 CLI 入口已指向 Runtime `36cf9a2def88573e94de6257b54a799ca8f889d6`。macOS arm64 与 Linux amd64 程序摘要分别为 `c266c3e9ee45b8e1fdd1101988e23a5265b2a05f8146de81bfb603f89973e994` 和 `3dc41d2d4af6f1756eaa5a67a86016b43118a98747a24c17e7a2de30af82f713`，均与 Runtime 原生发布预演的成品一致；两端的版本安装回执已核验。两个系统的既有 CLI 也分别通过隔离 Demo 冒烟：CLI、MCP、HTTP/SSE 游标、三个来源绑定、服务重启、幂等去重和干净 Git 集成都通过；未访问真实项目或模型。
+本机和 `rt_dev` 的四个默认 CLI 入口已指向 Runtime `36cf9a2def88573e94de6257b54a799ca8f889d6`。macOS arm64 与 Linux amd64 程序摘要分别为 `c266c3e9ee45b8e1fdd1101988e23a5265b2a05f8146de81bfb603f89973e994` 和 `3dc41d2d4af6f1756eaa5a67a86016b43118a98747a24c17e7a2de30af82f713`，均与 Runtime 原生发布预演的成品一致；两端的版本安装回执已核验。两个系统的既有 CLI 也分别通过隔离 Demo 冒烟：CLI、MCP、HTTP/SSE 游标、三个来源绑定、服务重启、幂等去重和干净 Git 集成都通过；未访问真实项目或模型。仓外的 macOS 与 Linux 冒烟 evidence SHA-256 分别为 `4f9c2cfef8facd392458432643947be19b7c604fac04753f8aceefc362d6a594` 和 `997627ea3d53f2fa0bbf097c498ae8ce493c69503a4fcb88901b6496df0e0a49`。
 
 默认入口已更新不代表现存服务进程已升级。`rt_dev` 的 systemd 服务进程仍载入 `fea7b5f`，观测时保留两条本地连接；本机两个 Runtime 服务进程也仍载入旧映像。远端只读维护预检核对 33 条历史执行记录，未发现未关闭的尝试；没有重启任何服务。旧版本目录继续单独保留供这些进程和回滚使用，待连接结束并在新版服务启动验收后清理。`fea7b5f` 到 `36cf9a2` 之间只有文档提交，没有 Go 源码变化。
 
