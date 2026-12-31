@@ -2,6 +2,14 @@
 
 当前 Runtime 使用 `swarm/6`、`native/8` 和 `swarm/task-v3`。Runtime 可独立使用；Studio 是单独构建的客户端。当前是 ModelKit 开发候选，尚未发布正式安装包。[前版验收记录](release-evidence.md)只适用于当时的提交和程序摘要，不能代替新版实测。
 
+## 当前安装入口与活动服务复核 · 2026-12-31
+
+本机和 `rt_dev` 的四个默认 CLI 入口已指向 Runtime `36cf9a2def88573e94de6257b54a799ca8f889d6`。macOS arm64 与 Linux amd64 程序摘要分别为 `c266c3e9ee45b8e1fdd1101988e23a5265b2a05f8146de81bfb603f89973e994` 和 `3dc41d2d4af6f1756eaa5a67a86016b43118a98747a24c17e7a2de30af82f713`，均与 Runtime 原生发布预演的成品一致；两端的版本安装回执已核验。两个系统的既有 CLI 也分别通过隔离 Demo 冒烟：CLI、MCP、HTTP/SSE 游标、三个来源绑定、服务重启、幂等去重和干净 Git 集成都通过；未访问真实项目或模型。仓外的 macOS 与 Linux 冒烟 evidence SHA-256 分别为 `4f9c2cfef8facd392458432643947be19b7c604fac04753f8aceefc362d6a594` 和 `997627ea3d53f2fa0bbf097c498ae8ce493c69503a4fcb88901b6496df0e0a49`。
+
+默认入口已更新不代表现存服务进程已升级。`rt_dev` 的 systemd 服务进程仍载入 `fea7b5f`，观测时保留两条本地连接；本机两个 Runtime 服务进程也仍载入旧映像。远端只读维护预检核对 33 条历史执行记录，未发现未关闭的尝试；没有重启任何服务。旧版本目录继续单独保留供这些进程和回滚使用，待连接结束并在新版服务启动验收后清理。`fea7b5f` 到 `36cf9a2` 之间只有文档提交，没有 Go 源码变化。
+
+Studio Build 117 配对包已有独立合成交付与恢复验收；已安装的旧版 Studio 仍在运行，因此尚未替换 App，也未把后台/合成证据记作 GUI 或真实模型验收。
+
 ## 当前候选的真实 ModelKit 校准 · 2026-12-30
 
 在 `rt_dev` 的 Runtime `36acb3c` / `4.0.0-alpha.8` 上执行一次显式 `--confirm` 校准。Worker `deepseek/deepseek-flash` 的 Chat Completions 原生参数为 `reasoning_effort`：`low → low`、`medium/high → high`、`max → max` 三组短文本均返回 `generated`。Controller `openai/gpt-6.3-astra` 的 Responses 原生参数为 `reasoning.effort`；独立 `low` 校准探测超时，其他档位在该校准中保持 `untested`，没有重发或推断。
