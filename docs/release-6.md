@@ -26,6 +26,10 @@
 
 PR #39 合入后，Mac 与远端默认入口均切换到 `fea7b5f8a2a70916a2da2d20cd41a8426be80f4a`，版本仍为 `4.0.0-alpha.8`。Linux 的二进制 SHA-256 与上述实测候选相同。新 SSH 会话的四个入口和 systemd 进程均使用新构建，两个通道配置预检通过，5 个既有 Run 的状态、尝试数、请求数和交付摘要均未变化。后续治理已将旧安装从活动安装树撤出；截至 2026-12-31 复核，远端 `~/.local/opt/swarm` 仅保留 `fea7b5f`，默认入口和服务均指向该版本。Mac 二进制 SHA-256 为 `d926b8ed2bfb69d4c50755ce77dfecc707209c3650dcf0664d4bb2eb3f8c2746`。本机 Orca 隔离实例使用同一正式 CLI，当前仍运行在独立 Demo 状态目录。
 
+### 有界远端断线连续性 · 2026-12-31
+
+使用 rt_dev 当前 `4.0.0-alpha.8` / `swarm/6` 安装，运行隔离的临时 Linux 协调器与自建 Git Demo。提交连接退出后，固定动作在无客户端约 8 秒期间完成两个 Worker 与一次集成；新 SSH 会话读回同一 Run、三个尝试和相同交付摘要。原始仓库保持干净，重复提交没有重复派工，模型请求为 0，临时服务与目录清理通过。Run 为 `awaiting_review`，没有自动验收。记录位于 `~/.local/share/swarm-dev/evidence/runtime/remote-continuity-b93a633-20261231-recheck/evidence.json`，SHA-256 为 `76287f5158d7baaa34adb6f0047a3a3a761c5b7c3a81b3bc63d94efe5a590ad7`。此项证明有界断线期间的固定动作恢复，不证明真实模型长任务或常驻服务故障接管。
+
 2026-12-31 使用同一验收提交的 macOS Runtime（SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd`）和 T3 Code `v0.1.16` 运行隔离 ACP 宿主冒烟。真实 T3 进程完成 1 Run、1 Worker、1 次集成；同一会话重启后恢复原 Run，未重复派工，原 Demo 检出干净，模型请求为 0。该项仅验证当前 ACP 宿主协议与会话恢复，不等价于 SW-024 的 2 Worker 真实模型交付。脱敏记录位于 `~/.local/share/swarm-dev/evidence/runtime/t3-acp-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `f6554a384b4194ac7325c8c56334666543c722af1c35e92dc36281ce6aa550f8`。
 
 2026-12-31 使用 Runtime `f1e685a06865c9263770926800ac7654a473c4c0`、macOS CLI SHA-256 `4cce9e9bff218d2897ccfa59ac302eaf346bc583cce8a1819fc39099cc8be4fd` 和 Multica `0.16.1`（源码提交 `c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b`）运行隔离原生 CLI 宿主冒烟。完成 1 Run、1 Worker、1 次集成和 3 个宿主任务；重复查询复用 1 条回执，合成提及没有派工。Run 保持 `awaiting_review`，模型请求为 0；原始检出干净，临时环境清理通过。此项只证明 Multica 宿主任务与回执复用，不代表真实模型或 SW-024 双 Worker 交付。证据位于 `~/.local/share/swarm-dev/evidence/runtime/multica-host-smoke-f1e685a-20261231/evidence.json`，SHA-256 为 `4a78adfed9c3fb6cb7f1a96f59aa49dcd3032a1cdfb930847f00dd27bde914ba`。
