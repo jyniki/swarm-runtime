@@ -72,9 +72,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             return
         review = role == 'controller' and 'Review the actual integrated patch' in text
         task = ('review' if review else 'plan') if role == 'controller' else next(n for n in WORK if n + '-task' in text)
-        if review and fault == 'review_timeout' and not self.server.rejected:
+        if review and fault in ('review_timeout', 'review_408') and not self.server.rejected:
             self.server.rejected = True
             call['phase'] = 'timeout'
+            if fault == 'review_408':
+                self.send_error(408)
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
@@ -476,8 +479,13 @@ def verify_review_timeout(ctl, cmd, rid, server):
     old = first['attempts']
     assert [a['kind'] for a in old] == ['plan', 'worker', 'worker', 'integration', 'review']
     assert [a['status'] for a in old] == ['done'] * 4 + ['failed']
-    assert old[-1]['failure_class'] == 'review_timeout'
-    assert old[-1]['result']['routes'][-1]['failure'] == 'response_truncated'
+    route, = old[-1]['result']['routes']
+    if server.fault == 'review_408':
+        assert old[-1]['failure_class'] == 'execution_failed'
+        assert route['status'] == 408 and route['failure'] == 'gateway rejected'
+    else:
+        assert old[-1]['failure_class'] == 'review_timeout'
+        assert route['status'] == 200 and route['failure'] == 'response_truncated'
     patch = old[-2]['result']['sha256']
     count = len(server.records)
     assert count == 6 and server.records[-1]['phase'] == 'timeout'
@@ -491,6 +499,7 @@ def verify_review_timeout(ctl, cmd, rid, server):
     assert restored['attempts'][4]['status'] == 'superseded'
     assert restored['attempts'][5]['kind'] == 'review' and restored['attempts'][5]['status'] == 'done'
     repair, = restored['goal']['repairs_log']
+    assert repair['kind'] == repair['reason'] == 'review_timeout'
     assert repair['action'] == 'retry_review' and repair['attempt'] == old[-1]['id'] and repair['defect']['artifacts'] == [patch]
     ctl(*args)
     assert ctl('inspect', rid)['attempts'] == restored['attempts'] and len(ctl('list')) == 1
@@ -627,7 +636,7 @@ def exercise(exe, studio_dir=None, t3=False, *, multica=None, orca=False, repair
                 else:
                     entry = "Studio bridge" if studio_dir else "CLI"
                     rid = submit(ctl, env, root, studio_dir)
-                if fault == 'review_timeout':
+                if fault in ('review_timeout', 'review_408'):
                     return verify_review_timeout(ctl, cmd, rid, server)
                 if fault:
                     return observe_fault(ctl, cmd, rid, check, server)
@@ -652,7 +661,7 @@ if __name__ == "__main__":
     entry.add_argument('--limit-faults', action='store_true', help='Check controller quota and rate limits separately')
     entry.add_argument('--worker-quota', action='store_true', help='Stop parallel Worker tool follow-ups on quota exhaustion')
     entry.add_argument("--gateway-faults", action="store_true", help="Require isolated gateway outages to stop delivery")
-    entry.add_argument("--review-timeout", action="store_true", help="Verify explicit review-only recovery after a stalled stream")
+    entry.add_argument("--review-timeout", action="store_true", help="Verify review-only recovery after a stalled stream and HTTP 408")
     entry.add_argument("--repair", action="store_true", help="Inject one rejected review and verify incremental repair")
     entry.add_argument("--orca", action="store_true", help="Use Orca MCP with an isolated identity fixture")
     entry.add_argument("--t3", action="store_true", help="Use a temporary T3 host with ACP approval")
@@ -663,7 +672,8 @@ if __name__ == "__main__":
     if not __debug__:
         parser.error("Python assertions required")
     if args.review_timeout:
-        print(json.dumps(exercise(args.binary.resolve(strict=True), fault='review_timeout')))
+        for fault in ('review_timeout', 'review_408'):
+            print(json.dumps(dict(fault=fault, **exercise(args.binary.resolve(strict=True), fault=fault))), flush=True)
         sys.exit(0)
     if args.worker_quota:
         print(json.dumps(exercise(args.binary.resolve(strict=True), fault='worker_quota')))

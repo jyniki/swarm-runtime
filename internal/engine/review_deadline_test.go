@@ -3,17 +3,19 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestReviewDeadlineRecovery(t *testing.T) {
-	t.Run("same delivery", func(t *testing.T) { reviewDeadlineRecovery(t, false) })
-	t.Run("queued drift", func(t *testing.T) { reviewDeadlineRecovery(t, true) })
+	t.Run("same delivery", func(t *testing.T) { reviewDeadlineRecovery(t, 200, false) })
+	t.Run("queued drift", func(t *testing.T) { reviewDeadlineRecovery(t, 200, true) })
+	t.Run("gateway 408", func(t *testing.T) { reviewDeadlineRecovery(t, 408, false) })
 }
 
-func reviewDeadlineRecovery(t *testing.T, drift bool) {
+func reviewDeadlineRecovery(t *testing.T, status int, drift bool) {
 	c, q := goalDemo(t)
 	c.Providers = idleProviders(t)
 	en, err := engine(c)
@@ -30,8 +32,14 @@ func reviewDeadlineRecovery(t *testing.T, drift bool) {
 			t.Errorf("unexpected %s", a.Kind)
 		}
 		if len(r.Attempts) == 4 {
+			route := Route{Kind: "controller", Agent: "codex", Provider: "openai", Protocol: "responses", Model: testControllerModel, Routed: testControllerModel, PolicyFingerprint: r.ModelPolicy, Status: status}
+			if status == 408 {
+				route.Failure = "gateway rejected"
+				return Result{Routes: []Route{route}}, errors.New("codex: exit status 1")
+			}
 			<-ctx.Done()
-			return Result{Routes: []Route{{Kind: "controller", Agent: "codex", Model: testControllerModel, Routed: testControllerModel, PolicyFingerprint: r.ModelPolicy, Status: 200, Failure: "response_truncated"}}}, ctx.Err()
+			route.Failure = "response_truncated"
+			return Result{Routes: []Route{route}}, ctx.Err()
 		}
 		if drift {
 			t.Error("changed worktree reached controller")
@@ -54,7 +62,11 @@ func reviewDeadlineRecovery(t *testing.T, drift bool) {
 		step()
 	}
 	a := r.latest("@review")
-	if r.State != "blocked" || a == nil || a.FailureClass != "review_timeout" || a.modelFailure() != "response_truncated" || len(r.Attempts) != 4 {
+	class, failure := "review_timeout", "response_truncated"
+	if status == 408 {
+		class, failure = "execution_failed", "gateway_rejected"
+	}
+	if r.State != "blocked" || a == nil || a.FailureClass != class || a.modelFailure() != failure || len(r.Attempts) != 4 {
 		t.Fatalf("timeout was not distinguished: %s, %+v", r.Reason, a)
 	}
 	en.c.Timeout = c.Timeout
@@ -77,6 +89,12 @@ func reviewDeadlineRecovery(t *testing.T, drift bool) {
 	reject(cmd)
 	must(t, os.WriteFile(path, []byte("first"), 0600))
 	for name, mutate := range map[string]func(*Run){
+		"other rejection":    func(r *Run) { r.latest("@review").Result.Routes[0].Status = 503 },
+		"missing receipt":    func(r *Run) { r.latest("@review").Result.Routes = nil },
+		"wrong protocol":     func(r *Run) { r.latest("@review").Result.Routes[0].Protocol = "messages" },
+		"wrong provider":     func(r *Run) { r.latest("@review").Result.Routes[0].Provider = "deepseek" },
+		"run deadline":       func(r *Run) { r.latest("@review").FailureClass = "run_deadline" },
+		"unknown gateway":    func(r *Run) { r.latest("@review").Result.Routes[0].Failure = "gateway unavailable" },
 		"quota":              func(r *Run) { r.latest("@review").Result.Routes[0].Failure = "quota_exhausted" },
 		"rejected":           func(r *Run) { r.latest("@review").FailureClass = "review_rejected" },
 		"stale checks":       func(r *Run) { r.latest("@integration").Checks = nil },
