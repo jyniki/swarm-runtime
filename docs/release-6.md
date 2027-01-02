@@ -8,7 +8,7 @@
 
 默认 CLI 切换后，2026-12-31 又完成了三处服务的受控切换。`rt_dev` 的 `swarm-runtime.service` 从 PID 2773218 重启为 PID 3207325；本机 `local.swarm.runtime` 与 `local.swarm.orca-native-demo` 分别从 PID 21796/21517 重启为 PID 82438/82441。新进程均从 `36cf9a2` 路径启动。切换前后远端与本机两份 Run 列表摘要逐字节一致，实例 ID 保持不变；健康检查均报告 Runtime `4.0.0-alpha.8`、0 个 Worker，远端 systemd 服务 active。本机旧 `fea7b5f` 目录已移入废纸篓，远端旧目录已从安装树清除。Runtime main 合入与文档更新后的 Linux/macOS 离线检查及安全检查均通过：https://github.com/jyniki/swarm-runtime/actions/runs/52935841748 和 https://github.com/jyniki/swarm-runtime/actions/runs/52935841868。`fea7b5f` 到 `36cf9a2` 之间只有文档提交，没有 Go 源码变化。
 
-Studio Build 117 配对包已有独立合成交付与恢复验收；已安装的旧版 Studio 仍在运行，因此尚未替换 App，也未把后台/合成证据记作 GUI 或真实模型验收。
+Studio Build 117 配对包已安装并完成合成交付、冷恢复及真实窗口的三视图切换验收；同一 Run 的状态、请求数和交付 Diff 保持不变。该证据不代表真实供应商或 GUI 断线、无障碍专项通过。
 
 ## 当前候选的真实 ModelKit 校准 · 2026-12-30
 
@@ -32,7 +32,7 @@ Studio Build 117 配对包已有独立合成交付与恢复验收；已安装的
 
 同版候选 `a0ecc141692e94b59a8fd8212d045b69084f538d` 在服务器从 Git 构建，Linux 二进制 SHA-256 为 `09288c5ef46b908baa2063d3ebd241dc337e8b1040772f3024f9e6f6be44072f`。确认 Demo 服务空闲后临时切换执行程序，显式执行一次 `retry-review`。原 Run 恢复为 `ready`，新评审 HTTP 200，目标已验证但未人工接受。模型请求数从 9 增至 10。原规划、Worker、集成与补丁摘要 `94d214b998a5c13e14396567bb11944c588a265a495e840d63ae08645b89bd33` 保持不变。同键重放并恢复原服务后仍为 5 次尝试、10 次请求。此时恢复的是 `f1e685a`。
 
-PR #39 合入后，Mac 与远端默认入口均切换到 `fea7b5f8a2a70916a2da2d20cd41a8426be80f4a`，版本仍为 `4.0.0-alpha.8`。Linux 的二进制 SHA-256 与上述实测候选相同。新 SSH 会话的四个入口和 systemd 进程均使用新构建，两个通道配置预检通过，5 个既有 Run 的状态、尝试数、请求数和交付摘要均未变化。后续治理已将旧安装从活动安装树撤出；截至 2026-12-31 复核，远端 `~/.local/opt/swarm` 仅保留 `fea7b5f`，默认入口和服务均指向该版本。Mac 二进制 SHA-256 为 `d926b8ed2bfb69d4c50755ce77dfecc707209c3650dcf0664d4bb2eb3f8c2746`。本机 Orca 隔离实例使用同一正式 CLI，当前仍运行在独立 Demo 状态目录。
+历史部署快照：PR #39 合入后，Mac 与远端默认入口曾切换到 `fea7b5f8a2a70916a2da2d20cd41a8426be80f4a`。当时新 SSH 会话的四个入口和 systemd 进程均使用该构建，两个通道预检通过，5 个既有 Run 的状态、尝试数、请求数和交付摘要未变。该安装随后已被 `36cf9a2` 取代并清理；当前状态以本页顶部 2026-12-31 的服务复核为准。该历史 Mac 二进制摘要为 `d926b8ed2bfb69d4c50755ce77dfecc707209c3650dcf0664d4bb2eb3f8c2746`；本机 Orca Demo 使用独立状态目录。
 
 ### 有界远端断线连续性 · 2026-12-31
 
